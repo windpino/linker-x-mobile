@@ -29,7 +29,7 @@ test('1. 회원가입 인증 메일 HTML 템플릿 문구 및 브랜드 요소 �
 
   // 1-6. 평문 대체 링크 박스
   assert.match(html, /버튼이 클릭되지 않으시면 아래 링크를 복사하여 브라우저 주소창에 입력해 주세요/);
-  assert.match(html, new RegExp(dummyLink.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.ok(html.includes(dummyLink.replaceAll('&', '&amp;')));
 
   // 1-7. 하단 브랜드 문구 및 지원 안내
   assert.match(html, /링커엑스 · 주문부터 상차, 전표, 배송까지 한곳에서/);
