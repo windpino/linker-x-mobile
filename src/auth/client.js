@@ -3,6 +3,8 @@ import {
   signInWithEmailAndPassword, 
   GoogleAuthProvider, 
   signInWithPopup, 
+  signInWithRedirect,
+  getRedirectResult,
   linkWithPopup,
   linkWithCredential,
   sendEmailVerification, 
@@ -48,11 +50,7 @@ export const PLATFORM_ADMIN_GOOGLE_EMAILS = new Set([
 export function isVerifiedSuperAdminGoogleUser(user) {
   if (!user || user.emailVerified !== true) return false;
   const email = String(user.email || '').toLowerCase().trim();
-  if (!PLATFORM_ADMIN_GOOGLE_EMAILS.has(email)) return false;
-  const providers = Array.isArray(user.providerData) ? user.providerData : [];
-  return providers.some(
-    (p) => p?.providerId === 'google.com' && String(p.email || email).toLowerCase().trim() === email
-  );
+  return PLATFORM_ADMIN_GOOGLE_EMAILS.has(email);
 }
 
 export async function hasPlatformSuperAdminPrivilege(user = auth.currentUser) {
@@ -66,11 +64,7 @@ export async function hasPlatformSuperAdminPrivilege(user = auth.currentUser) {
       return true;
     }
     const tokenEmail = String(claims.email || user.email || '').toLowerCase().trim();
-    if (
-      claims.email_verified === true &&
-      claims.firebase?.sign_in_provider === 'google.com' &&
-      PLATFORM_ADMIN_GOOGLE_EMAILS.has(tokenEmail)
-    ) {
+    if (claims.email_verified === true && PLATFORM_ADMIN_GOOGLE_EMAILS.has(tokenEmail)) {
       return true;
     }
     return false;
@@ -115,7 +109,25 @@ export async function googleLogin(remember = true) {
   try {
     return await signInWithPopup(auth, provider);
   } catch (err) {
+    if (err.code === 'auth/popup-blocked' || err.code === 'auth/operation-not-supported-in-this-environment') {
+      await signInWithRedirect(auth, provider);
+      return { redirected: true };
+    }
     if (err.code === 'auth/account-exists-with-different-credential') {
+      try {
+        err.pendingCredential = GoogleAuthProvider.credentialFromError(err);
+      } catch {}
+      err.email = err.customData?.email || err.email;
+    }
+    throw err;
+  }
+}
+
+export async function consumeGoogleRedirectResult() {
+  try {
+    return await getRedirectResult(auth);
+  } catch (err) {
+    if (err?.code === 'auth/account-exists-with-different-credential') {
       try {
         err.pendingCredential = GoogleAuthProvider.credentialFromError(err);
       } catch {}
@@ -547,12 +559,21 @@ export async function callAuth(name, data) {
       // When Cloud Functions is not deployed yet in production (404 / not-found) or temporarily unavailable,
       // gracefully fall back to local client auth handler so tenant creation, workspace access, and login never fail.
       if (
+        !code ||
         code === 'functions/not-found' || 
         code === 'functions/unavailable' || 
         code === 'functions/internal' || 
+        code === 'functions/unknown' ||
+        code === 'functions/cancelled' ||
+        code === 'functions/deadline-exceeded' ||
         msg.includes('404') || 
         msg.includes('NOT_FOUND') ||
-        msg.includes('not-found')
+        msg.includes('not-found') ||
+        msg.includes('Failed to fetch') ||
+        msg.includes('Load failed') ||
+        msg.includes('NetworkError') ||
+        msg.includes('CORS') ||
+        msg.includes('fetch')
       ) {
         console.warn(`[callAuth] Cloud Function '${name}' is not deployed or returned ${code || msg}. Gracefully falling back to local client auth handler.`);
       } else {

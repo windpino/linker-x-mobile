@@ -33,11 +33,7 @@ function isVerifiedSuperAdminGoogleReq(req, account = null) {
   if (!PLATFORM_ADMIN_GOOGLE_EMAILS.has(tokenEmail)) return false;
   if (token.email_verified !== true) return false;
   if (account && account.emailVerified !== true) return false;
-  if (token.firebase?.sign_in_provider === 'google.com') return true;
-  const providers = Array.isArray(account?.providerData) ? account.providerData : [];
-  return providers.some(
-    (p) => p?.providerId === 'google.com' && String(p.email || '').toLowerCase().trim() === tokenEmail
-  );
+  return true;
 }
 function isPlatformSuperAdmin(uid, platformData, req, account = null) {
   return PLATFORM_ADMIN_UIDS.has(uid)

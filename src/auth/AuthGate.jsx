@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState, useRef } from 'react';
 import { onIdTokenChanged } from 'firebase/auth';
 import { auth, db, authTargetMode } from '../firebase';
 import { addDoc, collection, query, where, getDocs, serverTimestamp } from 'firebase/firestore';
-import { login, register, googleLogin, linkGoogleAccount, linkExistingEmailAccountWithGoogleCredential, verifyEmail, resetPassword, verifyResetCode, confirmResetPassword, applyEmailVerification, verifyActionCode, refreshIdentity, logout, callAuth, initDongmyeongSampleData, deleteCurrentAccountAndAllData } from './client';
+import { login, register, googleLogin, consumeGoogleRedirectResult, hasPlatformSuperAdminPrivilege, linkGoogleAccount, linkExistingEmailAccountWithGoogleCredential, verifyEmail, resetPassword, verifyResetCode, confirmResetPassword, applyEmailVerification, verifyActionCode, refreshIdentity, logout, callAuth, initDongmyeongSampleData, deleteCurrentAccountAndAllData } from './client';
 import { clearLegacyCredentials, withoutSecrets } from './sanitize';
 import './auth.css';
 import MembershipAdmin from './MembershipAdmin';
@@ -434,17 +434,58 @@ export default function AuthGate({children}) {
   const resolvePlatformAdmin = async (targetUser) => {
     try {
       const u = targetUser || auth.currentUser;
-      const tokenResult = await u?.getIdTokenResult();
+      if (!u) return false;
+      const tokenResult = await u.getIdTokenResult().catch(() => null);
       const claims = tokenResult?.claims || {};
       const hasClaim = claims.superAdmin === true || claims.role === 'super_admin' || claims.platform_admin === true;
+      const isVerifiedSuper = hasClaim || await hasPlatformSuperAdminPrivilege(u);
 
-      const approved = withoutSecrets(await callAuth('authSession', { companyId: 'linker_x_hq' }));
-      if (approved?.authRole === 'platform_admin' || hasClaim) {
+      let approved = null;
+      try {
+        approved = withoutSecrets(await callAuth('authSession', { companyId: 'linker_x_hq' }));
+      } catch (sessionErr) {
+        if (!isVerifiedSuper) {
+          throw sessionErr;
+        }
+        console.warn('[resolvePlatformAdmin] authSession failed for verified super admin, using verified super_admin session fallback:', sessionErr?.message);
+      }
+
+      if (!approved && isVerifiedSuper) {
+        approved = {
+          authUid: u.uid,
+          id: u.uid,
+          userId: u.uid,
+          companyId: 'linker_x_hq',
+          companyName: '링커엑스(Linker X) 본사 운영팀',
+          legacyId: u.uid,
+          partnerId: null,
+          role: 'super_admin',
+          authRole: 'platform_admin',
+          isPlatformAdmin: true,
+          isPlatformStaff: true,
+          status: 'active',
+          name: u.displayName || '슈퍼관리자',
+          email: u.email,
+          permissions: {
+            sales: true,
+            purchase: true,
+            product: true,
+            warehouse: true,
+            partner: true,
+            account: true,
+            schedule: true,
+            report: true
+          }
+        };
+      }
+
+      if (approved?.authRole === 'platform_admin' || hasClaim || isVerifiedSuper) {
         const sessionWithClaims = {
           ...approved,
           role: 'super_admin',
           authRole: 'platform_admin',
           isPlatformAdmin: true,
+          isPlatformStaff: true,
           claims
         };
         await prepareSessionScope(sessionWithClaims);
@@ -458,6 +499,34 @@ export default function AuthGate({children}) {
     }
     return false;
   };
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const res = await consumeGoogleRedirectResult();
+        if (!mounted || !res?.user) return;
+        const isPlatform = await resolvePlatformAdmin(res.user);
+        if (isPlatform) {
+          clearPendingSignupFlow();
+        }
+      } catch (err) {
+        if (!mounted) return;
+        if (err?.code === 'auth/account-exists-with-different-credential' && err?.pendingCredential) {
+          setAccountLinkModal({
+            isOpen: true,
+            email: err.email || form.email,
+            password: '',
+            pendingCredential: err.pendingCredential,
+            error: '',
+            busy: false
+          });
+          showMsg('기존 이메일/비밀번호 계정이 확인되었습니다. 비밀번호를 입력하여 Google 로그인을 동일한 계정(동일 UID)으로 연결해 주세요.', 'info');
+        }
+      }
+    })();
+    return () => { mounted = false; };
+  }, []);
 
   useEffect(() => {
     clearLegacyCredentials(localStorage);
@@ -515,6 +584,14 @@ export default function AuthGate({children}) {
           return [];
         }
       })();
+
+      if (isEmailVerified && await hasPlatformSuperAdminPrivilege(activeUser) && currentStored?.companyId !== 'linker_x_hq') {
+        const isPlatform = await resolvePlatformAdmin(activeUser);
+        if (isPlatform) {
+          clearPendingSignupFlow();
+          return;
+        }
+      }
 
       if (currentStored && currentStored.authUid === activeUser.uid && (currentStored.companyId || currentStored.role) && !deletedIds.includes(currentStored.companyId)) {
         await enter(currentStored.companyId);
@@ -1028,8 +1105,15 @@ export default function AuthGate({children}) {
     setBusy(true);
     showMsg('');
     try {
-      await login(email, pw, rememberMe);
+      const cred = await login(email, pw, rememberMe);
       setForm(f => ({ ...f, password: '', passwordConfirm: '' }));
+      if (cred?.user?.emailVerified) {
+        const isPlatform = await resolvePlatformAdmin(cred.user);
+        if (isPlatform) {
+          clearPendingSignupFlow();
+          return;
+        }
+      }
       // onIdTokenChanged가 플랫폼 관리자 판별 및 워크스페이스 로딩을 안전하게 처리합니다.
     } catch (err) {
       setForm(f => ({ ...f, password: '', passwordConfirm: '' }));
@@ -1058,6 +1142,9 @@ export default function AuthGate({children}) {
     showMsg('');
     try {
       const result = await googleLogin(rememberMe);
+      if (result?.redirected) {
+        return result;
+      }
       const isPlatform = await resolvePlatformAdmin(result?.user);
       if (isPlatform) {
         clearPendingSignupFlow();
