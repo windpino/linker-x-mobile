@@ -1,5 +1,6 @@
 import { collectionPolicy, hasCapability, canReadCollection, canWriteCollection, publicBusiness, directoryProjection } from './tenantPolicy.js';
 import { generateVerificationEmailHtml, generateVerificationEmailPlainText } from './emailTemplates.js';
+import { buildClickableVerificationLink, resolveSafeAppOrigin, deliverVerificationEmail } from './emailDelivery.js';
 import { createHash } from 'node:crypto';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -13,6 +14,12 @@ async function identity(req) {
   if (!req.auth) throw new HttpsError('unauthenticated', '로그인이 필요합니다.');
   const account = await getAuth().getUser(req.auth.uid);
   if (account.disabled || !account.emailVerified || req.auth.token.email_verified !== true) throw new HttpsError('permission-denied', '이메일 인증이 필요합니다.');
+  return account;
+}
+async function unverifiedIdentity(req) {
+  if (!req.auth) throw new HttpsError('unauthenticated', '로그인이 필요합니다.');
+  const account = await getAuth().getUser(req.auth.uid);
+  if (account.disabled || !account.email) throw new HttpsError('permission-denied', '유효한 계정이 아닙니다.');
   return account;
 }
 const membershipRef = (uid, cid) => db.doc(`authz/${uid}/companies/${cid}`);
@@ -524,24 +531,62 @@ export const tenantWrite = onCall(opts,async req=>{
 });
 
 export const generateCustomVerificationEmail = onCall(opts, async req => {
-  const account = await identity(req);
+  const account = await unverifiedIdentity(req);
   const email = account.email;
+  const safeTarget = req.data?.signupTarget === 'existing_tenant' ? 'existing_tenant' : 'new_tenant';
+  const defaultOrigin = 'https://linker-x-mobile.vercel.app';
+  const safeOrigin = resolveSafeAppOrigin(req.data?.origin, defaultOrigin);
   const actionCodeSettings = {
-    url: 'https://link-x-6606e.firebaseapp.com?mode=verifyEmail',
+    url: `${safeOrigin}/?emailVerified=1&signupTarget=${safeTarget}`,
     handleCodeInApp: true
   };
-  const link = await getAuth().generateEmailVerificationLink(email, actionCodeSettings);
+  const rawLink = await getAuth().generateEmailVerificationLink(email, actionCodeSettings);
+  const clickableLink = buildClickableVerificationLink(rawLink, {
+    origin: req.data?.origin,
+    signupTarget: safeTarget,
+    defaultOrigin
+  });
   // Important: DO NOT log the verification link anywhere
-  const html = generateVerificationEmailHtml({ link, email });
-  const text = generateVerificationEmailPlainText({ link, email });
+  const html = generateVerificationEmailHtml({ link: clickableLink, email, assetBaseUrl: safeOrigin });
+  const text = generateVerificationEmailPlainText({ link: clickableLink, email });
   return {
-    subject: '[링커엑스] 가입을 계속하려면 이메일을 확인해 주세요',
+    subject: '[링커엑스] 이메일 주소를 확인해 주세요',
     from: '링커엑스 <noreply@linker-x.com>',
     to: email,
     html,
     text,
     status: 'ready'
   };
+});
+
+export const sendCustomVerificationEmail = onCall(opts, async req => {
+  const account = await unverifiedIdentity(req);
+  const email = account.email;
+  const safeTarget = req.data?.signupTarget === 'existing_tenant' ? 'existing_tenant' : 'new_tenant';
+  const defaultOrigin = 'https://linker-x-mobile.vercel.app';
+  const safeOrigin = resolveSafeAppOrigin(req.data?.origin, defaultOrigin);
+  const actionCodeSettings = {
+    url: `${safeOrigin}/?emailVerified=1&signupTarget=${safeTarget}`,
+    handleCodeInApp: true
+  };
+  const rawLink = await getAuth().generateEmailVerificationLink(email, actionCodeSettings);
+  const clickableLink = buildClickableVerificationLink(rawLink, {
+    origin: req.data?.origin,
+    signupTarget: safeTarget,
+    defaultOrigin
+  });
+  const html = generateVerificationEmailHtml({ link: clickableLink, email, assetBaseUrl: safeOrigin });
+  const text = generateVerificationEmailPlainText({ link: clickableLink, email });
+  const delivery = await deliverVerificationEmail({
+    to: email,
+    subject: '[링커엑스] 이메일 주소를 확인해 주세요',
+    html,
+    text
+  });
+  if (!delivery.sent) {
+    return { status: 'not_configured', reason: delivery.reason };
+  }
+  return { status: 'sent', provider: delivery.provider, to: email };
 });
 
 // ─────────────────────────────────────────────────────────────

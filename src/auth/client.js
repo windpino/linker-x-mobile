@@ -76,6 +76,53 @@ export async function hasPlatformSuperAdminPrivilege(user = auth.currentUser) {
 const ready = (persistLocal = true) =>
   setPersistence(auth, persistLocal ? browserLocalPersistence : browserSessionPersistence);
 
+export async function sendBrandedVerificationEmail(user, signupTarget = 'new_tenant') {
+  if (!user) throw new Error('로그인된 계정이 없습니다.');
+  auth.languageCode = 'ko';
+  const safeTarget = signupTarget === 'existing_tenant' ? 'existing_tenant' : 'new_tenant';
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : getContinueUrl();
+
+  if (authTargetMode !== 'emulator' && typeof window !== 'undefined') {
+    // Attempt 1: Vercel Serverless API (branded HTML + direct in-app clickable link)
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch('/api/send-verification-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({ signupTarget: safeTarget, origin })
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data?.status === 'sent') {
+          return { method: 'custom_vercel', provider: data.provider };
+        }
+      }
+    } catch {}
+
+    // Attempt 2: Firebase Cloud Function callable
+    try {
+      const fnRes = await callAuth('sendCustomVerificationEmail', {
+        signupTarget: safeTarget,
+        origin
+      });
+      if (fnRes?.status === 'sent') {
+        return { method: 'custom_function', provider: fnRes.provider };
+      }
+    } catch {}
+  }
+
+  // Fallback: Firebase built-in verification email
+  const continueUrl = buildVerifyContinueUrl(safeTarget);
+  await sendEmailVerification(user, { url: continueUrl, handleCodeInApp: true });
+  return { method: 'firebase_default' };
+}
+
 export async function register(email, password, signupTarget = 'new_tenant') {
   await ready(true);
   auth.languageCode = 'ko';
@@ -83,12 +130,7 @@ export async function register(email, password, signupTarget = 'new_tenant') {
   let verificationSent = false;
   let verificationError = null;
   try {
-    const continueUrl = buildVerifyContinueUrl(signupTarget);
-    const actionCodeSettings = {
-      url: continueUrl,
-      handleCodeInApp: true
-    };
-    await sendEmailVerification(result.user, actionCodeSettings);
+    await sendBrandedVerificationEmail(result.user, signupTarget);
     verificationSent = true;
   } catch (err) {
     console.warn("Verification email send error on register:", err);
@@ -229,13 +271,7 @@ export async function deleteCurrentAccountAndAllData() {
 
 export async function verifyEmail(signupTarget = 'new_tenant') {
   if (!auth.currentUser) throw new Error('로그인된 계정이 없습니다.');
-  auth.languageCode = 'ko';
-  const continueUrl = buildVerifyContinueUrl(signupTarget);
-  const actionCodeSettings = {
-    url: continueUrl,
-    handleCodeInApp: true
-  };
-  return sendEmailVerification(auth.currentUser, actionCodeSettings);
+  return sendBrandedVerificationEmail(auth.currentUser, signupTarget);
 }
 
 export const getContinueUrl = () => {
