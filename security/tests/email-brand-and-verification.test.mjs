@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { generateVerificationEmailHtml, generateVerificationEmailPlainText } from '../../functions/emailTemplates.js';
 import { buildClickableVerificationLink, resolveSafeAppOrigin } from '../../functions/emailDelivery.js';
 
@@ -171,4 +172,13 @@ test('6. Continue URL 보안 검증 (localhost 원천 차단)', async () => {
   assert.equal(url.includes('localhost'), false, '운영 인증 메일 링크에 localhost가 포함되어서는 안 됩니다.');
   assert.equal(url.includes('127.0.0.1'), false, '운영 인증 메일 링크에 127.0.0.1이 포함되어서는 안 됩니다.');
   assert.equal(url, 'https://link-x-6606e.firebaseapp.com');
+});
+
+test('7. 이메일 인증 완료 후 단일 확인 그래픽 화면("계정이 등록되었습니다.") 및 중복 알림 차단 검증', () => {
+  const gateSrc = fs.readFileSync(new URL('../../src/auth/AuthGate.jsx', import.meta.url), 'utf8');
+  assert.match(gateSrc, /auth-reg-complete-wrap/);
+  assert.match(gateSrc, /auth-reg-complete-title">계정이 등록되었습니다\.</);
+  assert.match(gateSrc, /viewMode !== 'verify_email_result'/);
+  assert.match(gateSrc, /proceedAfterEmailVerified\(u,\s*flowTarget,\s*\{\s*silent:\s*true\s*\}\)/);
+  assert.equal(gateSrc.includes('}, 800);'), false, '이메일 인증 결과 화면을 끊는 800ms 강제 타이머가 제거되어야 합니다.');
 });

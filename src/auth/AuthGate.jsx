@@ -739,11 +739,19 @@ export default function AuthGate({children}) {
           : (pendingFlow?.target || signupTargetRef.current || 'new_tenant');
         if (resolvedTarget === 'existing_tenant' && !options.preferNewTenant) {
           setVerifiedView('existing_tenant_form');
-          showMsg(options.successMessage || '이메일 인증이 완료되었습니다! 연결할 회사의 대표 이메일을 입력해 주세요.', 'success');
+          if (options.silent) {
+            setMessage('');
+          } else {
+            showMsg(options.successMessage || '이메일 인증이 완료되었습니다! 연결할 회사의 대표 이메일을 입력해 주세요.', 'success');
+          }
         } else {
           // 완전 신규 또는 회원사 추가 정보 미입력: 회원사 추가 정보 입력 화면으로 자동 안내
           setVerifiedView('new_tenant_form');
-          showMsg(options.successMessage || '인증 완료! 회원사 정보를 입력해 주세요.', 'success');
+          if (options.silent) {
+            setMessage('');
+          } else {
+            showMsg(options.successMessage || '인증 완료! 회원사 정보를 입력해 주세요.', 'success');
+          }
         }
       }
     } catch (err) {
@@ -780,10 +788,18 @@ export default function AuthGate({children}) {
           : (pendingFlow?.target || signupTargetRef.current || 'new_tenant');
         if (resolvedTarget === 'existing_tenant' && !options.preferNewTenant) {
           setVerifiedView('existing_tenant_form');
-          showMsg(options.successMessage || '이메일 인증이 완료되었습니다! 연결할 회사의 대표 이메일을 입력해 주세요.', 'success');
+          if (options.silent) {
+            setMessage('');
+          } else {
+            showMsg(options.successMessage || '이메일 인증이 완료되었습니다! 연결할 회사의 대표 이메일을 입력해 주세요.', 'success');
+          }
         } else {
           setVerifiedView('new_tenant_form');
-          showMsg(options.successMessage || '인증 완료! 회원사 정보를 입력해 주세요.', 'success');
+          if (options.silent) {
+            setMessage('');
+          } else {
+            showMsg(options.successMessage || '인증 완료! 회원사 정보를 입력해 주세요.', 'success');
+          }
         }
       }
     } catch {
@@ -793,10 +809,18 @@ export default function AuthGate({children}) {
         setRegError(null);
         if (pendingFlow?.target === 'existing_tenant' && !options.preferNewTenant) {
           setVerifiedView('existing_tenant_form');
-          showMsg('이메일 인증이 완료되었습니다! 연결할 회사의 대표 이메일을 입력해 주세요.', 'info');
+          if (options.silent) {
+            setMessage('');
+          } else {
+            showMsg('이메일 인증이 완료되었습니다! 연결할 회사의 대표 이메일을 입력해 주세요.', 'info');
+          }
         } else {
           setVerifiedView('new_tenant_form');
-          showMsg(options.successMessage || '인증 완료! 회원사 정보를 입력해 주세요.', 'success');
+          if (options.silent) {
+            setMessage('');
+          } else {
+            showMsg(options.successMessage || '인증 완료! 회원사 정보를 입력해 주세요.', 'success');
+          }
         }
       } else {
         // 조회 실패는 "신청 상태를 불러오지 못했습니다"와 [다시 시도]로 안내
@@ -807,7 +831,7 @@ export default function AuthGate({children}) {
     }
   }, []);
 
-  const proceedAfterEmailVerified = async (targetUser, preferredTarget) => {
+  const proceedAfterEmailVerified = async (targetUser, preferredTarget, options = {}) => {
     const u = targetUser || auth.currentUser;
     if (!u || !u.emailVerified) return false;
 
@@ -864,13 +888,18 @@ export default function AuthGate({children}) {
         }
       }
       setVerifiedView('existing_tenant_form');
-      showMsg('이메일 인증이 완료되었습니다! 연결할 회사의 대표 이메일을 입력해 주세요.', 'success');
+      if (options.silent) {
+        setMessage('');
+      } else {
+        showMsg('이메일 인증이 완료되었습니다! 연결할 회사의 대표 이메일을 입력해 주세요.', 'success');
+      }
       return true;
     }
 
     await loadUserWorkspacesAndInvites(u, {
       preferNewTenant: true,
-      successMessage: '인증 완료! 회원사 정보를 입력해 주세요.'
+      silent: Boolean(options.silent),
+      successMessage: options.silent ? '' : '인증 완료! 회원사 정보를 입력해 주세요.'
     });
     return true;
   };
@@ -895,7 +924,10 @@ export default function AuthGate({children}) {
         const activeUser = refreshed || auth.currentUser;
         if (activeUser?.emailVerified) {
           savePendingSignupFlow(activeUser.email, signupTargetRef.current, true);
-          await proceedAfterEmailVerified(activeUser, signupTargetRef.current);
+          setMessage('');
+          setVerifiedTargetEmail(activeUser.email || '');
+          setViewMode('verify_email_result');
+          setVerifyEmailStatus('success');
         } else {
           autoVerifyHandledRef.current = false;
         }
@@ -955,6 +987,7 @@ export default function AuthGate({children}) {
         });
     } else if (mode === 'verifyEmail' && oobCode) {
       let mounted = true;
+      setMessage('');
       setViewMode('verify_email_result');
       setVerifyEmailStatus('checking');
 
@@ -972,7 +1005,6 @@ export default function AuthGate({children}) {
           if (window.location.search) {
             window.history.replaceState({}, document.title, window.location.pathname);
           }
-          setVerifyEmailStatus('success');
 
           autoVerifyHandledRef.current = true;
           const refreshed = await refreshIdentity();
@@ -985,23 +1017,11 @@ export default function AuthGate({children}) {
             : (readPendingSignupFlow(emailForFlow)?.target || signupTargetRef.current || 'new_tenant');
 
           if (emailForFlow) {
+            setVerifiedTargetEmail(emailForFlow);
             savePendingSignupFlow(emailForFlow, flowTarget, true);
           }
-
-          verifyRedirectTimerRef.current = setTimeout(async () => {
-            verifyRedirectTimerRef.current = null;
-            if (!mounted) return;
-            setViewMode('login');
-            if (activeUser?.emailVerified) {
-              await proceedAfterEmailVerified(activeUser, flowTarget);
-            } else {
-              autoVerifyHandledRef.current = false;
-              if (emailForFlow) {
-                setForm(f => ({ ...f, email: emailForFlow, password: '', passwordConfirm: '' }));
-              }
-              showMsg('이메일 인증이 완료되었습니다! 로그인하시면 회원사 추가 정보 입력 화면으로 자동 이동합니다.', 'success');
-            }
-          }, 800);
+          setSignupTarget(flowTarget);
+          setVerifyEmailStatus('success');
         } catch (err) {
           if (!mounted) return;
           if (err.code === 'auth/expired-action-code') {
@@ -1025,25 +1045,20 @@ export default function AuthGate({children}) {
       if (window.location.search) {
         window.history.replaceState({}, document.title, window.location.pathname);
       }
+      setMessage('');
       setSignupTarget(urlSignupTarget);
+      setViewMode('verify_email_result');
+      setVerifyEmailStatus('checking');
       (async () => {
         autoVerifyHandledRef.current = true;
         const refreshed = await refreshIdentity();
         const activeUser = refreshed || auth.currentUser;
-        if (activeUser?.emailVerified) {
-          savePendingSignupFlow(activeUser.email, urlSignupTarget, true);
-          setViewMode('login');
-          await proceedAfterEmailVerified(activeUser, urlSignupTarget);
-        } else {
-          autoVerifyHandledRef.current = false;
-          const pending = readPendingSignupFlow();
-          if (pending?.email) {
-            savePendingSignupFlow(pending.email, urlSignupTarget, true);
-            setForm(f => ({ ...f, email: f.email || pending.email }));
-          }
-          setViewMode('login');
-          showMsg('이메일 인증이 완료되었습니다! 로그인하시면 회원사 추가 정보 입력 화면으로 자동 이동합니다.', 'success');
+        const emailForFlow = activeUser?.email || readPendingSignupFlow()?.email || '';
+        if (emailForFlow) {
+          setVerifiedTargetEmail(emailForFlow);
+          savePendingSignupFlow(emailForFlow, urlSignupTarget, true);
         }
+        setVerifyEmailStatus('success');
       })();
     }
   }, []);
@@ -1283,7 +1298,7 @@ export default function AuthGate({children}) {
       const refreshed = await refreshIdentity();
       if (refreshed?.emailVerified) {
         savePendingSignupFlow(refreshed.email, signupTargetRef.current, true);
-        await proceedAfterEmailVerified(refreshed, signupTargetRef.current);
+        await proceedAfterEmailVerified(refreshed, signupTargetRef.current, { silent: false });
       } else {
         autoVerifyHandledRef.current = false;
         showMsg('아직 이메일 인증이 완료되지 않았습니다. 메일함(스팸함 포함)의 링크를 클릭한 후 다시 확인을 눌러주세요.', 'error');
@@ -1505,11 +1520,13 @@ export default function AuthGate({children}) {
     if (typeof window !== 'undefined' && window.location.search) {
       window.history.replaceState({}, document.title, window.location.pathname);
     }
+    setMessage('');
     setViewMode('login');
     autoVerifyHandledRef.current = true;
     const u = await refreshIdentity();
     if (u?.emailVerified) {
-      await proceedAfterEmailVerified(u);
+      const flowTarget = readPendingSignupFlow(u.email)?.target || signupTargetRef.current || 'new_tenant';
+      await proceedAfterEmailVerified(u, flowTarget, { silent: true });
       return;
     }
     autoVerifyHandledRef.current = false;
@@ -1517,7 +1534,7 @@ export default function AuthGate({children}) {
     if (fallbackEmail) {
       setForm(f => ({ ...f, email: f.email || fallbackEmail }));
     }
-    showMsg('이메일 인증이 완료되었습니다! 로그인하시면 회원사 추가 정보 입력 화면으로 자동 이동합니다.', 'success');
+    showMsg('등록된 계정으로 로그인해 주세요.', 'info');
   };
 
   const handleLogout = async () => {
@@ -1608,7 +1625,7 @@ export default function AuthGate({children}) {
           </div>
         )}
 
-        {message && (
+        {message && viewMode !== 'verify_email_result' && (
           <div className={`auth-msg ${messageType}`} role={messageType === 'error' ? 'alert' : 'status'}>
             {messageType === 'success' && (
               <span className="auth-msg-icon" aria-hidden="true">
@@ -1622,107 +1639,167 @@ export default function AuthGate({children}) {
         )}
 
         {/* ─────────────────────────────────────────────────────────────
-            0. 이메일 인증 완료/확인 결과 화면 (브랜드 디자인)
+            0. 이메일 인증 완료/계정 등록 완료 결과 화면 (단일 확인 그래픽 UI)
         ───────────────────────────────────────────────────────────── */}
         {viewMode === 'verify_email_result' ? (
-          <>
+          <div className="auth-reg-complete-wrap">
             {verifyEmailStatus === 'checking' ? (
-              <div style={{ textAlign: 'center', padding: '36px 0' }}>
-                <div className="auth-badge-status prod-verify" style={{ display: 'inline-block', marginBottom: '12px' }}>인증 확인 중</div>
-                <h2 className="auth-mode-title">이메일 인증 확인</h2>
-                <p className="auth-desc">이메일 인증 링크를 확인하고 있습니다...</p>
+              <div style={{ padding: '24px 0' }}>
+                <div className="auth-reg-spinner" aria-hidden="true" />
+                <div className="auth-reg-pill" style={{ marginTop: '18px' }}>
+                  <span>인증 확인 중</span>
+                </div>
+                <h2 className="auth-reg-complete-title" style={{ marginTop: '12px' }}>
+                  이메일 인증을 확인하고 있습니다
+                </h2>
+                <p className="auth-reg-complete-sub">잠시만 기다려 주세요...</p>
               </div>
             ) : verifyEmailStatus === 'success' ? (
               <>
-                <div className="auth-badge-status success" style={{ marginBottom: '12px' }}>인증 완료</div>
-                <h2 className="auth-mode-title" style={{ fontSize: '1.45rem', marginBottom: '12px' }}>
-                  이메일 인증이 완료되었습니다
-                </h2>
-                <p className="auth-desc" style={{ fontSize: '0.95rem', lineHeight: '1.6', marginBottom: '24px' }}>
-                  링커엑스 회원가입을 위한 이메일 인증이 성공적으로 완료되었습니다.<br />
-                  잠시 후 <strong>회원사 추가 정보 입력 화면</strong>으로 자동 이동합니다. 이동하지 않으면 아래 버튼을 눌러주세요.
+                <div className="auth-reg-complete-graphic" aria-hidden="true">
+                  <div className="auth-reg-aura" />
+                  <span className="auth-reg-sparkle s1" />
+                  <span className="auth-reg-sparkle s2" />
+                  <span className="auth-reg-sparkle s3" />
+                  <span className="auth-reg-sparkle s4" />
+                  <div className="auth-reg-emblem">
+                    <svg className="auth-reg-check-svg" viewBox="0 0 48 48" fill="none">
+                      <path
+                        className="auth-reg-check-path"
+                        d="M12.5 24.5L20.5 32.5L36 16"
+                        stroke="#ffffff"
+                        strokeWidth="4.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </div>
+                </div>
+
+                <div className="auth-reg-pill">
+                  <span>이메일 인증 완료</span>
+                </div>
+
+                <h2 className="auth-reg-complete-title">계정이 등록되었습니다.</h2>
+
+                <p className="auth-reg-complete-sub">
+                  이메일 주소 인증이 완료되어 Linker X 계정이 정상 등록되었습니다.
                 </p>
 
-                {verifiedTargetEmail && (
-                  <div className="auth-user-info-box" style={{ marginBottom: '24px' }}>
-                    <p><strong>인증 완료 계정:</strong> {verifiedTargetEmail} <span className="auth-verified-tag">인증됨</span></p>
+                {(verifiedTargetEmail || identity?.email) && (
+                  <div className="auth-reg-account-card">
+                    <svg className="auth-reg-mail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect x="2" y="4" width="20" height="16" rx="3" />
+                      <path d="M22 7l-10 6L2 7" />
+                    </svg>
+                    <span className="auth-reg-account-email">{verifiedTargetEmail || identity?.email}</span>
+                    <span className="auth-verified-tag">인증됨</span>
                   </div>
                 )}
 
-                <div className="auth-action-stack">
-                  <button
-                    type="button"
-                    className="auth-btn-primary"
-                    style={{ minHeight: '48px', fontSize: '1rem', fontWeight: 700 }}
-                    onClick={handleReturnToLinkerX}
-                  >
-                    회원사 추가 정보 입력으로 바로 이동
-                  </button>
+                <div className="auth-reg-steps" aria-label="가입 진행 단계">
+                  <div className="auth-reg-step done">
+                    <span className="auth-reg-step-dot">✓</span>
+                    <span className="auth-reg-step-label">계정 생성</span>
+                  </div>
+                  <div className="auth-reg-step-line done" />
+                  <div className="auth-reg-step done">
+                    <span className="auth-reg-step-dot">✓</span>
+                    <span className="auth-reg-step-label">이메일 인증</span>
+                  </div>
+                  <div className="auth-reg-step-line next" />
+                  <div className="auth-reg-step current">
+                    <span className="auth-reg-step-dot">3</span>
+                    <span className="auth-reg-step-label">회원사 설정</span>
+                  </div>
                 </div>
 
-                {/* 제품 소개 및 브랜드 푸터 (인증 버튼과 명확히 구분된 하단 카드) */}
-                <div style={{ marginTop: '32px', paddingTop: '20px', borderTop: '1px solid #e2e8f0', textAlign: 'center' }}>
-                  <p style={{ margin: '0 0 6px 0', fontSize: '0.88rem', fontWeight: 800, color: '#1e293b' }}>
-                    링커엑스 · 주문부터 상차, 전표, 배송까지 한곳에서
-                  </p>
-                  <p style={{ margin: 0, fontSize: '0.8rem', color: '#64748b', lineHeight: 1.5 }}>
-                    수주 접수부터 물류 상차, 전자 매출전표 발행, 실시간 배송 및 재고 마감까지 한곳에서 관리하는 통합 물류 솔루션입니다.
-                  </p>
+                <button
+                  type="button"
+                  className="auth-reg-complete-cta"
+                  onClick={handleReturnToLinkerX}
+                >
+                  {(identity?.emailVerified || auth.currentUser?.emailVerified)
+                    ? (signupTarget === 'existing_tenant'
+                        ? '확인 · 소속 회사 연결하기 →'
+                        : '확인 · 회원사 정보 입력하기 →')
+                    : '확인 · 로그인하기 →'}
+                </button>
+
+                <div className="auth-reg-footnote">
+                  LINKER-X · 주문부터 상차, 전표, 배송까지 하나로 연결
                 </div>
               </>
             ) : verifyEmailStatus === 'expired' ? (
               <>
-                <div className="auth-badge-status failure" style={{ marginBottom: '12px' }}>링크 만료</div>
-                <h2 className="auth-mode-title">인증 링크 만료</h2>
-                <div className="auth-msg error" role="alert" style={{ margin: '16px 0' }}>
+                <div className="auth-reg-complete-graphic" aria-hidden="true">
+                  <div className="auth-reg-emblem error">
+                    <svg viewBox="0 0 48 48" width="38" height="38" fill="none">
+                      <path d="M24 15v11" stroke="#fecaca" strokeWidth="4" strokeLinecap="round" />
+                      <circle cx="24" cy="33" r="2.4" fill="#fecaca" />
+                    </svg>
+                  </div>
+                </div>
+                <div className="auth-reg-pill error"><span>링크 만료</span></div>
+                <h2 className="auth-reg-complete-title">인증 링크 만료</h2>
+                <div className="auth-msg error" role="alert" style={{ margin: '14px 0 22px', textAlign: 'left' }}>
                   해당 인증 링크는 유효 시간이 만료되었습니다. 보안을 위해 링커엑스 로그인 화면에서 인증 메일을 재발송해 주세요.
                 </div>
-                <div className="auth-action-stack" style={{ marginTop: '24px' }}>
-                  <button
-                    type="button"
-                    className="auth-btn-primary"
-                    onClick={handleReturnToLinkerX}
-                  >
-                    링커엑스 로그인으로 돌아가기
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="auth-reg-complete-cta"
+                  onClick={handleReturnToLinkerX}
+                >
+                  링커엑스 로그인으로 돌아가기
+                </button>
               </>
             ) : verifyEmailStatus === 'invalid' ? (
               <>
-                <div className="auth-badge-status failure" style={{ marginBottom: '12px' }}>유효하지 않은 링크</div>
-                <h2 className="auth-mode-title">인증 링크 확인 불가</h2>
-                <div className="auth-msg error" role="alert" style={{ margin: '16px 0' }}>
+                <div className="auth-reg-complete-graphic" aria-hidden="true">
+                  <div className="auth-reg-emblem error">
+                    <svg viewBox="0 0 48 48" width="38" height="38" fill="none">
+                      <path d="M17 17l14 14M31 17L17 31" stroke="#fecaca" strokeWidth="4" strokeLinecap="round" />
+                    </svg>
+                  </div>
+                </div>
+                <div className="auth-reg-pill error"><span>유효하지 않은 링크</span></div>
+                <h2 className="auth-reg-complete-title">인증 링크 확인 불가</h2>
+                <div className="auth-msg error" role="alert" style={{ margin: '14px 0 22px', textAlign: 'left' }}>
                   이미 사용되었거나 유효하지 않은 인증 링크입니다. 링커엑스 로그인 화면에서 새 인증 링크를 요청해 주세요.
                 </div>
-                <div className="auth-action-stack" style={{ marginTop: '24px' }}>
-                  <button
-                    type="button"
-                    className="auth-btn-primary"
-                    onClick={handleReturnToLinkerX}
-                  >
-                    링커엑스 로그인으로 돌아가기
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="auth-reg-complete-cta"
+                  onClick={handleReturnToLinkerX}
+                >
+                  링커엑스 로그인으로 돌아가기
+                </button>
               </>
             ) : (
               <>
-                <div className="auth-badge-status failure" style={{ marginBottom: '12px' }}>인증 오류</div>
-                <h2 className="auth-mode-title">이메일 인증 오류</h2>
-                <div className="auth-msg error" role="alert" style={{ margin: '16px 0' }}>
+                <div className="auth-reg-complete-graphic" aria-hidden="true">
+                  <div className="auth-reg-emblem error">
+                    <svg viewBox="0 0 48 48" width="38" height="38" fill="none">
+                      <path d="M24 15v11" stroke="#fecaca" strokeWidth="4" strokeLinecap="round" />
+                      <circle cx="24" cy="33" r="2.4" fill="#fecaca" />
+                    </svg>
+                  </div>
+                </div>
+                <div className="auth-reg-pill error"><span>인증 오류</span></div>
+                <h2 className="auth-reg-complete-title">이메일 인증 오류</h2>
+                <div className="auth-msg error" role="alert" style={{ margin: '14px 0 22px', textAlign: 'left' }}>
                   이메일 인증 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.
                 </div>
-                <div className="auth-action-stack" style={{ marginTop: '24px' }}>
-                  <button
-                    type="button"
-                    className="auth-btn-primary"
-                    onClick={handleReturnToLinkerX}
-                  >
-                    링커엑스 로그인으로 돌아가기
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="auth-reg-complete-cta"
+                  onClick={handleReturnToLinkerX}
+                >
+                  링커엑스 로그인으로 돌아가기
+                </button>
               </>
             )}
-          </>
+          </div>
         ) : !identity ? (
           <>
             {viewMode !== 'reset_password' && viewMode !== 'confirm_reset' && viewMode !== 'verify_email_result' && (
