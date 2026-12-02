@@ -745,12 +745,12 @@ export default function AuthGate({children}) {
             showMsg(options.successMessage || '이메일 인증이 완료되었습니다! 연결할 회사의 대표 이메일을 입력해 주세요.', 'success');
           }
         } else {
-          // 완전 신규 또는 회원사 추가 정보 미입력: 회원사 추가 정보 입력 화면으로 자동 안내
+          // 완전 신규 또는 회원사 기본정보 미입력: 회원사 기본정보 입력 화면으로 자동 안내
           setVerifiedView('new_tenant_form');
           if (options.silent) {
             setMessage('');
           } else {
-            showMsg(options.successMessage || '인증 완료! 회원사 정보를 입력해 주세요.', 'success');
+            showMsg(options.successMessage || '이메일이 인증되었습니다. 회원사 기본정보를 입력해 주세요.', 'success');
           }
         }
       }
@@ -791,14 +791,14 @@ export default function AuthGate({children}) {
           if (options.silent) {
             setMessage('');
           } else {
-            showMsg(options.successMessage || '이메일 인증이 완료되었습니다! 연결할 회사의 대표 이메일을 입력해 주세요.', 'success');
+            showMsg(options.successMessage || '이메일이 인증되었습니다! 연결할 회사의 대표 이메일을 입력해 주세요.', 'success');
           }
         } else {
           setVerifiedView('new_tenant_form');
           if (options.silent) {
             setMessage('');
           } else {
-            showMsg(options.successMessage || '인증 완료! 회원사 정보를 입력해 주세요.', 'success');
+            showMsg(options.successMessage || '이메일이 인증되었습니다. 회원사 기본정보를 입력해 주세요.', 'success');
           }
         }
       }
@@ -812,14 +812,14 @@ export default function AuthGate({children}) {
           if (options.silent) {
             setMessage('');
           } else {
-            showMsg('이메일 인증이 완료되었습니다! 연결할 회사의 대표 이메일을 입력해 주세요.', 'info');
+            showMsg('이메일이 인증되었습니다! 연결할 회사의 대표 이메일을 입력해 주세요.', 'info');
           }
         } else {
           setVerifiedView('new_tenant_form');
           if (options.silent) {
             setMessage('');
           } else {
-            showMsg(options.successMessage || '인증 완료! 회원사 정보를 입력해 주세요.', 'success');
+            showMsg(options.successMessage || '이메일이 인증되었습니다. 회원사 기본정보를 입력해 주세요.', 'success');
           }
         }
       } else {
@@ -899,7 +899,7 @@ export default function AuthGate({children}) {
     await loadUserWorkspacesAndInvites(u, {
       preferNewTenant: true,
       silent: Boolean(options.silent),
-      successMessage: options.silent ? '' : '인증 완료! 회원사 정보를 입력해 주세요.'
+      successMessage: options.silent ? '' : '이메일이 인증되었습니다. 회원사 기본정보를 입력해 주세요.'
     });
     return true;
   };
@@ -1119,18 +1119,36 @@ export default function AuthGate({children}) {
 
     setBusy(true);
     showMsg('');
+    autoVerifyHandledRef.current = false;
+    setViewMode('login');
     try {
       const cred = await login(email, pw, rememberMe);
       setForm(f => ({ ...f, password: '', passwordConfirm: '' }));
-      if (cred?.user?.emailVerified) {
-        const isPlatform = await resolvePlatformAdmin(cred.user);
+      const activeUser = cred?.user || auth.currentUser;
+      if (activeUser && !activeUser.emailVerified && typeof activeUser.reload === 'function') {
+        try {
+          await activeUser.reload();
+        } catch {}
+      }
+      if (activeUser?.emailVerified) {
+        autoVerifyHandledRef.current = true;
+        setIdentity({
+          uid: activeUser.uid,
+          email: activeUser.email,
+          emailVerified: true,
+          displayName: activeUser.displayName
+        });
+        const isPlatform = await resolvePlatformAdmin(activeUser);
         if (isPlatform) {
           clearPendingSignupFlow();
           return;
         }
+        await loadUserWorkspacesAndInvites(activeUser, {
+          successMessage: '이메일이 인증되었습니다. 회원사 기본정보를 입력해 주세요.'
+        });
       }
-      // onIdTokenChanged가 플랫폼 관리자 판별 및 워크스페이스 로딩을 안전하게 처리합니다.
     } catch (err) {
+      autoVerifyHandledRef.current = false;
       setForm(f => ({ ...f, password: '', passwordConfirm: '' }));
       if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
         showMsg('이메일 또는 비밀번호가 올바르지 않습니다.', 'error');
@@ -1534,7 +1552,7 @@ export default function AuthGate({children}) {
     if (fallbackEmail) {
       setForm(f => ({ ...f, email: f.email || fallbackEmail }));
     }
-    showMsg('등록된 계정으로 로그인해 주세요.', 'info');
+    showMsg('이메일이 인증되었습니다. 로그인하시면 회원사 기본정보 입력 화면이 열립니다.', 'success');
   };
 
   const handleLogout = async () => {
@@ -1677,13 +1695,13 @@ export default function AuthGate({children}) {
                 </div>
 
                 <div className="auth-reg-pill">
-                  <span>이메일 인증 완료</span>
+                  <span>✓ 이메일이 인증되었습니다</span>
                 </div>
 
                 <h2 className="auth-reg-complete-title">계정이 등록되었습니다.</h2>
 
                 <p className="auth-reg-complete-sub">
-                  이메일 주소 인증이 완료되어 Linker X 계정이 정상 등록되었습니다.
+                  이메일이 인증되었습니다. 로그인 후 회원사 기본정보를 입력하시면 바로 업무를 시작할 수 있습니다.
                 </p>
 
                 {(verifiedTargetEmail || identity?.email) && (
@@ -1722,8 +1740,8 @@ export default function AuthGate({children}) {
                   {(identity?.emailVerified || auth.currentUser?.emailVerified)
                     ? (signupTarget === 'existing_tenant'
                         ? '확인 · 소속 회사 연결하기 →'
-                        : '확인 · 회원사 정보 입력하기 →')
-                    : '확인 · 로그인하기 →'}
+                        : '확인 · 회원사 기본정보 입력하기 →')
+                    : '확인 · 로그인하고 기본정보 입력하기 →'}
                 </button>
 
                 <div className="auth-reg-footnote">
@@ -2297,7 +2315,7 @@ export default function AuthGate({children}) {
           <>
             <div className="auth-new-tenant">
               <div className="auth-new-tenant-head">
-                <h2 className="auth-mode-title auth-new-tenant-title">회원사 추가 정보</h2>
+                <h2 className="auth-mode-title auth-new-tenant-title">회원사 기본정보 입력</h2>
                 <span className="auth-new-tenant-badge">30일 무료 · 즉시개설</span>
               </div>
               <div className="auth-new-tenant-account">
@@ -2308,13 +2326,13 @@ export default function AuthGate({children}) {
                   </svg>
                 </div>
                 <div className="auth-account-meta">
-                  <span className="auth-account-caption">인증 완료 계정</span>
+                  <span className="auth-account-caption">이메일 인증됨</span>
                   <strong className="auth-account-email">{identity.email}</strong>
                 </div>
                 <em className="auth-account-verified-pill">✓ 인증됨</em>
               </div>
               <p className="auth-desc auth-new-tenant-desc">
-                입력 완료 시 회사 ID·관리자 권한 즉시 발급
+                이메일이 인증되었습니다. 아래 회원사 기본정보를 입력하면 회사 개설 및 관리자 권한이 즉시 발급됩니다.
               </p>
 
               <form onSubmit={handleNewTenantSubmit} className="auth-form auth-new-tenant-form">

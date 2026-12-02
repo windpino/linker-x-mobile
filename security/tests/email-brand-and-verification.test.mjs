@@ -182,3 +182,12 @@ test('7. 이메일 인증 완료 후 단일 확인 그래픽 화면("계정이 �
   assert.match(gateSrc, /proceedAfterEmailVerified\(u,\s*flowTarget,\s*\{\s*silent:\s*true\s*\}\)/);
   assert.equal(gateSrc.includes('}, 800);'), false, '이메일 인증 결과 화면을 끊는 800ms 강제 타이머가 제거되어야 합니다.');
 });
+
+test('8. 이메일 인증 후 로그인 시 "이메일이 인증되었습니다" 안내 및 회원사 기본정보 입력란 즉시 표시 검증', () => {
+  const gateSrc = fs.readFileSync(new URL('../../src/auth/AuthGate.jsx', import.meta.url), 'utf8');
+  assert.match(gateSrc, /이메일이 인증되었습니다\. 회원사 기본정보를 입력해 주세요\./);
+  assert.match(gateSrc, /이메일이 인증되었습니다\. 로그인하시면 회원사 기본정보 입력 화면이 열립니다\./);
+  assert.match(gateSrc, /회원사 기본정보 입력/);
+  assert.match(gateSrc, /await activeUser\.reload\(\)/);
+  assert.match(gateSrc, /await loadUserWorkspacesAndInvites\(activeUser,\s*\{\s*successMessage:\s*'이메일이 인증되었습니다\. 회원사 기본정보를 입력해 주세요\.'\s*\}\)/);
+});
