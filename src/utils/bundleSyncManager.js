@@ -140,7 +140,7 @@ export const deduplicatePartners = (list) => {
  * Filter bundle list strictly for the target companyId and deduplicate
  */
 export const filterBundleListForCompany = (companyId, colName, rawList) => {
-  if (!Array.isArray(rawList) || !companyId) return [];
+  if (!Array.isArray(rawList) || !companyId || companyId === 'default' || companyId === 'default_company') return [];
   const targetId = String(companyId);
   const requiresName = ['products', 'categories', 'partners', 'warehouses'].includes(colName);
 
@@ -154,7 +154,25 @@ export const filterBundleListForCompany = (companyId, colName, rawList) => {
     if (item.productName === '동명 고급 크릴 1kg' || item.productName === '제주 각크릴 블록' || item.name === '동명 고급 크릴 1kg' || item.name === '제주 각크릴 블록') return false;
 
     if (requiresName && (!item.name || !String(item.name).trim())) return false;
-    
+
+    const docIdStr = String(item._docId || '');
+    const itemIdStr = String(item.id || '');
+    if (targetId !== 'no1dmkr') {
+      if (docIdStr.startsWith('no1dmkr_') || docIdStr.startsWith('rep_no1dmkr_') || itemIdStr.startsWith('rep_no1dmkr_')) {
+        return false;
+      }
+      if (colName === 'staffList') {
+        const uidLow = String(item.userId || '').toLowerCase().trim();
+        const emailLow = String(item.email || item.linkedEmail || '').toLowerCase().trim();
+        if (uidLow === 'windpino' && emailLow === 'windpino@naver.com') {
+          return false;
+        }
+      }
+    }
+    if (targetId !== 'default' && docIdStr.startsWith('default_')) {
+      return false;
+    }
+
     // Strict isolation: An item without companyId is legacy and ONLY belongs to 'no1dmkr'
     if (!item.companyId) {
       return targetId === 'no1dmkr';
@@ -201,8 +219,9 @@ export const getLocalBundle = (companyId, colName) => {
  * Save bundle data and version to localStorage (and IndexedDB for large datasets)
  */
 export const setLocalBundle = (companyId, colName, list, version = null) => {
+  if (!companyId || companyId === 'default' || companyId === 'default_company') return;
   try {
-    const safeList = Array.isArray(list) ? list : [];
+    const safeList = filterBundleListForCompany(companyId, colName, Array.isArray(list) ? list : []);
     const serialized = JSON.stringify(safeList);
     if (safeList.length === 0) {
       removeIdbBundle(companyId, colName);
@@ -385,10 +404,31 @@ export const fetchBundle = async (companyId, colName) => {
  */
 export const saveBundle = async (companyId, colName, list) => {
   if (!canWriteBundle(companyId,colName)) throw new Error('해당 번들 쓰기 권한이 없습니다.');
-  if (!companyId || !db) return;
+  if (!companyId || companyId === 'default' || companyId === 'default_company' || !db) return;
   try {
-    const cleanList = (list || []).map(item => {
-      const clean = { ...item };
+    const targetId = String(companyId);
+    const stamped = (Array.isArray(list) ? list : [])
+      .filter(item => {
+        if (!item || typeof item !== 'object') return false;
+        if (item.companyId && String(item.companyId) !== targetId) return false;
+        const docIdStr = String(item._docId || '');
+        const itemIdStr = String(item.id || '');
+        if (targetId !== 'no1dmkr') {
+          if (docIdStr.startsWith('no1dmkr_') || docIdStr.startsWith('rep_no1dmkr_') || itemIdStr.startsWith('rep_no1dmkr_')) {
+            return false;
+          }
+          if (colName === 'staffList') {
+            const uidLow = String(item.userId || '').toLowerCase().trim();
+            const emailLow = String(item.email || item.linkedEmail || '').toLowerCase().trim();
+            if (uidLow === 'windpino' && emailLow === 'windpino@naver.com') return false;
+          }
+        }
+        return true;
+      })
+      .map(item => ({ ...item, companyId: targetId }));
+
+    const cleanList = filterBundleListForCompany(targetId, colName, stamped).map(item => {
+      const clean = { ...item, companyId: targetId };
       delete clean._docId;
       return clean;
     });
@@ -470,10 +510,11 @@ export const saveBundle = async (companyId, colName, list) => {
  * Upsert or Delete a single item inside the bundle (Write count: 1)
  */
 export const saveBundleItem = async (companyId, colName, item, action = 'upsert') => {
-  if (!companyId) return;
+  if (!companyId || companyId === 'default' || companyId === 'default_company') return;
   const currentList = getLocalBundle(companyId, colName) || [];
   let nextList = [];
 
+  const targetId = String(companyId);
   const itemId = item.id || item._docId || item.userId || item.name;
 
   if (action === 'delete') {
@@ -483,18 +524,19 @@ export const saveBundleItem = async (companyId, colName, item, action = 'upsert'
     });
   } else {
     // Upsert (Add or Update)
+    const stampedItem = { ...item, companyId: targetId, updatedAt: new Date().toISOString() };
     let found = false;
     nextList = currentList.map(existing => {
       const exId = existing.id || existing._docId || existing.userId || existing.name;
       if (String(exId) === String(itemId)) {
         found = true;
-        return { ...existing, ...item, updatedAt: new Date().toISOString() };
+        return { ...existing, ...stampedItem };
       }
       return existing;
     });
 
     if (!found) {
-      nextList.push({ ...item, updatedAt: new Date().toISOString() });
+      nextList.push(stampedItem);
     }
   }
 

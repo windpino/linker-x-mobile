@@ -862,7 +862,7 @@ const SalesReport = ({
     }, 400);
   };
 
-  const companyName = currentUser?.companyName || '동명크릴';
+  const companyName = currentUser?.companyName || '';
   const lastUpdateTime = useMemo(() => {
     const d = new Date();
     return `${formatDateLocal(d)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;

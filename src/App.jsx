@@ -1,4 +1,5 @@
 import { getDocs, getDoc } from './auth/tenantFirestore';
+import { clearSessionScope } from './auth/sessionScope';
 import { signOut } from 'firebase/auth';
 import { reauthenticate } from './auth/client';
 import { canUserViewSchedule, shouldNotifyUserForSchedule } from './utils/scheduleVisibility';
@@ -220,11 +221,13 @@ function App({ authSession }) {
 
   const getInitialStateFromCache = (key, fallback) => {
     try {
-      let companyId = '';
-      const savedUser = localStorage.getItem('currentUser');
-      if (savedUser && savedUser !== 'undefined' && savedUser !== 'null') {
-        const u = JSON.parse(savedUser);
-        if (u && u.companyId) companyId = u.companyId;
+      let companyId = authSession?.companyId || '';
+      if (!companyId) {
+        const savedUser = localStorage.getItem('currentUser');
+        if (savedUser && savedUser !== 'undefined' && savedUser !== 'null') {
+          const u = JSON.parse(savedUser);
+          if (u && u.companyId) companyId = u.companyId;
+        }
       }
       if (!companyId) return fallback;
 
@@ -311,7 +314,9 @@ function App({ authSession }) {
   const [scheduleTypes, setScheduleTypes] = useState([]);
   const [hiddenScheduleTypes, setHiddenScheduleTypes] = useState(() => {
     try {
-      const saved = localStorage.getItem('hiddenScheduleTypes');
+      const cid = authSession?.companyId;
+      if (!cid) return [];
+      const saved = localStorage.getItem(`hiddenScheduleTypes_${cid}`);
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -321,7 +326,8 @@ function App({ authSession }) {
   // Firestore에서 일정유형 데이터를 fetch(불러오기)하여 로딩하는 훅
   React.useEffect(() => {
     const fetchScheduleTypes = async () => {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
+      if (!companyId) return;
       try {
         const querySnapshot = await getDocs(collection(db, 'companies', companyId, 'schedule_types'));
         let typesList = [];
@@ -347,12 +353,12 @@ function App({ authSession }) {
         }
         
         setScheduleTypes(typesList);
-        localStorage.setItem('scheduleTypes', JSON.stringify(typesList));
+        localStorage.setItem(`scheduleTypes_${companyId}`, JSON.stringify(typesList));
       } catch (err) {
         console.error("Error fetching schedule types from Firestore:", err);
         let local = [];
         try {
-          const raw = localStorage.getItem('scheduleTypes');
+          const raw = localStorage.getItem(`scheduleTypes_${companyId}`);
           if (raw && raw !== 'undefined' && raw !== 'null') {
             local = JSON.parse(raw) || [];
           }
@@ -363,7 +369,7 @@ function App({ authSession }) {
       }
     };
 
-    if (currentUser) {
+    if (currentUser?.companyId) {
       fetchScheduleTypes();
     }
   }, [currentUser]);
@@ -836,10 +842,13 @@ function App({ authSession }) {
   
   const [licenseData, setLicenseData] = useState(() => {
     try {
-      const raw = localStorage.getItem('licenseData');
-      if (raw && raw !== 'undefined' && raw !== 'null') {
-        const parsed = JSON.parse(raw);
-        if (parsed) return parsed;
+      const cid = authSession?.companyId;
+      if (cid) {
+        const raw = localStorage.getItem(`licenseData_${cid}`);
+        if (raw && raw !== 'undefined' && raw !== 'null') {
+          const parsed = JSON.parse(raw);
+          if (parsed) return parsed;
+        }
       }
     } catch (e) {}
     return {
@@ -946,10 +955,13 @@ function App({ authSession }) {
   
   const [systemSettings, setSystemSettings] = useState(() => {
     try {
-      const raw = localStorage.getItem('systemSettings');
-      if (raw && raw !== 'undefined' && raw !== 'null') {
-        const parsed = JSON.parse(raw);
-        if (parsed) return parsed;
+      const cid = authSession?.companyId;
+      if (cid) {
+        const raw = localStorage.getItem(`systemSettings_${cid}`);
+        if (raw && raw !== 'undefined' && raw !== 'null') {
+          const parsed = JSON.parse(raw);
+          if (parsed) return parsed;
+        }
       }
     } catch (e) {}
     return {
@@ -993,7 +1005,8 @@ function App({ authSession }) {
 
   const [staffZones, setStaffZones] = useState(() => {
     try {
-      const saved = localStorage.getItem('staffZones');
+      const cid = authSession?.companyId;
+      const saved = cid ? localStorage.getItem(`staffZones_${cid}`) : null;
       return saved ? JSON.parse(saved) : ['서울', '경기', '인천', '부산', '대구', '대전', '광주', '울산', '세종', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'];
     } catch {
       return ['서울', '경기', '인천', '부산', '대구', '대전', '광주', '울산', '세종', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'];
@@ -1002,7 +1015,8 @@ function App({ authSession }) {
 
   const [staffJobTitles, setStaffJobTitles] = useState(() => {
     try {
-      const saved = localStorage.getItem('staffJobTitles');
+      const cid = authSession?.companyId;
+      const saved = cid ? localStorage.getItem(`staffJobTitles_${cid}`) : null;
       return saved ? JSON.parse(saved) : ['대표', '이사', '부장', '차장', '과장', '대리', '사원', '주임', '팀장', '실장', '본부장', '고문', '자문'];
     } catch {
       return ['대표', '이사', '부장', '차장', '과장', '대리', '사원', '주임', '팀장', '실장', '본부장', '고문', '자문'];
@@ -1052,7 +1066,8 @@ function App({ authSession }) {
     if (!currentUser || currentView === 'login' || currentView === 'super_admin') return;
     
     // We run the cleanup once when the user is logged in
-    const companyId = currentUser.companyId || 'default';
+    const companyId = currentUser.companyId;
+    if (!companyId) return;
     const hasCleanedUp = sessionStorage.getItem(`logs_cleaned_${companyId}`);
     if (hasCleanedUp) return;
 
@@ -1108,6 +1123,7 @@ function App({ authSession }) {
 
   const handleLogout = async () => {
     await signOut(auth);
+    clearSessionScope({ purgeCache: true });
     setCurrentUser(null);
     localStorage.removeItem('currentUser');
     localStorage.removeItem('autoLogin');
@@ -1194,7 +1210,7 @@ function App({ authSession }) {
     // Hydrate companySettings and systemSettings immediately from localStorage
     try {
       let parsedComp = null;
-      const cachedComp = localStorage.getItem(`companySettings_${companyId}`) || localStorage.getItem('companySettings');
+      const cachedComp = localStorage.getItem(`companySettings_${companyId}`);
       if (cachedComp && cachedComp !== 'undefined' && cachedComp !== 'null') {
         parsedComp = JSON.parse(cachedComp);
       }
@@ -1204,7 +1220,7 @@ function App({ authSession }) {
       }
       if (parsedComp) setCompanySettings(parsedComp);
 
-      const cachedSys = localStorage.getItem(`systemSettings_${companyId}`) || localStorage.getItem('systemSettings');
+      const cachedSys = localStorage.getItem(`systemSettings_${companyId}`);
       if (cachedSys && cachedSys !== 'undefined' && cachedSys !== 'null') {
         const parsedSys = JSON.parse(cachedSys);
         if (parsedSys) setSystemSettings(parsedSys);
@@ -1251,7 +1267,6 @@ function App({ authSession }) {
           };
           setWarehouses([defaultWH]);
           localStorage.setItem(`warehouses_${companyId}`, JSON.stringify([defaultWH]));
-          localStorage.setItem('warehouses', JSON.stringify([defaultWH]));
           saveBundle(companyId, 'warehouses', [defaultWH]).catch(() => {});
         }
 
@@ -1286,7 +1301,6 @@ function App({ authSession }) {
           };
           setStaffList([repStaff]);
           localStorage.setItem(`staffList_${companyId}`, JSON.stringify([repStaff]));
-          localStorage.setItem('staffList', JSON.stringify([repStaff]));
           saveBundle(companyId, 'staffList', [repStaff]).catch(() => {});
         }
       } catch (initErr) {
@@ -1321,7 +1335,7 @@ function App({ authSession }) {
             }
 
             if (!compData) {
-              const cached = localStorage.getItem(`companySettings_${companyId}`) || localStorage.getItem('companySettings');
+              const cached = localStorage.getItem(`companySettings_${companyId}`);
               if (cached) {
                 try { compData = JSON.parse(cached); } catch {}
               }
@@ -1360,7 +1374,6 @@ function App({ authSession }) {
                   const updated = { ...prev, company: nextComp };
                   try {
                     localStorage.setItem(`systemSettings_${companyId}`, JSON.stringify(updated));
-                    localStorage.setItem('systemSettings', JSON.stringify(updated));
                   } catch {}
                   return updated;
                 }
@@ -1382,7 +1395,6 @@ function App({ authSession }) {
                   };
                   try {
                     localStorage.setItem(`systemSettings_${companyId}`, JSON.stringify(merged));
-                    localStorage.setItem('systemSettings', JSON.stringify(merged));
                   } catch {}
                   return merged;
                 });
@@ -1515,7 +1527,8 @@ function App({ authSession }) {
   // 페이지 새로고침 / 앱 마운트 시 1회 동기화 (자동 실시간 리스너 없음)
   React.useEffect(() => {
     if (!currentUser || currentView === 'login' || currentView === 'super_admin') return;
-    const companyId = currentUser.companyId || 'default';
+    const companyId = currentUser.companyId;
+    if (!companyId) return;
     syncCompanyDataOnce(companyId, false);
   }, [currentUser?.companyId, currentView, syncCompanyDataOnce]);
 
@@ -1548,18 +1561,10 @@ function App({ authSession }) {
     
     if (isCleaned !== CLEANUP_VER) {
       try {
-        // Filter out unwanted schedule types from existing data
-        const rawTypes = localStorage.getItem('scheduleTypes');
-        const currentTypes = (rawTypes && rawTypes !== 'undefined' && rawTypes !== 'null') ? JSON.parse(rawTypes) : [];
-        const unwanted = ['기타', '지시사항', 'TestType', '011', 'to'];
-        const filteredTypes = Array.isArray(currentTypes) ? currentTypes.filter(t => !unwanted.includes(t)) : [];
-        
-        if (filteredTypes.length === 0) filteredTypes.push('일반');
-        localStorage.setItem('scheduleTypes', JSON.stringify(filteredTypes));
-        
-        // Clear any other suspected remnants but keep core data
-        localStorage.removeItem('fishing_portal_data'); 
+        // Clear any legacy suspected remnants
+        localStorage.removeItem('fishing_portal_data');
         localStorage.removeItem('catch_reports');
+        localStorage.removeItem('scheduleTypes');
       } catch (e) {
         console.warn('Cleanup version migration error:', e);
       }
@@ -2079,23 +2084,21 @@ function App({ authSession }) {
 
       if (linkedOrders.length > 0) {
         setSalesOrders(nextSalesOrders);
-        const curCache = JSON.parse(localStorage.getItem('salesOrders')) || [];
+        const curCache = JSON.parse(localStorage.getItem(`salesOrders_${companyId}`)) || [];
         const updatedCache = curCache.map(so => {
           if (linkedOrders.some(lo => String(lo.id) === String(so.id))) {
             return { ...so, status: '대기', isCompleted: false, salesInvoiceId: null };
           }
           return so;
         });
-        localStorage.setItem('salesOrders', JSON.stringify(updatedCache));
+        localStorage.setItem(`salesOrders_${companyId}`, JSON.stringify(updatedCache));
       }
 
       const prefix = `_${companyId}`;
-      const curTransferCache = JSON.parse(localStorage.getItem(`inventoryTransferHistory${prefix}`)) || JSON.parse(localStorage.getItem('inventoryTransferHistory')) || [];
+      const curTransferCache = JSON.parse(localStorage.getItem(`inventoryTransferHistory${prefix}`)) || [];
       const updatedTransferCache = curTransferCache.filter(h => !deletedTransferIds.has(String(h.id)));
-      localStorage.setItem(`inventoryTransferHistory${prefix}`, JSON.stringify(updatedTransferCache));
       localStorage.setItem(`inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
       localStorage.setItem(`bundle_inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
-      localStorage.setItem('inventoryTransferHistory', JSON.stringify(updatedTransferCache));
 
       // 7. 백그라운드 비동기 번들 저장 및 감사 로그 (사용자 응답 차단 안 함)
       (async () => {
@@ -2275,9 +2278,8 @@ function App({ authSession }) {
       setSalesOrders(nextSalesOrders);
       await saveBundle(companyId, 'salesOrders', nextSalesOrders);
 
-      const curCache = JSON.parse(localStorage.getItem('salesOrders')) || [];
+      const curCache = JSON.parse(localStorage.getItem(`salesOrders_${companyId}`)) || [];
       const updatedCache = curCache.filter(so => String(so.id) !== String(id));
-      localStorage.setItem('salesOrders', JSON.stringify(updatedCache));
       localStorage.setItem(`salesOrders_${companyId}`, JSON.stringify(updatedCache));
       localStorage.setItem(`bundle_salesOrders_${companyId}`, JSON.stringify(updatedCache));
 
@@ -2287,9 +2289,8 @@ function App({ authSession }) {
         setInventoryTransferHistory(nextTransfers);
         await saveBundle(companyId, 'inventoryTransferHistory', nextTransfers);
 
-        const curTransferCache = JSON.parse(localStorage.getItem('inventoryTransferHistory')) || [];
+        const curTransferCache = JSON.parse(localStorage.getItem(`inventoryTransferHistory_${companyId}`)) || [];
         const updatedTransferCache = curTransferCache.filter(h => !deletedIds.has(String(h.id)));
-        localStorage.setItem('inventoryTransferHistory', JSON.stringify(updatedTransferCache));
         localStorage.setItem(`inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
         localStorage.setItem(`bundle_inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
       }
@@ -3364,19 +3365,19 @@ function App({ authSession }) {
           showToast('즐겨찾기 메뉴에 추가되었습니다.', 'success');
         }
         
-        // 로컬스토리지 저장
-        const key = currentUser?.userId ? `favoriteMenus_${currentUser.userId}` : 'favoriteMenus';
-        localStorage.setItem(key, JSON.stringify(next));
-        
-        // 파이어베이스 저장 (Firestore 동기화)
+        // 로컬스토리지 저장 (회사/사용자 격리)
         if (currentUser?.companyId) {
-          const docRef = currentUser.userId 
+          const key = currentUser.userId
+            ? `favoriteMenus_${currentUser.userId}`
+            : `favoriteMenus_${currentUser.companyId}`;
+          localStorage.setItem(key, JSON.stringify(next));
+          if (currentUser.userId) {
+            localStorage.setItem(`favoriteMenus_${currentUser.companyId}`, JSON.stringify(next));
+          }
+          const docRef = currentUser.userId
             ? doc(db, 'companies', currentUser.companyId, 'userSettings', currentUser.userId + '_favoriteMenus')
             : doc(db, 'companies', currentUser.companyId, 'settings', 'favoriteMenus');
           setDoc(docRef, { value: next })
-            .catch(err => console.warn('Firebase favorite sync failed:', err));
-        } else {
-          setDoc(doc(db, 'settings', 'favoriteMenus'), { value: next })
             .catch(err => console.warn('Firebase favorite sync failed:', err));
         }
 
@@ -5378,13 +5379,17 @@ function App({ authSession }) {
                   const next = prev.includes(typeName)
                     ? prev.filter(t => t !== typeName)
                     : [...prev, typeName];
-                  localStorage.setItem('hiddenScheduleTypes', JSON.stringify(next));
+                  if (currentUser?.companyId) {
+                    localStorage.setItem(`hiddenScheduleTypes_${currentUser.companyId}`, JSON.stringify(next));
+                  }
                   return next;
                 });
               }}
               onSetHiddenScheduleTypes={(val) => {
                 setHiddenScheduleTypes(val);
-                localStorage.setItem('hiddenScheduleTypes', JSON.stringify(val));
+                if (currentUser?.companyId) {
+                  localStorage.setItem(`hiddenScheduleTypes_${currentUser.companyId}`, JSON.stringify(val));
+                }
               }}
               onOpenTypeManagement={() => setIsTypeManagementOpen(true)}
               onOpenSalesInvoiceListForDate={(date) => {
@@ -6462,7 +6467,6 @@ function App({ authSession }) {
                   try {
                     localStorage.setItem(`inventory_${companyId}`, JSON.stringify(val));
                     localStorage.setItem(`bundle_inventory_${companyId}`, JSON.stringify(val));
-                    localStorage.setItem('inventory', JSON.stringify(val));
                   } catch (e) {}
                   try {
                     await Promise.race([
@@ -6482,7 +6486,6 @@ function App({ authSession }) {
                   setSystemSettings(val);
                   try {
                     localStorage.setItem(`systemSettings_${companyId}`, JSON.stringify(val));
-                    localStorage.setItem('systemSettings', JSON.stringify(val));
                   } catch (e) {}
                   try {
                     await Promise.race([
@@ -6511,7 +6514,6 @@ function App({ authSession }) {
                   setCompanySettings(prev => ({ ...(prev || {}), ...cleanComp }));
                   try {
                     localStorage.setItem(`companySettings_${companyId}`, JSON.stringify(cleanComp));
-                    localStorage.setItem('companySettings', JSON.stringify(cleanComp));
                     const devComps = JSON.parse(localStorage.getItem('dev_companies') || '[]');
                     const idx = devComps.findIndex(c => c.id === companyId);
                     if (idx >= 0) devComps[idx] = { ...devComps[idx], ...cleanComp };
@@ -6694,10 +6696,10 @@ function App({ authSession }) {
                 });
               }
 
-              const license = localStorage.getItem('licenseData');
+              const license = localStorage.getItem(`licenseData_${companyId}`);
               localStorage.clear();
               try { sessionStorage.clear(); } catch (e) {}
-              if (license) localStorage.setItem('licenseData', license);
+              if (license) localStorage.setItem(`licenseData_${companyId}`, license);
               localStorage.setItem('system_cleaned_ver', '20260509_v3');
               localStorage.setItem('currentUser', JSON.stringify(preservedAdmin));
 
@@ -7071,7 +7073,6 @@ function App({ authSession }) {
               try {
                 const mergedComp = { ...(companySettings || {}), ...info };
                 localStorage.setItem(`companySettings_${currentUser.companyId}`, JSON.stringify(mergedComp));
-                localStorage.setItem('companySettings', JSON.stringify(mergedComp));
                 const devCompanies = JSON.parse(localStorage.getItem('dev_companies') || '[]');
                 const idx = devCompanies.findIndex(c => c.id === currentUser.companyId);
                 if (idx !== -1) {
@@ -7087,7 +7088,6 @@ function App({ authSession }) {
             if (currentUser?.companyId) {
               try {
                 localStorage.setItem(`systemSettings_${currentUser.companyId}`, JSON.stringify(newSettings));
-                localStorage.setItem('systemSettings', JSON.stringify(newSettings));
               } catch {}
               setDoc(doc(db, 'companies', currentUser.companyId, 'settings', 'systemSettings'), { value: newSettings, companyId: currentUser.companyId }, { merge: true }).catch(e => console.warn('update systemSettings error:', e));
             }
@@ -7431,7 +7431,7 @@ function App({ authSession }) {
           context={getAgentContext()}
           isOpen={isDevAssistantOpen}
           onToggle={() => setIsDevAssistantOpen(!isDevAssistantOpen)}
-          companyId={currentUser?.companyId || 'no1dmkr'}
+          companyId={currentUser?.companyId || ''}
           currentUser={currentUser}
         />
       )}

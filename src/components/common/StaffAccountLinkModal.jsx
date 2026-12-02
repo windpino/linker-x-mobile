@@ -41,7 +41,11 @@ export default function StaffAccountLinkModal({
     setBusy(true);
     setErrorMsg('');
     try {
-      const cid = currentUser?.companyId || 'no1dmkr';
+      const cid = currentUser?.companyId;
+      if (!cid) {
+        setErrorMsg('회사 정보를 확인할 수 없습니다.');
+        return;
+      }
       const staffId = targetStaff?.id || targetStaff?.userId;
       const res = await callAuth('createStaffInvitation', {
         companyId: cid,
@@ -84,7 +88,11 @@ export default function StaffAccountLinkModal({
 
     setBusy(true);
     try {
-      const cid = currentUser?.companyId || 'no1dmkr';
+      const cid = currentUser?.companyId;
+      if (!cid) {
+        alert('회사 정보를 확인할 수 없습니다.');
+        return;
+      }
       await callAuth('connectStaffAccount', {
         companyId: cid,
         staffId,

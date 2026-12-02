@@ -3,10 +3,27 @@ import {
   connectFirestoreEmulator,
   getFirestore, 
   initializeFirestore, 
-  persistentLocalCache, 
-  persistentMultipleTabManager 
+  memoryLocalCache
 } from "firebase/firestore";
 import { getAuth, connectAuthEmulator } from "firebase/auth";
+
+// Clean up any legacy persistent Firestore IndexedDB caches so cross-account/tenant
+// documents are never served offline across logins on the same mobile browser.
+if (typeof window !== 'undefined' && window.indexedDB) {
+  try {
+    if (typeof window.indexedDB.databases === 'function') {
+      window.indexedDB.databases().then((dbs) => {
+        (dbs || []).forEach((dbInfo) => {
+          if (dbInfo?.name && dbInfo.name.includes('firestore')) {
+            try {
+              window.indexedDB.deleteDatabase(dbInfo.name);
+            } catch (e) {}
+          }
+        });
+      }).catch(() => {});
+    }
+  } catch (e) {}
+}
 
 const getCleanEnv = (val) => {
   if (typeof val !== 'string') return val;
@@ -66,12 +83,10 @@ const app = initializeApp(firebaseConfig);
 let dbInstance;
 try {
   dbInstance = initializeFirestore(app, {
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager()
-    })
+    localCache: memoryLocalCache()
   });
 } catch (e) {
-  console.warn("Firestore persistentLocalCache initialization fallback:", e);
+  console.warn("Firestore memoryLocalCache initialization fallback:", e);
   dbInstance = getFirestore(app);
 }
 

@@ -6,7 +6,7 @@ import StaffRegistration from './StaffRegistration';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
 import { db } from '../firebase';
 import { doc, setDoc, deleteDoc, writeBatch, collection, getDocs } from 'firebase/firestore';
-import { saveBundle } from '../utils/bundleSyncManager';
+import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
 import StaffAccountLinkModal from './common/StaffAccountLinkModal';
 import { callAuth } from '../auth/client';
 import './Staff.css';
@@ -24,7 +24,8 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
 
   const fetchConnectionRequests = useCallback(async () => {
     try {
-      const cid = currentUser?.companyId || 'no1dmkr';
+      const cid = currentUser?.companyId;
+      if (!cid) return;
       const reqs = await callAuth('listStaffConnectionRequests', { companyId: cid });
       if (Array.isArray(reqs)) {
         setConnectionRequests(reqs);
@@ -68,7 +69,11 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
     }
 
     try {
-      const cid = currentUser?.companyId || 'no1dmkr';
+      const cid = currentUser?.companyId;
+      if (!cid) {
+        alert('회사 정보를 확인할 수 없습니다. 다시 로그인해 주세요.');
+        return;
+      }
       await callAuth('revokeStaffAccess', {
         companyId: cid,
         staffId: staff.id,
@@ -76,10 +81,11 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
       });
 
       const staffKey = getStaffKey(staff);
-      const nextStaffList = (staffList || []).map(s => {
+      const nextStaffList = filterBundleListForCompany(cid, 'staffList', (staffList || []).map(s => {
         if (getStaffKey(s) === staffKey) {
           return {
             ...s,
+            companyId: cid,
             accountStatus: 'unlinked',
             linkedUid: null,
             linkedEmail: null,
@@ -88,11 +94,10 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
           };
         }
         return s;
-      });
+      }));
       if (setStaffList) setStaffList(withoutSecrets(nextStaffList));
       await saveBundle(cid, 'staffList', nextStaffList);
       localStorage.setItem(`staffList_${cid}`, JSON.stringify(nextStaffList));
-      localStorage.setItem('staffList', JSON.stringify(nextStaffList));
 
       alert(`[${staff.name}] 직원의 로그인 계정 연결이 해제(퇴사 처리)되었습니다.`);
     } catch (err) {
@@ -130,16 +135,21 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
     let isMounted = true;
     const syncFirestoreStaff = async () => {
       try {
-        const companyId = currentUser?.companyId || 'default';
+        const companyId = currentUser?.companyId;
         if (!companyId || !db) return;
         const colRef = collection(db, 'companies', companyId, 'staffList');
         const snap = await getDocs(colRef);
+        const currentScopedList = filterBundleListForCompany(companyId, 'staffList', staffList || []);
         if (!snap.empty && isMounted) {
-          const remoteList = snap.docs.map(d => ({
-            ...d.data(),
-            _docId: d.id,
-            id: d.data().id ?? (isNaN(Number(d.id)) ? d.id : Number(d.id))
-          }));
+          const remoteList = filterBundleListForCompany(
+            companyId,
+            'staffList',
+            snap.docs.map(d => ({
+              ...d.data(),
+              _docId: d.id,
+              id: d.data().id ?? (isNaN(Number(d.id)) ? d.id : Number(d.id))
+            }))
+          );
 
           const getStaffKey = (s) => {
             if (s.userId && String(s.userId).trim()) return `uid_${String(s.userId).trim()}`;
@@ -155,7 +165,7 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
           };
 
           const mergedMap = new Map();
-          (staffList || []).forEach(s => {
+          currentScopedList.forEach(s => {
             mergedMap.set(getStaffKey(s), s);
           });
           remoteList.forEach(s => {
@@ -165,20 +175,19 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
               const isExistingNewer = (existing.updatedAt && s.updatedAt)
                 ? existing.updatedAt >= s.updatedAt
                 : Boolean(existing.updatedAt);
-              mergedMap.set(key, isExistingNewer ? { ...s, ...existing, _docId: s._docId } : { ...existing, ...s });
+              mergedMap.set(key, isExistingNewer ? { ...s, ...existing, _docId: s._docId, companyId } : { ...existing, ...s, companyId });
             } else {
-              mergedMap.set(key, s);
+              mergedMap.set(key, { ...s, companyId });
             }
           });
 
-          const mergedList = Array.from(mergedMap.values());
+          const mergedList = filterBundleListForCompany(companyId, 'staffList', Array.from(mergedMap.values()));
           if (mergedList.length !== (staffList || []).length || JSON.stringify(mergedList) !== JSON.stringify(staffList)) {
             if (setStaffList) setStaffList(withoutSecrets(mergedList));
             await saveBundle(companyId, 'staffList', mergedList);
             localStorage.setItem(`staffList_${companyId}`, JSON.stringify(mergedList));
-            localStorage.setItem('staffList', JSON.stringify(mergedList));
           }
-        } else if (snap.empty && isMounted && (!staffList || staffList.length === 0) && companyId && companyId !== 'linker_x_hq') {
+        } else if (snap.empty && isMounted && currentScopedList.length === 0 && companyId && companyId !== 'linker_x_hq') {
           // 회원사 최초 생성 시 대표 계정 자동 생성
           const repUserId = (currentUser?.email && currentUser.email.includes('@'))
             ? currentUser.email.split('@')[0]
@@ -209,7 +218,6 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
           if (setStaffList) setStaffList([repStaff]);
           await saveBundle(companyId, 'staffList', [repStaff]);
           localStorage.setItem(`staffList_${companyId}`, JSON.stringify([repStaff]));
-          localStorage.setItem('staffList', JSON.stringify([repStaff]));
           try {
             await setDoc(doc(db, 'companies', companyId, 'staffList', String(repStaff.id)), repStaff, { merge: true });
           } catch {}
@@ -239,7 +247,11 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
       return;
     }
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
+      if (!companyId) {
+        alert('회사 정보를 확인할 수 없습니다. 다시 로그인해 주세요.');
+        return;
+      }
       const trimmedUserId = staffData.userId ? String(staffData.userId).trim() : '';
       const isNewStaff = isCloning || !editingStaff;
       
@@ -346,14 +358,13 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
         return false;
       };
 
-      const currentList = staffList || [];
+      const currentList = filterBundleListForCompany(companyId, 'staffList', staffList || []);
       const filtered = isNewStaff ? currentList : currentList.filter(s => !isSameStaff(s));
-      const nextStaffList = [...filtered, finalData];
+      const nextStaffList = filterBundleListForCompany(companyId, 'staffList', [...filtered, finalData]);
 
       if (setStaffList) setStaffList(withoutSecrets(nextStaffList));
       await saveBundle(companyId, 'staffList', nextStaffList);
       localStorage.setItem(`staffList_${companyId}`, JSON.stringify(nextStaffList));
-      localStorage.setItem('staffList', JSON.stringify(nextStaffList));
 
       if (currentUser && (
         (trimmedUserId && currentUser.userId === trimmedUserId) ||
@@ -417,7 +428,11 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
       if (!window.confirm('정말 이 직원을 삭제하시겠습니까?')) return false;
     }
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
+      if (!companyId) {
+        alert('회사 정보를 확인할 수 없습니다. 다시 로그인해 주세요.');
+        return;
+      }
       const staff = typeof staffOrId === 'object' ? staffOrId : staffList.find(s => String(s.id) === String(staffOrId));
 
       const docIdsToDelete = new Set();
@@ -464,11 +479,10 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
         return false;
       };
 
-      const nextStaffList = (staffList || []).filter(s => !isTargetStaff(s));
+      const nextStaffList = filterBundleListForCompany(companyId, 'staffList', (staffList || []).filter(s => !isTargetStaff(s)));
       if (setStaffList) setStaffList(withoutSecrets(nextStaffList));
       await saveBundle(companyId, 'staffList', nextStaffList);
       localStorage.setItem(`staffList_${companyId}`, JSON.stringify(nextStaffList));
-      localStorage.setItem('staffList', JSON.stringify(nextStaffList));
 
       if (logOperation) {
         await logOperation({
@@ -515,7 +529,9 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
   };
 
   const sortStaffList = (list) => {
-    return [...(list || [])].sort((a, b) => {
+    const cid = currentUser?.companyId;
+    const baseList = cid ? filterBundleListForCompany(cid, 'staffList', list || []) : (list || []);
+    return [...baseList].sort((a, b) => {
       const seqA = a.sequence !== undefined && a.sequence !== null && String(a.sequence).trim() !== '' ? a.sequence : null;
       const seqB = b.sequence !== undefined && b.sequence !== null && String(b.sequence).trim() !== '' ? b.sequence : null;
 
@@ -560,13 +576,13 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
     setDragOverIndex(null);
 
     // 1. 상태 즉시 업데이트
+    const companyId = currentUser?.companyId;
+    if (!companyId) return;
     if (setStaffList) setStaffList(withoutSecrets(reorderedList));
 
     // 2. LocalStorage 및 번들 저장
-    const companyId = currentUser?.companyId || 'default';
     await saveBundle(companyId, 'staffList', reorderedList);
     localStorage.setItem(`staffList_${companyId}`, JSON.stringify(reorderedList));
-    localStorage.setItem('staffList', JSON.stringify(reorderedList));
 
     // 3. Firestore writeBatch 업데이트
     try {
@@ -1006,26 +1022,28 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
         staffList={sortStaffList(staffList)}
         currentUser={currentUser}
         onInviteSuccess={(staffId, email) => {
-          const nextStaffList = (staffList || []).map(s => {
+          const cid = currentUser?.companyId;
+          if (!cid) return;
+          const nextStaffList = filterBundleListForCompany(cid, 'staffList', (staffList || []).map(s => {
             if (String(s.id) === String(staffId) || String(s.userId) === String(staffId)) {
-              return { ...s, accountStatus: 'invited', invitationEmail: email, invitedAt: new Date().toISOString() };
+              return { ...s, companyId: cid, accountStatus: 'invited', invitationEmail: email, invitedAt: new Date().toISOString() };
             }
             return s;
-          });
+          }));
           if (setStaffList) setStaffList(withoutSecrets(nextStaffList));
-          const cid = currentUser?.companyId || 'no1dmkr';
           saveBundle(cid, 'staffList', nextStaffList);
           localStorage.setItem(`staffList_${cid}`, JSON.stringify(nextStaffList));
         }}
         onConnectSuccess={(staffId, applicantUid, applicantEmail) => {
-          const nextStaffList = (staffList || []).map(s => {
+          const cid = currentUser?.companyId;
+          if (!cid) return;
+          const nextStaffList = filterBundleListForCompany(cid, 'staffList', (staffList || []).map(s => {
             if (String(s.id) === String(staffId) || String(s.userId) === String(staffId)) {
-              return { ...s, accountStatus: 'linked', linkedUid: applicantUid, linkedEmail: applicantEmail, linkedAt: new Date().toISOString() };
+              return { ...s, companyId: cid, accountStatus: 'linked', linkedUid: applicantUid, linkedEmail: applicantEmail, linkedAt: new Date().toISOString() };
             }
             return s;
-          });
+          }));
           if (setStaffList) setStaffList(withoutSecrets(nextStaffList));
-          const cid = currentUser?.companyId || 'no1dmkr';
           saveBundle(cid, 'staffList', nextStaffList);
           localStorage.setItem(`staffList_${cid}`, JSON.stringify(nextStaffList));
           fetchConnectionRequests();

@@ -1125,9 +1125,9 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
             const nextZones = [...staffZones, newZone];
             setStaffZones(nextZones);
             setFormData(prev => ({ ...prev, zone: newZone }));
-            const companyId = currentUser?.companyId || 'default';
+            const companyId = currentUser?.companyId;
+            if (!companyId) return;
             localStorage.setItem(`staffZones_${companyId}`, JSON.stringify(nextZones));
-            localStorage.setItem('staffZones', JSON.stringify(nextZones));
             try {
               await setDoc(doc(db, 'companies', companyId, 'settings', 'staffZones'), withoutSecrets({ value: nextZones, updatedAt: new Date().toISOString() }), { merge: true });
             } catch (e) {
@@ -1141,9 +1141,9 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
               if (formData.zone === zoneToDelete) {
                 setFormData(prev => ({ ...prev, zone: '' }));
               }
-              const companyId = currentUser?.companyId || 'default';
+              const companyId = currentUser?.companyId;
+              if (!companyId) return;
               localStorage.setItem(`staffZones_${companyId}`, JSON.stringify(nextZones));
-              localStorage.setItem('staffZones', JSON.stringify(nextZones));
               try {
                 await setDoc(doc(db, 'companies', companyId, 'settings', 'staffZones'), withoutSecrets({ value: nextZones, updatedAt: new Date().toISOString() }), { merge: true });
               } catch (e) {
@@ -1163,9 +1163,9 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
             const nextTitles = [...staffJobTitles, newTitle];
             setStaffJobTitles(nextTitles);
             setFormData(prev => ({ ...prev, jobTitle: newTitle }));
-            const companyId = currentUser?.companyId || 'default';
+            const companyId = currentUser?.companyId;
+            if (!companyId) return;
             localStorage.setItem(`staffJobTitles_${companyId}`, JSON.stringify(nextTitles));
-            localStorage.setItem('staffJobTitles', JSON.stringify(nextTitles));
             try {
               await setDoc(doc(db, 'companies', companyId, 'settings', 'staffJobTitles'), withoutSecrets({ value: nextTitles, updatedAt: new Date().toISOString() }), { merge: true });
             } catch (e) {
@@ -1179,9 +1179,9 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
               if (formData.jobTitle === titleToDelete) {
                 setFormData(prev => ({ ...prev, jobTitle: nextTitles[0] || '사원' }));
               }
-              const companyId = currentUser?.companyId || 'default';
+              const companyId = currentUser?.companyId;
+              if (!companyId) return;
               localStorage.setItem(`staffJobTitles_${companyId}`, JSON.stringify(nextTitles));
-              localStorage.setItem('staffJobTitles', JSON.stringify(nextTitles));
               try {
                 await setDoc(doc(db, 'companies', companyId, 'settings', 'staffJobTitles'), withoutSecrets({ value: nextTitles, updatedAt: new Date().toISOString() }), { merge: true });
               } catch (e) {

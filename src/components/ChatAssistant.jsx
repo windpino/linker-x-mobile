@@ -11,7 +11,7 @@ import './ChatAssistant.css';
 
 export default function ChatAssistant({ 
   context = {}, 
-  companyId: propCompanyId = 'no1dmkr', 
+  companyId: propCompanyId = '', 
   currentUser = null,
   isOpen: propIsOpen,
   onToggle
@@ -20,7 +20,7 @@ export default function ChatAssistant({
   const isOpen = propIsOpen !== undefined ? propIsOpen : internalIsOpen;
   const toggleOpen = onToggle || (() => setInternalIsOpen(!internalIsOpen));
 
-  const targetCompanyId = propCompanyId || currentUser?.companyId || 'no1dmkr';
+  const targetCompanyId = propCompanyId || currentUser?.companyId || '';
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [inputMessage, setInputMessage] = useState('');
@@ -160,7 +160,7 @@ export default function ChatAssistant({
   // Core Send Logic: writes directly to Firestore devCommands to wake up Antigravity
   const sendMessage = async (customText = null) => {
     const textToSend = (customText || inputMessage).trim();
-    if (!textToSend || isTyping) return;
+    if (!textToSend || isTyping || !targetCompanyId) return;
 
     setInputMessage('');
     const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

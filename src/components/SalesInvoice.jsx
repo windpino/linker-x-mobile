@@ -37,7 +37,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
 
   const companyInfo = (() => {
     try {
-      const raw = localStorage.getItem('systemSettings');
+      const cid = currentUser?.companyId;
+      if (!cid) return {};
+      const raw = localStorage.getItem(`systemSettings_${cid}`);
       if (raw) {
         const parsed = JSON.parse(raw);
         return parsed.company || parsed || {};

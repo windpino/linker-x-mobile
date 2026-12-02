@@ -1,8 +1,61 @@
 import { canReadCollection, canWriteCollection } from '../../functions/tenantPolicy.js';
 import { clearAllIdbBundles } from '../utils/idbBundleCache.js';
+import { UNSCOPED_TENANT_KEYS } from './storageGuard.js';
+
+const TENANT_SCOPED_PREFIXES = /^(?:bundle_|bundle_ver_|bundle_reconciled_)?(?:staffList|warehouses|partners|products|categories|accounts|schedules|scheduleTypes|hiddenScheduleTypes|purchaseInvoices|purchaseOrders|salesInvoices|salesOrders|quotations|vehicles|vehicleLogs|expenses|inventory|physicalInventory|inventoryAdjustments|inventoryTransferHistory|specialPrices|actionLogs|companySettings|systemSettings|staffZones|staffJobTitles|favoriteMenus|dashboardConfig|allWidgetsSetting|licenseData|deletedActivityIds|activityRetentionPeriod|partnerOrders)_(.+)$/;
+
+const PRESERVED_GLOBAL_KEYS = new Set([
+  'system_cleaned_ver',
+  'deleted_company_ids',
+  'app_theme',
+  'lx_pending_signup_flow',
+  'linkerx_sidebar_collapsed',
+  'linkerx_dashboard_mode',
+  'currentUser'
+]);
+
+function listStorageKeys() {
+  if (typeof localStorage === 'undefined') return [];
+  const keys = new Set(Object.keys(localStorage));
+  if (typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k) keys.add(k);
+    }
+  }
+  return Array.from(keys);
+}
+
+export function purgeTenantLocalCaches(keepCompanyId = null) {
+  if (typeof localStorage === 'undefined') return;
+  for (const key of listStorageKeys()) {
+    if (UNSCOPED_TENANT_KEYS.has(key)) {
+      localStorage.removeItem(key);
+      continue;
+    }
+    if (key.endsWith('_default') || key.endsWith('_default_company')) {
+      localStorage.removeItem(key);
+      continue;
+    }
+    if (TENANT_SCOPED_PREFIXES.test(key)) {
+      if (!keepCompanyId || !key.endsWith(`_${keepCompanyId}`)) {
+        localStorage.removeItem(key);
+      }
+    }
+  }
+}
 
 let scope = null;
-export function clearSessionScope() { scope = null; }
+export function clearSessionScope(options = {}) {
+  scope = null;
+  if (options?.purgeCache && typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem('authCacheOwner');
+    } catch {}
+    purgeTenantLocalCaches(null);
+    clearAllIdbBundles().catch(() => {});
+  }
+}
 
 export function getEffectiveScope() {
   if (scope) return scope;
@@ -25,29 +78,38 @@ export function getEffectiveScope() {
 }
 
 export async function prepareSessionScope(session) {
-  const permissions = Object.fromEntries(Object.entries(session.permissions || {}).sort(([a],[b])=>a.localeCompare(b)));
-  const owner = JSON.stringify([session.authUid || session.uid, session.companyId, session.authRole || session.role, permissions]);
-  const prevOwner = localStorage.getItem('authCacheOwner');
+  const permissions = Object.fromEntries(
+    Object.entries(session.permissions || {}).sort(([a], [b]) => a.localeCompare(b))
+  );
+  const owner = JSON.stringify([
+    session.authUid || session.uid,
+    session.companyId,
+    session.authRole || session.role,
+    permissions
+  ]);
+  const prevOwner = typeof localStorage !== 'undefined' ? localStorage.getItem('authCacheOwner') : null;
+
+  // Always purge unscoped keys and any caches belonging to other companies
+  purgeTenantLocalCaches(session.companyId);
 
   if (prevOwner !== owner) {
-    let isDifferentCompany = false;
-    try {
-      const prevArr = prevOwner ? JSON.parse(prevOwner) : null;
-      if (prevArr && prevArr[1] && prevArr[1] !== session.companyId) {
-        isDifferentCompany = true;
-      }
-    } catch {}
-
-    if (isDifferentCompany) {
-      const cleared = await clearAllIdbBundles();
-      if (!cleared && typeof indexedDB !== 'undefined') console.warn('이전 계정 캐시 지우기 경고');
-      for (const key of Object.keys(localStorage)) {
-        if (!key.startsWith('firebase:') && !key.startsWith('dev_') && !['system_cleaned_ver', 'app_theme'].includes(key) && !key.endsWith(`_${session.companyId}`)) {
+    const cleared = await clearAllIdbBundles();
+    if (!cleared && typeof indexedDB !== 'undefined') {
+      console.warn('이전 계정 캐시 지우기 경고');
+    }
+    if (typeof localStorage !== 'undefined') {
+      for (const key of listStorageKeys()) {
+        if (
+          !key.startsWith('firebase:') &&
+          !key.startsWith('dev_') &&
+          !PRESERVED_GLOBAL_KEYS.has(key) &&
+          !key.endsWith(`_${session.companyId}`)
+        ) {
           localStorage.removeItem(key);
         }
       }
+      localStorage.setItem('authCacheOwner', owner);
     }
-    localStorage.setItem('authCacheOwner', owner);
   }
   scope = { ...session, role: session.authRole || session.role, status: session.status || 'active' };
 }

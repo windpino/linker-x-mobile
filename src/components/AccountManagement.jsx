@@ -5,7 +5,7 @@ import AccountRegistration from './AccountRegistration';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
 import { db } from '../firebase';
 import { doc, setDoc, deleteDoc, collection, getDocs } from 'firebase/firestore';
-import { saveBundle } from '../utils/bundleSyncManager';
+import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
 import './Account.css';
 
 const AccountManagement = ({ onClose, accounts = [], setAccounts, currentUser, logOperation }) => {
@@ -27,21 +27,25 @@ const AccountManagement = ({ onClose, accounts = [], setAccounts, currentUser, l
     let isMounted = true;
     const syncFirestoreAccounts = async () => {
       try {
-        const companyId = currentUser?.companyId || 'default';
+        const companyId = currentUser?.companyId;
         if (!companyId || !db || window.__isResettingData) return;
         if (localStorage.getItem(`bundle_reconciled_accounts_${companyId}`) === 'true' && (!accounts || accounts.length === 0)) {
           return;
         }
         const colRef = collection(db, 'companies', companyId, 'accounts');
         const snap = await getDocs(colRef);
+        const safeAccounts = filterBundleListForCompany(companyId, 'accounts', Array.isArray(accounts) ? accounts : []);
         if (!snap.empty && isMounted) {
-          const remoteList = snap.docs.map(d => ({
-            ...d.data(),
-            _docId: d.id,
-            id: d.data().id ?? (isNaN(Number(d.id)) ? d.id : Number(d.id))
-          }));
+          const remoteList = filterBundleListForCompany(
+            companyId,
+            'accounts',
+            snap.docs.map(d => ({
+              ...d.data(),
+              _docId: d.id,
+              id: d.data().id ?? (isNaN(Number(d.id)) ? d.id : Number(d.id))
+            }))
+          );
 
-          const safeAccounts = Array.isArray(accounts) ? accounts : [];
           const mergedMap = new Map();
           safeAccounts.forEach(a => {
             const key = String(a._docId || a.id || a.accountNumber);
@@ -49,16 +53,15 @@ const AccountManagement = ({ onClose, accounts = [], setAccounts, currentUser, l
           });
           remoteList.forEach(a => {
             const key = String(a._docId || a.id || a.accountNumber);
-            mergedMap.set(key, { ...(mergedMap.get(key) || {}), ...a });
+            mergedMap.set(key, { ...(mergedMap.get(key) || {}), ...a, companyId });
           });
 
-          const mergedList = Array.from(mergedMap.values());
+          const mergedList = filterBundleListForCompany(companyId, 'accounts', Array.from(mergedMap.values()));
           if (mergedList.length !== safeAccounts.length) {
             if (setAccounts) setAccounts(mergedList);
             await saveBundle(companyId, 'accounts', mergedList).catch(console.warn);
             try {
               localStorage.setItem(`accounts_${companyId}`, JSON.stringify(mergedList));
-              localStorage.setItem('accounts', JSON.stringify(mergedList));
             } catch (e) {
               console.warn('localStorage error in syncFirestoreAccounts:', e);
             }
@@ -89,7 +92,11 @@ const AccountManagement = ({ onClose, accounts = [], setAccounts, currentUser, l
       return;
     }
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
+      if (!companyId) {
+        alert('회사 정보를 확인할 수 없습니다.');
+        return;
+      }
       const docId = editingAccount?._docId || (editingAccount?.id ? String(editingAccount.id) : String(Date.now()));
       const safeId = editingAccount?.id ?? (isNaN(Number(docId)) ? docId : Number(docId));
       
@@ -119,7 +126,6 @@ const AccountManagement = ({ onClose, accounts = [], setAccounts, currentUser, l
       });
       try {
         localStorage.setItem(`accounts_${companyId}`, JSON.stringify(nextAccounts));
-        localStorage.setItem('accounts', JSON.stringify(nextAccounts));
       } catch (e) {
         console.warn('localStorage accounts write error:', e);
       }
@@ -156,7 +162,11 @@ const AccountManagement = ({ onClose, accounts = [], setAccounts, currentUser, l
     }
     if (!window.confirm('정말 이 계좌를 삭제하시겠습니까?')) return;
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
+      if (!companyId) {
+        alert('회사 정보를 확인할 수 없습니다.');
+        return;
+      }
       const docId = typeof accountOrId === 'object' ? String(accountOrId._docId || accountOrId.id) : String(accountOrId);
       const safeAccounts = Array.isArray(accounts) ? accounts : [];
       const targetAccount = safeAccounts.find(a => String(a._docId || a.id) === String(docId));
@@ -174,7 +184,6 @@ const AccountManagement = ({ onClose, accounts = [], setAccounts, currentUser, l
       });
       try {
         localStorage.setItem(`accounts_${companyId}`, JSON.stringify(nextAccounts));
-        localStorage.setItem('accounts', JSON.stringify(nextAccounts));
       } catch (e) {
         console.warn('localStorage accounts write error:', e);
       }

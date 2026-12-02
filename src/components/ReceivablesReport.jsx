@@ -183,10 +183,13 @@ const ReceivablesReport = ({ onClose, partners = [], salesInvoices = [], setPart
     });
     setPartners(updatedPartners);
 
-    const companyId = localStorage.getItem('companyId') || 'default_company';
+    let companyId = '';
+    try {
+      companyId = JSON.parse(localStorage.getItem('currentUser') || 'null')?.companyId || '';
+    } catch {}
+    if (!companyId) return;
     try {
       localStorage.setItem(`partners_${companyId}`, JSON.stringify(updatedPartners));
-      localStorage.setItem('local_partners', JSON.stringify(updatedPartners));
     } catch (e) {
       console.warn('localStorage save error:', e);
     }

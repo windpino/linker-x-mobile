@@ -537,7 +537,7 @@ export default function AuthGate({children}) {
       
       if (!activeUser) {
         autoVerifyHandledRef.current = false;
-        clearSessionScope();
+        clearSessionScope({ purgeCache: true });
         localStorage.removeItem('currentUser');
         setIdentity(null);
         setSession(null);
@@ -1562,6 +1562,9 @@ export default function AuthGate({children}) {
     }
     autoVerifyHandledRef.current = false;
     clearPendingSignupFlow();
+    clearSessionScope({ purgeCache: true });
+    localStorage.removeItem('currentUser');
+    setSession(null);
     setBusy(true);
     try {
       await logout();

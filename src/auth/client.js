@@ -409,6 +409,7 @@ export function initDongmyeongSampleData(uid, email, force = false) {
       repStaff.linkedEmail = 'windpino@naver.com';
       repStaff.linkedUid = targetUid;
       repStaff.accountStatus = 'linked';
+      repStaff.companyId = cid;
       repStaff.isCompanyAdmin = true;
       repStaff.isMasterAdmin = true;
       repStaff.permissions = { ALL: true, orders: true, loading: true, delivery: true, invoices: true, inventory: true, catalog: true, reports: true };
@@ -438,8 +439,8 @@ export function initDongmyeongSampleData(uid, email, force = false) {
       };
       staffList.unshift(repStaff);
     }
+    staffList = staffList.map(s => ({ ...s, companyId: cid }));
     seedCollection('staffList', staffList);
-    localStorage.setItem('staffList', JSON.stringify(staffList));
 
     // 2. 소속 멤버십 등록 보장 (tenant_admin)
     const storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
@@ -514,7 +515,6 @@ export function initDongmyeongSampleData(uid, email, force = false) {
     };
     seedCollection('warehouses', [defaultWarehouse]);
     localStorage.setItem(`warehouses_${cid}`, JSON.stringify([defaultWarehouse]));
-    localStorage.setItem('warehouses', JSON.stringify([defaultWarehouse]));
     localStorage.setItem(`bundle_warehouses_${cid}`, JSON.stringify([defaultWarehouse]));
   } catch {}
 }
@@ -932,7 +932,7 @@ export async function callAuth(name, data) {
           updatedAt: trialStartDate
         };
         localStorage.setItem(`warehouses_${finalCompanyId}`, JSON.stringify([defaultWarehouse]));
-        localStorage.setItem('warehouses', JSON.stringify([defaultWarehouse]));
+        localStorage.setItem(`bundle_warehouses_${finalCompanyId}`, JSON.stringify([defaultWarehouse]));
 
         // 대표 계정 자동 생성 (회원사 등록 기본 정보 입력 내용 기반)
         const repEmail = targetReq?.email || data?.email || '';
@@ -961,7 +961,7 @@ export async function callAuth(name, data) {
           updatedAt: trialStartDate
         };
         localStorage.setItem(`staffList_${finalCompanyId}`, JSON.stringify([repStaff]));
-        localStorage.setItem('staffList', JSON.stringify([repStaff]));
+        localStorage.setItem(`bundle_staffList_${finalCompanyId}`, JSON.stringify([repStaff]));
 
         // 기본 시스템 환경설정 & 회사 정보 등록 (최초 가입 시 입력한 정보 자동 연동)
         const initialSystemSettings = {
@@ -995,7 +995,6 @@ export async function callAuth(name, data) {
           timezone: '(GMT+09:00) Seoul'
         };
         localStorage.setItem(`systemSettings_${finalCompanyId}`, JSON.stringify(initialSystemSettings));
-        localStorage.setItem('systemSettings', JSON.stringify(initialSystemSettings));
 
         const initialCompanySettings = {
           id: finalCompanyId,
@@ -1015,7 +1014,6 @@ export async function callAuth(name, data) {
           createdAt: trialStartDate
         };
         localStorage.setItem(`companySettings_${finalCompanyId}`, JSON.stringify(initialCompanySettings));
-        localStorage.setItem('companySettings', JSON.stringify(initialCompanySettings));
 
         try {
           if (typeof db !== 'undefined' && db) {
@@ -1025,7 +1023,10 @@ export async function callAuth(name, data) {
         } catch {}
       } else {
         // [기존 회원사에 연결]: 슈퍼관리자가 선택한 기존 회사 ID에 연결
-        finalCompanyId = data?.targetCompanyId || data?.companyId || 'no1dmkr';
+        finalCompanyId = data?.targetCompanyId || data?.companyId;
+        if (!finalCompanyId) {
+          throw new Error('연결할 회원사를 선택해 주세요.');
+        }
         const storedCompanies = JSON.parse(localStorage.getItem('dev_companies') || '[]');
         let comp = storedCompanies.find(c => c.id === finalCompanyId);
         if (!comp && finalCompanyId === 'no1dmkr') {
@@ -1267,7 +1268,7 @@ export async function callAuth(name, data) {
         updatedAt: trialStartDate
       };
       localStorage.setItem(`warehouses_${cid}`, JSON.stringify([defaultWarehouse]));
-      localStorage.setItem('warehouses', JSON.stringify([defaultWarehouse]));
+      localStorage.setItem(`bundle_warehouses_${cid}`, JSON.stringify([defaultWarehouse]));
 
       // 대표 계정 자동 생성 (회원사 등록 기본 정보 입력 내용 기반)
       const repUserId = email && email.includes('@') ? email.split('@')[0] : (uid.slice(0, 8) || 'admin');
@@ -1295,7 +1296,7 @@ export async function callAuth(name, data) {
         updatedAt: trialStartDate
       };
       localStorage.setItem(`staffList_${cid}`, JSON.stringify([repStaff]));
-      localStorage.setItem('staffList', JSON.stringify([repStaff]));
+      localStorage.setItem(`bundle_staffList_${cid}`, JSON.stringify([repStaff]));
 
       // 4-1) 기본 시스템 환경설정 및 회사 정보 자동 연동 (최초 가입 시 입력한 회사명, 사업자번호, 대표자명, 연락처 자동 연동)
       const initialSystemSettings = {
@@ -1329,7 +1330,6 @@ export async function callAuth(name, data) {
         timezone: '(GMT+09:00) Seoul'
       };
       localStorage.setItem(`systemSettings_${cid}`, JSON.stringify(initialSystemSettings));
-      localStorage.setItem('systemSettings', JSON.stringify(initialSystemSettings));
 
       const initialCompanySettings = {
         id: cid,
@@ -1349,12 +1349,13 @@ export async function callAuth(name, data) {
         createdAt: trialStartDate
       };
       localStorage.setItem(`companySettings_${cid}`, JSON.stringify(initialCompanySettings));
-      localStorage.setItem('companySettings', JSON.stringify(initialCompanySettings));
 
       try {
-        if (typeof db !== 'undefined' && db) {
+        if (typeof process === 'undefined' && typeof db !== 'undefined' && db && typeof db === 'object') {
           setDoc(doc(db, 'companies', cid), initialCompanySettings, { merge: true }).catch(() => {});
           setDoc(doc(db, 'companies', cid, 'settings', 'systemSettings'), { value: initialSystemSettings, companyId: cid }, { merge: true }).catch(() => {});
+          setDoc(doc(db, 'companies', cid, 'staffList', String(repStaff.id)), repStaff, { merge: true }).catch(() => {});
+          setDoc(doc(db, 'companies', cid, 'warehouses', 'wh_default'), defaultWarehouse, { merge: true }).catch(() => {});
         }
       } catch {}
 
@@ -1456,6 +1457,7 @@ export async function callAuth(name, data) {
     // ── 3. 직원 초대 생성 ──
     if (name === 'createStaffInvitation') {
       const cid = data?.companyId;
+      if (!cid) throw new Error('회사 식별자(companyId)가 필요합니다.');
       const targetEmail = String(data?.targetEmail || '').toLowerCase().trim();
       if (!targetEmail) throw new Error('직원 이메일을 입력해 주세요.');
 
@@ -1483,17 +1485,16 @@ export async function callAuth(name, data) {
       // 로컬 staffList 상태 업데이트
       try {
         const staffKey = `staffList_${cid}`;
-        const rawStaff = localStorage.getItem(staffKey) || localStorage.getItem('staffList');
+        const rawStaff = localStorage.getItem(staffKey);
         if (rawStaff) {
           const list = JSON.parse(rawStaff);
           const updated = list.map(s => {
             if (String(s.id) === String(newInv.staffId) || String(s.userId) === String(newInv.staffId)) {
-              return { ...s, accountStatus: 'invited', invitationEmail: targetEmail, invitedAt: new Date().toISOString() };
+              return { ...s, accountStatus: 'invited', invitationEmail: targetEmail, invitedAt: new Date().toISOString(), companyId: cid };
             }
             return s;
           });
           localStorage.setItem(staffKey, JSON.stringify(updated));
-          localStorage.setItem('staffList', JSON.stringify(updated));
         }
       } catch (e) {
         console.warn('Error updating local staffList on invite:', e);
@@ -1568,7 +1569,8 @@ export async function callAuth(name, data) {
 
     // ── 3-2. 회사 관리자의 직원 연결 요청 목록 조회 ──
     if (name === 'listStaffConnectionRequests') {
-      const cid = data?.companyId || 'no1dmkr';
+      const cid = data?.companyId;
+      if (!cid) return [];
       const storedReqs = JSON.parse(localStorage.getItem('dev_staff_connections') || '[]');
       const list = storedReqs.filter(r => r.companyId === cid && r.status === 'pending');
       return list;
@@ -1577,12 +1579,13 @@ export async function callAuth(name, data) {
     // ── 3-3. 관리자가 직원 카드를 계정과 연결 승인 ──
     if (name === 'connectStaffAccount') {
       const cid = data?.companyId;
+      if (!cid) throw new Error('회사 식별자(companyId)가 필요합니다.');
       const staffId = data?.staffId;
       const applicantUid = data?.applicantUid;
       const applicantEmail = String(data?.applicantEmail || '').toLowerCase().trim();
 
       const staffKey = `staffList_${cid}`;
-      const rawStaff = localStorage.getItem(staffKey) || localStorage.getItem('staffList') || '[]';
+      const rawStaff = localStorage.getItem(staffKey) || '[]';
       const staffList = JSON.parse(rawStaff);
       const targetStaff = staffList.find(s => String(s.id) === String(staffId) || String(s.userId) === String(staffId));
       if (!targetStaff) throw new Error('연결할 직원 카드를 찾을 수 없습니다.');
@@ -1596,6 +1599,7 @@ export async function callAuth(name, data) {
         if (String(s.id) === String(staffId) || String(s.userId) === String(staffId)) {
           return {
             ...s,
+            companyId: cid,
             accountStatus: 'linked',
             linkedUid: applicantUid,
             linkedEmail: applicantEmail,
@@ -1605,7 +1609,6 @@ export async function callAuth(name, data) {
         return s;
       });
       localStorage.setItem(staffKey, JSON.stringify(updatedList));
-      localStorage.setItem('staffList', JSON.stringify(updatedList));
 
       // 2) 멤버십 부여
       const storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
@@ -1640,11 +1643,12 @@ export async function callAuth(name, data) {
     // ── 3-4. 직원 퇴사 처리 (계정 접근 해제 & 기존 업무 기록 보존) ──
     if (name === 'revokeStaffAccess') {
       const cid = data?.companyId;
+      if (!cid) throw new Error('회사 식별자(companyId)가 필요합니다.');
       const staffId = data?.staffId;
       const uid = data?.uid;
 
       const staffKey = `staffList_${cid}`;
-      const rawStaff = localStorage.getItem(staffKey) || localStorage.getItem('staffList') || '[]';
+      const rawStaff = localStorage.getItem(staffKey) || '[]';
       const staffList = JSON.parse(rawStaff);
 
       let targetUid = uid;
@@ -1653,6 +1657,7 @@ export async function callAuth(name, data) {
           if (!targetUid) targetUid = s.linkedUid;
           return {
             ...s,
+            companyId: cid,
             accountStatus: 'unlinked',
             linkedUid: null,
             linkedEmail: null,
@@ -1663,7 +1668,6 @@ export async function callAuth(name, data) {
         return s;
       });
       localStorage.setItem(staffKey, JSON.stringify(updatedList));
-      localStorage.setItem('staffList', JSON.stringify(updatedList));
 
       if (targetUid) {
         const storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
@@ -1903,9 +1907,10 @@ export async function callAuth(name, data) {
       const cid = inv.companyId;
 
       if (inv.type === 'staff') {
+        if (!cid) throw new Error('회사 식별자(companyId)가 필요합니다.');
         // 기존 직원 카드가 다른 계정에 연결되어 있는지 검증
         const staffKey = `staffList_${cid}`;
-        const rawStaff = localStorage.getItem(staffKey) || localStorage.getItem('staffList') || '[]';
+        const rawStaff = localStorage.getItem(staffKey) || '[]';
         const staffList = JSON.parse(rawStaff);
         const existing = staffList.find(s => String(s.id) === String(inv.staffId) || String(s.userId) === String(inv.staffId));
         if (existing && existing.linkedUid && existing.linkedUid !== currentUser.uid) {
@@ -1917,6 +1922,7 @@ export async function callAuth(name, data) {
           if (String(s.id) === String(inv.staffId) || String(s.userId) === String(inv.staffId)) {
             return {
               ...s,
+              companyId: cid,
               accountStatus: 'linked',
               linkedUid: currentUser.uid,
               linkedEmail: currentUser.email,
@@ -1926,7 +1932,6 @@ export async function callAuth(name, data) {
           return s;
         });
         localStorage.setItem(staffKey, JSON.stringify(updatedList));
-        localStorage.setItem('staffList', JSON.stringify(updatedList));
 
         // 멤버십 설정
         storedMemberships[`${currentUser.uid}_${cid}`] = {

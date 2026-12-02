@@ -5,7 +5,7 @@ import WarehouseRegistration from './WarehouseRegistration';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
 import { db } from '../firebase';
 import { doc, setDoc, deleteDoc, writeBatch, collection, getDocs } from 'firebase/firestore';
-import { saveBundle } from '../utils/bundleSyncManager';
+import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
 import './Warehouse.css';
 
 const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentUser, staffList = [], logOperation }) => {
@@ -45,31 +45,36 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
     let isMounted = true;
     const syncFirestoreWarehouses = async () => {
       try {
-        const companyId = currentUser?.companyId || 'default';
+        const companyId = currentUser?.companyId;
         if (!companyId || !db || window.__isResettingData) return;
         if (localStorage.getItem(`bundle_reconciled_warehouses_${companyId}`) === 'true' && (!warehouses || warehouses.length === 0)) {
           return;
         }
         const colRef = collection(db, 'companies', companyId, 'warehouses');
         const snap = await getDocs(colRef);
+        const currentScoped = filterBundleListForCompany(companyId, 'warehouses', warehouses || []);
         if (!snap.empty && isMounted) {
-          const remoteList = snap.docs.map(d => ({
-            ...d.data(),
-            _docId: d.id,
-            id: d.data().id ?? (isNaN(Number(d.id)) ? d.id : Number(d.id))
-          }));
+          const remoteList = filterBundleListForCompany(
+            companyId,
+            'warehouses',
+            snap.docs.map(d => ({
+              ...d.data(),
+              _docId: d.id,
+              id: d.data().id ?? (isNaN(Number(d.id)) ? d.id : Number(d.id))
+            }))
+          );
 
           const mergedMap = new Map();
-          (warehouses || []).forEach(w => {
+          currentScoped.forEach(w => {
             const key = String(w._docId || w.id || w.name);
             mergedMap.set(key, w);
           });
           remoteList.forEach(w => {
             const key = String(w._docId || w.id || w.name);
-            mergedMap.set(key, { ...(mergedMap.get(key) || {}), ...w });
+            mergedMap.set(key, { ...(mergedMap.get(key) || {}), ...w, companyId });
           });
 
-          const mergedList = Array.from(mergedMap.values()).sort((a, b) => {
+          const mergedList = filterBundleListForCompany(companyId, 'warehouses', Array.from(mergedMap.values())).sort((a, b) => {
             const orderA = a.order !== undefined && a.order !== null ? Number(a.order) : (a.sequence !== undefined ? Number(a.sequence) : 9999);
             const orderB = b.order !== undefined && b.order !== null ? Number(b.order) : (b.sequence !== undefined ? Number(b.sequence) : 9999);
             if (orderA !== orderB) return orderA - orderB;
@@ -78,12 +83,12 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
             return (a.name || '').localeCompare(b.name || '', 'ko');
           });
 
-          if (mergedList.length !== warehouses.length || JSON.stringify(mergedList) !== JSON.stringify(warehouses)) {
+          if (mergedList.length !== (warehouses || []).length || JSON.stringify(mergedList) !== JSON.stringify(warehouses)) {
             if (setWarehouses) setWarehouses(mergedList);
             await saveBundle(companyId, 'warehouses', mergedList);
             localStorage.setItem(`warehouses_${companyId}`, JSON.stringify(mergedList));
           }
-        } else if (snap.empty && isMounted && (!warehouses || warehouses.length === 0) && companyId && companyId !== 'linker_x_hq') {
+        } else if (snap.empty && isMounted && currentScoped.length === 0 && companyId && companyId !== 'linker_x_hq') {
           // 회원사 최초 생성 시 기본 창고 자동 생성
           const defaultWH = {
             id: 'wh_default',
@@ -103,7 +108,6 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
           if (setWarehouses) setWarehouses([defaultWH]);
           await saveBundle(companyId, 'warehouses', [defaultWH]);
           localStorage.setItem(`warehouses_${companyId}`, JSON.stringify([defaultWH]));
-          localStorage.setItem('warehouses', JSON.stringify([defaultWH]));
           try {
             await setDoc(doc(db, 'companies', companyId, 'warehouses', 'wh_default'), defaultWH, { merge: true });
           } catch {}
@@ -138,12 +142,11 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
       updatedAt: new Date().toISOString()
     }));
 
+    const companyId = currentUser?.companyId;
+    if (!companyId) return;
     if (setWarehouses) setWarehouses(reorderedList);
-
-    const companyId = currentUser?.companyId || 'default';
     await saveBundle(companyId, 'warehouses', reorderedList);
     localStorage.setItem(`warehouses_${companyId}`, JSON.stringify(reorderedList));
-    localStorage.setItem('warehouses', JSON.stringify(reorderedList));
 
     try {
       if (db) {
