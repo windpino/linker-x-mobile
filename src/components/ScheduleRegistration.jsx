@@ -1,18 +1,20 @@
-import React, { useState } from 'react';
-import { Calendar as CalendarIcon, Bell, FileText, Save, ArrowRight, Plus } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { Calendar as CalendarIcon, Bell, FileText, Save, Plus, Users, Globe, Check } from 'lucide-react';
 import { format } from 'date-fns';
 import { ko } from 'date-fns/locale';
 import WindowModal from './WindowModal';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
-import { db } from '../firebase';
-import { doc, setDoc, deleteDoc } from 'firebase/firestore';
+import { getStaffIdentifierList } from '../utils/scheduleVisibility';
 
 const roundToNext5Min = (date) => {
   const coeff = 1000 * 60 * 5;
   return new Date(Math.ceil(date.getTime() / coeff) * coeff);
 };
 
-const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = null, scheduleTypes = [], onUpdateTypes, currentUser, onOpenTypeManagement }) => {
+const getStaffKey = (staff) =>
+  String(staff?.linkedUid || staff?.uid || staff?.authUid || staff?.userId || staff?.id || staff?._docId || staff?.name || '').trim();
+
+const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = null, scheduleTypes = [], onUpdateTypes, currentUser, onOpenTypeManagement, staffList = [] }) => {
   const isSim = new URLSearchParams(window.location.search).get('mode') === 'sim';
   const isMobileView = true;
 
@@ -39,13 +41,75 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
     };
   };
 
+  const activeStaffList = useMemo(() => {
+    const map = new Map();
+    (Array.isArray(staffList) ? staffList : []).forEach((s) => {
+      if (!s || !s.name || s.status === '퇴사') return;
+      const key = getStaffKey(s);
+      if (key && !map.has(key)) {
+        map.set(key, s);
+      }
+    });
+    return Array.from(map.values()).sort((a, b) =>
+      String(a.name || '').localeCompare(String(b.name || ''), 'ko')
+    );
+  }, [staffList]);
+
+  const initialScope = useMemo(() => {
+    if (!initialData) return 'all';
+    if (initialData.visibilityScope === 'selected' || initialData.visibilityScope === 'all') {
+      return initialData.visibilityScope;
+    }
+    const hasTargets =
+      (Array.isArray(initialData.targetStaffIds) && initialData.targetStaffIds.length > 0) ||
+      (Array.isArray(initialData.targetStaffNames) && initialData.targetStaffNames.length > 0);
+    if (hasTargets || initialData.isPublic === false) return 'selected';
+    return 'all';
+  }, [initialData]);
+
   const [formData, setFormData] = useState({
     id: initialData?.id || null,
     type: initialData?.type || (scheduleTypes.length > 0 ? (typeof scheduleTypes[0] === 'object' ? scheduleTypes[0].name : scheduleTypes[0]) : '기타'),
     description: initialData?.description || '',
-    isPublic: initialData ? (initialData.isPublic !== undefined ? Boolean(initialData.isPublic) : true) : true,
+    visibilityScope: initialScope,
+    isPublic: initialScope === 'all',
     ...getInitialTimes()
   });
+
+  const [selectedStaffKeys, setSelectedStaffKeys] = useState(() => {
+    if (!initialData) return [];
+    const savedIds = Array.isArray(initialData.targetStaffIds)
+      ? initialData.targetStaffIds.map((v) => String(v).trim().toLowerCase())
+      : [];
+    const savedNames = Array.isArray(initialData.targetStaffNames)
+      ? initialData.targetStaffNames.map((v) => String(v).trim())
+      : [];
+    return activeStaffList
+      .filter((staff) => {
+        const ids = getStaffIdentifierList(staff);
+        return ids.some((id) => savedIds.includes(id)) || savedNames.includes(String(staff.name || '').trim());
+      })
+      .map(getStaffKey);
+  });
+
+  const selectedStaff = useMemo(
+    () => activeStaffList.filter((s) => selectedStaffKeys.includes(getStaffKey(s))),
+    [activeStaffList, selectedStaffKeys]
+  );
+
+  const toggleStaffKey = (key) => {
+    setSelectedStaffKeys((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
+    );
+  };
+
+  const toggleAllStaff = () => {
+    if (selectedStaffKeys.length >= activeStaffList.length) {
+      setSelectedStaffKeys([]);
+    } else {
+      setSelectedStaffKeys(activeStaffList.map(getStaffKey));
+    }
+  };
 
   const handleStartChange = (field, val) => {
     setFormData(prev => {
@@ -64,10 +128,27 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (formData.visibilityScope === 'selected' && selectedStaff.length === 0) {
+      alert('일정을 보낼 직원을 1명 이상 선택해 주세요.');
+      return;
+    }
+
+    const isAll = formData.visibilityScope === 'all';
+    const targetStaffIds = isAll
+      ? []
+      : [...new Set(selectedStaff.flatMap((staff) => getStaffIdentifierList(staff)))];
+    const targetStaffNames = isAll
+      ? []
+      : [...new Set(selectedStaff.map((staff) => String(staff.name || '').trim()).filter(Boolean))];
+
     if (onSave) {
       onSave({
         ...formData,
-        time: formData.startTime
+        time: formData.startTime,
+        isPublic: isAll,
+        visibilityScope: formData.visibilityScope,
+        targetStaffIds,
+        targetStaffNames
       });
     }
   };
@@ -339,49 +420,149 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
           )}
         </div>
 
-        {/* ── 일정 공개 여부 설정 ── */}
+        {/* ── 보낼 대상 (일정 공유 범위) ── */}
         <div style={{
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          backgroundColor: '#eff6ff',
-          padding: '10px 14px',
-          borderRadius: '8px',
-          border: '1px solid #bfdbfe'
+          flexDirection: 'column',
+          gap: '10px',
+          backgroundColor: '#f8fafc',
+          padding: '12px',
+          borderRadius: '10px',
+          border: '1px solid #e2e8f0'
         }}>
-          <label style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            fontSize: '0.85rem',
-            fontWeight: 700,
-            color: '#1e40af',
-            cursor: 'pointer',
-            userSelect: 'none'
-          }}>
-            <input 
-              type="checkbox"
-              name="isPublic"
-              checked={formData.isPublic}
-              onChange={(e) => setFormData(prev => ({ ...prev, isPublic: e.target.checked }))}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '0.84rem', fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Users size={15} color="#2563eb" />
+              보낼 대상 설정
+            </span>
+            <span style={{ fontSize: '0.72rem', fontWeight: 600, color: formData.visibilityScope === 'all' ? '#2563eb' : '#0f766e' }}>
+              {formData.visibilityScope === 'all'
+                ? '전체 직원에게 표시됩니다'
+                : `선택한 ${selectedStaff.length}명에게만 표시`}
+            </span>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
+            <button
+              type="button"
+              onClick={() => setFormData(prev => ({ ...prev, visibilityScope: 'all', isPublic: true }))}
               style={{
-                width: '18px',
-                height: '18px',
-                accentColor: '#3b82f6',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                padding: '9px 10px',
+                borderRadius: '8px',
+                border: formData.visibilityScope === 'all' ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                backgroundColor: formData.visibilityScope === 'all' ? '#eff6ff' : '#ffffff',
+                color: formData.visibilityScope === 'all' ? '#1d4ed8' : '#475569',
+                fontSize: '0.84rem',
+                fontWeight: 700,
                 cursor: 'pointer'
               }}
-            />
-            <span>일정 공개</span>
-            <span style={{
-              fontSize: '0.74rem',
-              fontWeight: 500,
-              color: '#475569'
+            >
+              <Globe size={15} />
+              모두에게
+            </button>
+            <button
+              type="button"
+              onClick={() => setFormData(prev => ({ ...prev, visibilityScope: 'selected', isPublic: false }))}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                padding: '9px 10px',
+                borderRadius: '8px',
+                border: formData.visibilityScope === 'selected' ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                backgroundColor: formData.visibilityScope === 'selected' ? '#eff6ff' : '#ffffff',
+                color: formData.visibilityScope === 'selected' ? '#1d4ed8' : '#475569',
+                fontSize: '0.84rem',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              <Users size={15} />
+              직원 선택
+            </button>
+          </div>
+
+          {formData.visibilityScope === 'selected' && (
+            <div style={{
+              backgroundColor: '#ffffff',
+              border: '1px solid #cbd5e1',
+              borderRadius: '8px',
+              padding: '10px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px'
             }}>
-              {formData.isPublic 
-                ? '(전체 직원 공유 및 알림 전송)' 
-                : '(나만 보는 개인 일정)'}
-            </span>
-          </label>
+              {activeStaffList.length > 0 ? (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: '0.76rem', fontWeight: 700, color: '#475569' }}>
+                      대상 직원 ({selectedStaff.length}/{activeStaffList.length}명)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={toggleAllStaff}
+                      style={{
+                        padding: '3px 8px',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        backgroundColor: '#f8fafc',
+                        color: '#334155',
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {selectedStaffKeys.length >= activeStaffList.length ? '전체 해제' : '전체 선택'}
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', maxHeight: '150px', overflowY: 'auto' }}>
+                    {activeStaffList.map((staff) => {
+                      const key = getStaffKey(staff);
+                      const checked = selectedStaffKeys.includes(key);
+                      const subLabel = staff.position || staff.jobTitle || '';
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => toggleStaffKey(key)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '6px 10px',
+                            borderRadius: '16px',
+                            border: checked ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                            backgroundColor: checked ? '#eff6ff' : '#f8fafc',
+                            color: checked ? '#1d4ed8' : '#334155',
+                            fontSize: '0.8rem',
+                            fontWeight: checked ? 700 : 500,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {checked && <Check size={13} strokeWidth={2.5} />}
+                          <span>{staff.name}</span>
+                          {subLabel && (
+                            <span style={{ fontSize: '0.7rem', color: checked ? '#3b82f6' : '#64748b' }}>
+                              {subLabel}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <div style={{ fontSize: '0.78rem', color: '#64748b', textAlign: 'center', padding: '6px 0' }}>
+                  등록된 직원이 없습니다. 직원 관리에서 직원을 먼저 등록해 주세요.
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* ── 내용 입력: 눈에 확 들어오게 강조 ── */}

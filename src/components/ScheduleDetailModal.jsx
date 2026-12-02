@@ -1,6 +1,7 @@
 import React from 'react';
 import { Clock, User, CheckCircle2, MessageSquare, Tag } from 'lucide-react';
 import WindowModal from './WindowModal';
+import { getScheduleScopeMeta } from '../utils/scheduleVisibility';
 
 const ScheduleDetailModal = ({ schedule, onClose, currentUser, scheduleTypes = [], onUpdateSchedule, onDeleteSchedule, onEditSchedule }) => {
   if (!schedule) return null;
@@ -96,17 +97,24 @@ const ScheduleDetailModal = ({ schedule, onClose, currentUser, scheduleTypes = [
             일정 날짜: {schedule.date || schedule.startDate}
             {schedule.endDate && schedule.endDate !== schedule.startDate && ` ~ ${schedule.endDate}`}
           </div>
-          <span style={{
-            fontSize: '0.75rem',
-            padding: '3px 8px',
-            borderRadius: '12px',
-            fontWeight: 700,
-            backgroundColor: schedule.isPublic === false ? '#f1f5f9' : '#eff6ff',
-            color: schedule.isPublic === false ? '#64748b' : '#2563eb',
-            border: schedule.isPublic === false ? '1px solid #cbd5e1' : '1px solid #bfdbfe'
-          }}>
-            {schedule.isPublic === false ? '🔒 비공개 일정 (나만 보기)' : '🌐 전체 공개 일정'}
-          </span>
+          {(() => {
+            const scopeMeta = getScheduleScopeMeta(schedule);
+            return (
+              <span style={{
+                fontSize: '0.75rem',
+                padding: '3px 8px',
+                borderRadius: '12px',
+                fontWeight: 700,
+                backgroundColor: scopeMeta.isPrivate ? '#f1f5f9' : '#eff6ff',
+                color: scopeMeta.isPrivate ? '#64748b' : '#2563eb',
+                border: scopeMeta.isPrivate ? '1px solid #cbd5e1' : '1px solid #bfdbfe'
+              }}>
+                {scopeMeta.isTargeted
+                  ? `👥 대상: ${scopeMeta.detailText}`
+                  : (scopeMeta.isPrivate ? '🔒 비공개 일정 (나만 보기)' : '🌐 모두에게 공개')}
+              </span>
+            );
+          })()}
         </div>
 
         {/* Description Section */}

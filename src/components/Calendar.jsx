@@ -5,6 +5,7 @@ import {
 import { playMenuClickSound } from '../utils/audio';
 import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, isSameMonth, isSameDay, addDays, addMonths, subMonths } from 'date-fns';
 import { ko } from 'date-fns/locale';
+import { canUserViewSchedule, getScheduleScopeMeta } from '../utils/scheduleVisibility';
 
 const Calendar = ({ 
   selectedDate, 
@@ -126,7 +127,7 @@ const Calendar = ({
       const sStart = s.startDate || s.date;
       if (!sStart) return false;
       const sEnd = s.endDate || s.startDate || s.date;
-      if (s.isPublic === false && s.author !== currentUser?.name && s.creator !== currentUser?.name && !isAdmin) return false;
+      if (!canUserViewSchedule(s, currentUser)) return false;
       if ((hiddenScheduleTypes || []).includes(s.type)) return false;
       return targetDateStr >= sStart && targetDateStr <= sEnd;
     });
@@ -408,7 +409,11 @@ const Calendar = ({
                         lineHeight: 1.25
                       }}
                     >
-                      [{schedule.type}]{cleanContent ? ` ${cleanContent}` : ''}{schedule.isPublic === false ? ' 🔒' : ''}
+                      {(() => {
+                        const scopeMeta = getScheduleScopeMeta(schedule);
+                        const suffix = scopeMeta.isTargeted ? ' 👥' : (scopeMeta.isPrivate ? ' 🔒' : '');
+                        return `[${schedule.type}]${cleanContent ? ` ${cleanContent}` : ''}${suffix}`;
+                      })()}
                     </div>
                   );
                 })}

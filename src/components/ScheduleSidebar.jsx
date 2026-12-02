@@ -3,6 +3,7 @@ import { Clock, CheckCircle2, Trash2, Edit3, Plus, Copy, ChevronLeft, ChevronRig
 import { playMenuClickSound } from '../utils/audio';
 import { format, isSameDay, startOfDay, isWithinInterval, addDays } from 'date-fns';
 import { ko } from 'date-fns/locale';
+import { canUserViewSchedule, getScheduleScopeMeta } from '../utils/scheduleVisibility';
 
 const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedules, currentUser, onAdd, onAddOrder, onCopy, onEdit, onDelete, isDashboardLocked, onOpenScheduleDetail, scheduleTypes = [], hiddenScheduleTypes = [] }) => {
   const getBadgeStyles = (type) => {
@@ -39,13 +40,12 @@ const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedu
   const WEEKDAY_SHORT = ['일', '월', '화', '수', '목', '금', '토'];
   const formattedDate = `${selectedDate.getMonth() + 1}/${selectedDate.getDate()}/${WEEKDAY_SHORT[selectedDate.getDay()]}`;
   
-  const isAdmin = currentUser?.role === 'super_admin' || currentUser?.role === 'admin' || currentUser?.userId === 'admin';
   const dailySchedules = (schedules || [])
     .filter(s => {
       const dayStr = format(selectedDate, 'yyyy-MM-dd');
       const sStart = s.startDate || s.date;
       const sEnd = s.endDate || s.startDate || s.date;
-      if (s.isPublic === false && s.author !== currentUser?.name && !isAdmin) return false;
+      if (!canUserViewSchedule(s, currentUser)) return false;
       return dayStr >= sStart && dayStr <= sEnd && !(hiddenScheduleTypes || []).includes(s.type);
     })
     .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
@@ -215,18 +215,39 @@ const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedu
                        }}>
                          {schedule.type}
                        </span>
-                       {schedule.isPublic === false && (
-                         <span style={{ 
-                           fontSize: '0.66rem', 
-                           padding: '1px 5px', 
-                           borderRadius: '4px', 
-                           backgroundColor: '#f1f5f9', 
-                           color: '#64748b', 
-                           border: '1px solid #cbd5e1' 
-                         }}>
-                           비공개
-                         </span>
-                       )}
+                       {(() => {
+                         const scopeMeta = getScheduleScopeMeta(schedule);
+                         if (scopeMeta.isTargeted) {
+                           return (
+                             <span style={{
+                               fontSize: '0.66rem',
+                               padding: '1px 6px',
+                               borderRadius: '4px',
+                               backgroundColor: '#eff6ff',
+                               color: '#1d4ed8',
+                               border: '1px solid #bfdbfe',
+                               fontWeight: 700
+                             }}>
+                               👥 {scopeMeta.badgeText}
+                             </span>
+                           );
+                         }
+                         if (scopeMeta.isPrivate) {
+                           return (
+                             <span style={{
+                               fontSize: '0.66rem',
+                               padding: '1px 5px',
+                               borderRadius: '4px',
+                               backgroundColor: '#f1f5f9',
+                               color: '#64748b',
+                               border: '1px solid #cbd5e1'
+                             }}>
+                               비공개
+                             </span>
+                           );
+                         }
+                         return null;
+                       })()}
                        <span style={{ color: '#007aff', fontSize: '0.84rem', fontWeight: 800 }}>{schedule.time}</span>
                        {schedule.author && (
                          <>

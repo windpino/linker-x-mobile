@@ -1,6 +1,7 @@
 import { getDocs, getDoc } from './auth/tenantFirestore';
 import { signOut } from 'firebase/auth';
 import { reauthenticate } from './auth/client';
+import { canUserViewSchedule, shouldNotifyUserForSchedule } from './utils/scheduleVisibility';
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   AlertTriangle, Package, TrendingUp, ShoppingCart, Users, User, Home, ClipboardList, Star, Settings as SettingsIcon,
@@ -3493,13 +3494,8 @@ function App({ authSession }) {
       if (viewers.includes(currentUser.name)) return false;
       if (confirmedIds.includes(String(s.id))) return false;
 
-      // 2. 비공개 일정이면서 본인과 무관한 일정은 제외
-      if (s.isPublic === false) {
-        const isRelated = s.author === currentUser.name || s.staff === currentUser.name || 
-                          s.targetStaff === currentUser.name || s.assignedTo === currentUser.name ||
-                          (s.description && s.description.includes(currentUser.name));
-        if (!isRelated && currentUser.role !== 'admin' && currentUser.role !== 'master') return false;
-      }
+      // 2. 공유 범위(모두에게 / 선택된 직원) 기준 알림 대상 확인
+      if (!shouldNotifyUserForSchedule(s, currentUser)) return false;
 
       // 3. 오늘 이후(진행/예정) 일정이거나 최근 7일 이내 등록된 일정
       const sEnd = s.endDate || s.startDate || s.date;
@@ -5584,12 +5580,14 @@ function App({ authSession }) {
           scheduleTypes={scheduleTypes}
           onUpdateTypes={setScheduleTypes}
           currentUser={currentUser}
+          staffList={staffList}
           onOpenTypeManagement={() => setIsTypeManagementOpen(true)}
           onSave={async (sd) => {
             try {
               const companyId = currentUser?.companyId || 'default';
               const docId = sd.id ? String(sd.id) : String(Date.now());
               const dateVal = sd.startDate || sd.date || (selectedDate instanceof Date ? format(selectedDate, 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd'));
+              const visibilityScope = sd.visibilityScope || (sd.isPublic === false ? 'selected' : 'all');
               const finalData = {
                 ...sd,
                 id: sd.id || Number(docId),
@@ -5600,7 +5598,11 @@ function App({ authSession }) {
                 endTime: sd.endTime || '11:00',
                 time: sd.startTime || sd.time || '10:00',
                 author: sd.author || currentUser?.name || '알 수 없음',
-                isPublic: sd.isPublic !== undefined ? Boolean(sd.isPublic) : true,
+                authorId: sd.authorId || currentUser?.uid || currentUser?.authUid || currentUser?.userId || currentUser?.id || '',
+                visibilityScope,
+                targetStaffIds: visibilityScope === 'selected' && Array.isArray(sd.targetStaffIds) ? sd.targetStaffIds : [],
+                targetStaffNames: visibilityScope === 'selected' && Array.isArray(sd.targetStaffNames) ? sd.targetStaffNames : [],
+                isPublic: visibilityScope === 'all',
                 viewers: sd.viewers || [],
                 companyId,
                 createdAt: sd.createdAt || new Date().toISOString(),

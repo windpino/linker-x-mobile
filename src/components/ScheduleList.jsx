@@ -4,6 +4,7 @@ import WindowModal from './WindowModal';
 import './Schedule.css';
 import { db } from '../firebase';
 import { doc, setDoc } from 'firebase/firestore';
+import { canUserViewSchedule, getScheduleScopeMeta } from '../utils/scheduleVisibility';
 
 const ScheduleList = ({ onClose, schedules = [], setSchedules, onAddSchedule, onCopy, onEdit, onDelete, currentUser, scheduleTypes = [] }) => {
   const getBadgeColors = (type) => {
@@ -83,10 +84,9 @@ const ScheduleList = ({ onClose, schedules = [], setSchedules, onAddSchedule, on
 
   const firstDayOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
   
-  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin' || currentUser?.userId === 'admin';
   // Filter schedules that overlap with the current month (from 1st to today)
   const filteredSchedules = (schedules || []).filter(s => {
-    if (s.isPublic === false && s.author !== currentUser?.name && !isAdmin) return false;
+    if (!canUserViewSchedule(s, currentUser)) return false;
     const start = new Date(s.startDate || s.date);
     const end = new Date(s.endDate || s.startDate || s.date);
     if (isNaN(start.getTime())) return false;
@@ -234,17 +234,24 @@ const ScheduleList = ({ onClose, schedules = [], setSchedules, onAddSchedule, on
                         }}>
                           {sch.type}
                         </span>
-                        <span style={{
-                          fontSize: '0.72rem',
-                          fontWeight: 700,
-                          padding: '2px 6px',
-                          borderRadius: '6px',
-                          backgroundColor: sch.isPublic === false ? '#f1f5f9' : '#eff6ff',
-                          color: sch.isPublic === false ? '#64748b' : '#2563eb',
-                          border: sch.isPublic === false ? '1px solid #cbd5e1' : '1px solid #bfdbfe'
-                        }}>
-                          {sch.isPublic === false ? '🔒 비공개' : '🌐 공개'}
-                        </span>
+                        {(() => {
+                          const scopeMeta = getScheduleScopeMeta(sch);
+                          return (
+                            <span style={{
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              padding: '2px 6px',
+                              borderRadius: '6px',
+                              backgroundColor: scopeMeta.isPrivate ? '#f1f5f9' : '#eff6ff',
+                              color: scopeMeta.isPrivate ? '#64748b' : '#2563eb',
+                              border: scopeMeta.isPrivate ? '1px solid #cbd5e1' : '1px solid #bfdbfe'
+                            }}>
+                              {scopeMeta.isTargeted
+                                ? `👥 ${scopeMeta.badgeText}`
+                                : (scopeMeta.isPrivate ? '🔒 비공개' : '🌐 모두에게')}
+                            </span>
+                          );
+                        })()}
                         <span className="sch-time">
                           <Clock size={14} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
                           {sch.time || '시간 정보 없음'}
