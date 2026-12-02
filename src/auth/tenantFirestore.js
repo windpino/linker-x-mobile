@@ -21,4 +21,14 @@ export async function getDocs(ref){
 }
 export async function setDoc(ref,data,options={}){const target=bridged(ref);if(!target)return raw.setDoc(ref,data,options);if(options.mergeFields)throw new Error('보호된 문서의 mergeFields는 지원하지 않습니다.');await callAuth('tenantWrite',{...target,operation:'set',data,merge:options.merge===true});}
 export async function updateDoc(ref,data,...rest){const target=bridged(ref);if(!target)return raw.updateDoc(ref,data,...rest);if(rest.length||!data||typeof data!=='object')throw new Error('보호된 문서는 객체 형식으로 수정해 주세요.');await callAuth('tenantWrite',{...target,operation:'update',data});}
-export async function deleteDoc(ref){if(bridged(ref))throw new Error('보호된 계정·번들 삭제는 승인된 서버 작업이 필요합니다.');return raw.deleteDoc(ref);}
+export async function deleteDoc(ref){
+ const target=bridged(ref);
+ if(target){
+  if(target.path&&/_chunk_\d+$/.test(target.path)){
+   await callAuth('tenantDelete',target);
+   return;
+  }
+  throw new Error('보호된 계정·번들 삭제는 승인된 서버 작업이 필요합니다.');
+ }
+ return raw.deleteDoc(ref);
+}

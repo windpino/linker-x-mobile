@@ -32,6 +32,19 @@ import {
 } from 'firebase/firestore';
 import { getFunctions, connectFunctionsEmulator, httpsCallable } from 'firebase/functions';
 import app, { auth, db, authTargetMode } from '../firebase.js';
+import {
+  saveTenantBootstrapToFirestore,
+  saveMembershipToFirestore,
+  syncUserWorkspacesFromFirestore,
+  saveInvitationToFirestore,
+  loadPendingInvitationsFromFirestore,
+  saveStaffConnectionToFirestore,
+  loadPendingStaffConnectionsFromFirestore,
+  findCompanyByRepresentativeEmailInFirestore,
+  executeTenantFirestoreRead,
+  executeTenantFirestoreWrite,
+  executeTenantFirestoreDelete
+} from './firestoreAuthStore.js';
 
 const functions = getFunctions(app, 'asia-northeast3');
 if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_USE_EMULATOR === 'true') {
@@ -585,15 +598,21 @@ export function cleanLocalCompanyData(cid) {
   }
 }
 
+const unavailableCloudFunctions = new Set();
+
+export function resetUnavailableCloudFunctions() {
+  unavailableCloudFunctions.clear();
+}
+
 export async function callAuth(name, data) { 
-  if (authTargetMode === 'production') {
+  if (authTargetMode === 'production' && !unavailableCloudFunctions.has(name)) {
     try {
       return (await httpsCallable(functions, name)(data)).data;
     } catch (err) {
       const code = err?.code || '';
       const msg = String(err?.message || '');
       // When Cloud Functions is not deployed yet in production (404 / not-found) or temporarily unavailable,
-      // gracefully fall back to local client auth handler so tenant creation, workspace access, and login never fail.
+      // gracefully fall back to unified Firestore client handler so tenant creation, workspace access, and login never fail.
       if (
         !code ||
         code === 'functions/not-found' || 
@@ -611,7 +630,10 @@ export async function callAuth(name, data) {
         msg.includes('CORS') ||
         msg.includes('fetch')
       ) {
-        console.warn(`[callAuth] Cloud Function '${name}' is not deployed or returned ${code || msg}. Gracefully falling back to local client auth handler.`);
+        if (code === 'functions/not-found' || msg.includes('404') || msg.includes('NOT_FOUND')) {
+          unavailableCloudFunctions.add(name);
+        }
+        console.warn(`[callAuth] Cloud Function '${name}' is not deployed or returned ${code || msg}. Gracefully falling back to unified Firestore client handler.`);
       } else {
         throw err;
       }
@@ -801,9 +823,15 @@ export async function callAuth(name, data) {
       }
 
       // Normal company check
-      const storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
-      const mem = storedMemberships[`${currentUser.uid}_${cid}`];
-      if (mem && mem.status === 'active') {
+      const deletedIds = JSON.parse(localStorage.getItem('deleted_company_ids') || '[]');
+      let storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
+      let mem = storedMemberships[`${currentUser.uid}_${cid}`];
+      if (!mem || mem.status !== 'active') {
+        await syncUserWorkspacesFromFirestore(currentUser, deletedIds);
+        storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
+        mem = storedMemberships[`${currentUser.uid}_${cid}`];
+      }
+      if (mem && mem.status === 'active' && !deletedIds.includes(cid)) {
         const isTenantAdmin = mem.role === 'tenant_admin';
         const storedCompanies = JSON.parse(localStorage.getItem('dev_companies') || '[]');
         const comp = storedCompanies.find(c => c.id === cid);
@@ -1082,6 +1110,7 @@ export async function callAuth(name, data) {
         approvedAt: new Date().toISOString()
       };
       localStorage.setItem('dev_memberships', JSON.stringify(storedMemberships));
+      await saveMembershipToFirestore(data?.uid, finalCompanyId, storedMemberships[`${data?.uid}_${finalCompanyId}`]);
 
       return { status: 'approved', companyId: finalCompanyId, companyName: finalCompanyName };
     }
@@ -1091,14 +1120,25 @@ export async function callAuth(name, data) {
       const email = (currentUser.email || '').toLowerCase().trim();
       const deletedIds = JSON.parse(localStorage.getItem('deleted_company_ids') || '[]');
 
-      // 1. Check local memberships
-      const storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
-      const userMemberships = Object.values(storedMemberships).filter(m => 
+      // 1. Check local memberships (fallback to unified Firestore sync when missing)
+      let storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
+      let userMemberships = Object.values(storedMemberships).filter(m => 
         m.uid === uid && 
         m.status === 'active' && 
         !deletedIds.includes(m.companyId)
       );
-      const adminMem = userMemberships.find(m => m.role === 'tenant_admin') || userMemberships[0];
+      let adminMem = userMemberships.find(m => m.role === 'tenant_admin') || userMemberships[0];
+
+      if (!adminMem) {
+        await syncUserWorkspacesFromFirestore(currentUser, deletedIds);
+        storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
+        userMemberships = Object.values(storedMemberships).filter(m => 
+          m.uid === uid && 
+          m.status === 'active' && 
+          !deletedIds.includes(m.companyId)
+        );
+        adminMem = userMemberships.find(m => m.role === 'tenant_admin') || userMemberships[0];
+      }
 
       if (adminMem) {
         const storedCompanies = JSON.parse(localStorage.getItem('dev_companies') || '[]');
@@ -1190,13 +1230,23 @@ export async function callAuth(name, data) {
 
       // 1) 중복 가입 방어: 이미 관리자로 등록된 회사가 있다면 해당 회사 반환 (중복 생성 및 체험일 리셋 방지)
       const deletedIds = JSON.parse(localStorage.getItem('deleted_company_ids') || '[]');
-      const storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
-      const existingMem = Object.values(storedMemberships).find(m => 
+      let storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
+      let existingMem = Object.values(storedMemberships).find(m => 
         m.uid === uid && 
         m.role === 'tenant_admin' && 
         m.status === 'active' && 
         !deletedIds.includes(m.companyId)
       );
+      if (!existingMem) {
+        await syncUserWorkspacesFromFirestore(currentUser, deletedIds);
+        storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
+        existingMem = Object.values(storedMemberships).find(m => 
+          m.uid === uid && 
+          m.role === 'tenant_admin' && 
+          m.status === 'active' && 
+          !deletedIds.includes(m.companyId)
+        );
+      }
       if (existingMem) {
         return {
           status: 'active',
@@ -1218,7 +1268,7 @@ export async function callAuth(name, data) {
 
       // 3) 회사 등록 (dev_companies)
       const storedCompanies = JSON.parse(localStorage.getItem('dev_companies') || '[]');
-      storedCompanies.push({
+      const newCompanyRecord = {
         id: cid,
         name: cName,
         companyName: cName,
@@ -1230,13 +1280,16 @@ export async function callAuth(name, data) {
         phone: data?.phone || '',
         tel: data?.phone || '',
         email,
+        representativeEmail: (email || '').toLowerCase().trim(),
+        ownerUid: uid,
         status: 'active',
         plan: '무료 체험판 (30일)',
         trialStartDate,
         trialEndDate,
         expiryDate: trialEndDate,
         createdAt: trialStartDate
-      });
+      };
+      storedCompanies.push(newCompanyRecord);
       localStorage.setItem('dev_companies', JSON.stringify(storedCompanies));
 
       // 4) 0-state 격리 데이터 초기화
@@ -1350,28 +1403,34 @@ export async function callAuth(name, data) {
       };
       localStorage.setItem(`companySettings_${cid}`, JSON.stringify(initialCompanySettings));
 
-      try {
-        if (typeof process === 'undefined' && typeof db !== 'undefined' && db && typeof db === 'object') {
-          setDoc(doc(db, 'companies', cid), initialCompanySettings, { merge: true }).catch(() => {});
-          setDoc(doc(db, 'companies', cid, 'settings', 'systemSettings'), { value: initialSystemSettings, companyId: cid }, { merge: true }).catch(() => {});
-          setDoc(doc(db, 'companies', cid, 'staffList', String(repStaff.id)), repStaff, { merge: true }).catch(() => {});
-          setDoc(doc(db, 'companies', cid, 'warehouses', 'wh_default'), defaultWarehouse, { merge: true }).catch(() => {});
-        }
-      } catch {}
-
       // 5) 첫 관리자 권한 부여
-      storedMemberships[`${uid}_${cid}`] = {
+      const newMembership = {
         uid,
+        email: (email || '').toLowerCase().trim(),
         companyId: cid,
         companyName: cName,
         legacyId: uid,
+        userId: repUserId,
         role: 'tenant_admin',
         status: 'active',
         permissions: { ALL: true, orders: true, loading: true, delivery: true, invoices: true, inventory: true, catalog: true, reports: true },
         approvedBy: uid,
         approvedAt: trialStartDate
       };
+      storedMemberships[`${uid}_${cid}`] = newMembership;
       localStorage.setItem('dev_memberships', JSON.stringify(storedMemberships));
+
+      // 6) Firestore 통합 저장 (모바일 <-> 데스크탑 실시간 동기화)
+      await saveTenantBootstrapToFirestore({
+        uid,
+        email,
+        companyId: cid,
+        companyData: newCompanyRecord,
+        membershipData: newMembership,
+        repStaff,
+        defaultWarehouse,
+        systemSettings: initialSystemSettings
+      });
 
       return {
         status: 'active',
@@ -1390,6 +1449,8 @@ export async function callAuth(name, data) {
       const uid = currentUser.uid;
       const email = (currentUser.email || '').toLowerCase().trim();
       const deletedIds = JSON.parse(localStorage.getItem('deleted_company_ids') || '[]');
+
+      await syncUserWorkspacesFromFirestore(currentUser, deletedIds);
 
       const storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
       const storedCompanies = JSON.parse(localStorage.getItem('dev_companies') || '[]');
@@ -1445,10 +1506,25 @@ export async function callAuth(name, data) {
         });
       }
 
-      // 대기 중인 초대
+      // 대기 중인 초대 (로컬 + Firestore 통합 조회)
       const storedInvitations = JSON.parse(localStorage.getItem('dev_invitations') || '[]');
-      const pendingInvitations = storedInvitations.filter(inv => 
-        inv.status === 'pending' && inv.targetEmail === email
+      const remotePending = await loadPendingInvitationsFromFirestore(email);
+      const mergedInvMap = new Map();
+      for (const inv of storedInvitations) {
+        if (inv?.id) mergedInvMap.set(inv.id, inv);
+      }
+      let remoteInvAdded = false;
+      for (const inv of remotePending) {
+        if (inv?.id) {
+          if (!mergedInvMap.has(inv.id)) remoteInvAdded = true;
+          mergedInvMap.set(inv.id, inv);
+        }
+      }
+      if (remoteInvAdded) {
+        localStorage.setItem('dev_invitations', JSON.stringify(Array.from(mergedInvMap.values())));
+      }
+      const pendingInvitations = Array.from(mergedInvMap.values()).filter(inv => 
+        inv.status === 'pending' && String(inv.targetEmail || '').toLowerCase().trim() === email
       );
 
       return { workspaces, pendingInvitations };
@@ -1481,6 +1557,7 @@ export async function callAuth(name, data) {
       };
       storedInvitations.push(newInv);
       localStorage.setItem('dev_invitations', JSON.stringify(storedInvitations));
+      await saveInvitationToFirestore(newInv);
 
       // 로컬 staffList 상태 업데이트
       try {
@@ -1533,6 +1610,10 @@ export async function callAuth(name, data) {
       }
 
       if (!matchedTenant) {
+        matchedTenant = await findCompanyByRepresentativeEmailInFirestore(repEmail);
+      }
+
+      if (!matchedTenant) {
         const notFoundErr = new Error(`해당 대표 이메일(${repEmail})로 등록된 회원사를 찾을 수 없습니다. 회사 관리자에게 대표 이메일을 확인해 주세요.`);
         notFoundErr.code = 'not-found';
         throw notFoundErr;
@@ -1564,6 +1645,7 @@ export async function callAuth(name, data) {
         storedReqs.push(reqObj);
       }
       localStorage.setItem('dev_staff_connections', JSON.stringify(storedReqs));
+      await saveStaffConnectionToFirestore(reqObj);
       return { ok: true, companyId: cid, companyName: matchedTenant.name, status: 'pending' };
     }
 
@@ -1572,7 +1654,15 @@ export async function callAuth(name, data) {
       const cid = data?.companyId;
       if (!cid) return [];
       const storedReqs = JSON.parse(localStorage.getItem('dev_staff_connections') || '[]');
-      const list = storedReqs.filter(r => r.companyId === cid && r.status === 'pending');
+      const remoteReqs = await loadPendingStaffConnectionsFromFirestore(cid);
+      const reqMap = new Map();
+      for (const r of storedReqs) {
+        if (r?.id) reqMap.set(r.id, r);
+      }
+      for (const r of remoteReqs) {
+        if (r?.id) reqMap.set(r.id, r);
+      }
+      const list = Array.from(reqMap.values()).filter(r => r.companyId === cid && r.status === 'pending');
       return list;
     }
 
@@ -1626,12 +1716,15 @@ export async function callAuth(name, data) {
         approvedAt: new Date().toISOString()
       };
       localStorage.setItem('dev_memberships', JSON.stringify(storedMemberships));
+      await saveMembershipToFirestore(applicantUid, cid, storedMemberships[`${applicantUid}_${cid}`]);
 
       // 3) 연결 요청 상태 갱신
       const storedReqs = JSON.parse(localStorage.getItem('dev_staff_connections') || '[]');
       const updatedReqs = storedReqs.map(r => {
         if (r.uid === applicantUid && r.companyId === cid) {
-          return { ...r, status: 'approved', connectedStaffId: staffId, approvedAt: new Date().toISOString() };
+          const nextReq = { ...r, status: 'approved', connectedStaffId: staffId, approvedAt: new Date().toISOString() };
+          saveStaffConnectionToFirestore(nextReq).catch(() => {});
+          return nextReq;
         }
         return r;
       });
@@ -1675,6 +1768,7 @@ export async function callAuth(name, data) {
           storedMemberships[`${targetUid}_${cid}`].status = 'resigned';
           storedMemberships[`${targetUid}_${cid}`].resignedAt = new Date().toISOString();
           localStorage.setItem('dev_memberships', JSON.stringify(storedMemberships));
+          await saveMembershipToFirestore(targetUid, cid, storedMemberships[`${targetUid}_${cid}`]);
         }
       }
 
@@ -1752,6 +1846,7 @@ export async function callAuth(name, data) {
       };
       storedInvitations.push(newInv);
       localStorage.setItem('dev_invitations', JSON.stringify(storedInvitations));
+      await saveInvitationToFirestore(newInv);
 
       // 감사 로그
       const storedAudit = JSON.parse(localStorage.getItem('dev_auth_audit') || '[]');
@@ -1890,6 +1985,7 @@ export async function callAuth(name, data) {
       };
       storedInvitations.push(newInv);
       localStorage.setItem('dev_invitations', JSON.stringify(storedInvitations));
+      await saveInvitationToFirestore(newInv);
       return { ok: true, invitationId: invId, targetEmail, partnerName: newInv.partnerName };
     }
 
@@ -1897,7 +1993,15 @@ export async function callAuth(name, data) {
     if (name === 'acceptInvitation') {
       const invId = data?.invitationId;
       const storedInvitations = JSON.parse(localStorage.getItem('dev_invitations') || '[]');
-      const inv = storedInvitations.find(i => i.id === invId);
+      let inv = storedInvitations.find(i => i.id === invId);
+      if (!inv) {
+        const remotePending = await loadPendingInvitationsFromFirestore(currentUser.email);
+        const remoteMatch = remotePending.find(i => i.id === invId);
+        if (remoteMatch) {
+          inv = remoteMatch;
+          storedInvitations.push(remoteMatch);
+        }
+      }
       if (!inv || inv.status !== 'pending') throw new Error('유효하지 않거나 이미 처리된 초대입니다.');
       if (inv.targetEmail !== (currentUser.email || '').toLowerCase().trim()) {
         throw new Error('초대 대상 이메일 계정으로 로그인해야 수락할 수 있습니다.');
@@ -1951,11 +2055,14 @@ export async function callAuth(name, data) {
         const storedReqs = JSON.parse(localStorage.getItem('dev_staff_connections') || '[]');
         const updatedReqs = storedReqs.map(r => {
           if (r.uid === currentUser.uid && r.companyId === cid) {
-            return { ...r, status: 'approved', connectedStaffId: inv.staffId, approvedAt: new Date().toISOString() };
+            const nextReq = { ...r, status: 'approved', connectedStaffId: inv.staffId, approvedAt: new Date().toISOString() };
+            saveStaffConnectionToFirestore(nextReq).catch(() => {});
+            return nextReq;
           }
           return r;
         });
         localStorage.setItem('dev_staff_connections', JSON.stringify(updatedReqs));
+        await saveMembershipToFirestore(currentUser.uid, cid, storedMemberships[`${currentUser.uid}_${cid}`]);
       } else if (inv.type === 'partner_order') {
         storedMemberships[`${currentUser.uid}_${cid}`] = {
           uid: currentUser.uid,
@@ -1969,6 +2076,7 @@ export async function callAuth(name, data) {
           approvedBy: inv.invitedBy,
           approvedAt: new Date().toISOString()
         };
+        await saveMembershipToFirestore(currentUser.uid, cid, storedMemberships[`${currentUser.uid}_${cid}`]);
       } else if (inv.type === 'platform_staff') {
         const storedStaff = JSON.parse(localStorage.getItem('dev_platform_staff') || '[]');
         const existing = storedStaff.find(s => s.id === inv.staffId);
@@ -2023,6 +2131,7 @@ export async function callAuth(name, data) {
       inv.acceptedAt = new Date().toISOString();
       localStorage.setItem('dev_invitations', JSON.stringify(storedInvitations));
       localStorage.setItem('dev_memberships', JSON.stringify(storedMemberships));
+      await saveInvitationToFirestore(inv);
       return { ok: true, status: 'accepted', companyId: cid, role: inv.role };
     }
 
@@ -2139,6 +2248,49 @@ export async function callAuth(name, data) {
       const dpa = JSON.parse(localStorage.getItem(`dpaAgreement_${cid}`) || 'null');
       const sub = JSON.parse(localStorage.getItem(`subscriptionAgreement_${cid}`) || 'null');
       return { ok: true, dpa, subscription: sub };
+    }
+
+    if (name === 'tenantRead' || name === 'tenantWrite' || name === 'tenantDelete') {
+      const cid = String(data?.companyId || '').trim();
+      const deletedIds = JSON.parse(localStorage.getItem('deleted_company_ids') || '[]');
+      let storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
+      let membership = storedMemberships[`${currentUser.uid}_${cid}`];
+      if (!membership || membership.status !== 'active') {
+        await syncUserWorkspacesFromFirestore(currentUser, deletedIds);
+        storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
+        membership = storedMemberships[`${currentUser.uid}_${cid}`];
+      }
+      if (!membership || membership.status !== 'active' || deletedIds.includes(cid)) {
+        const pErr = new Error('해당 회사 데이터에 접근할 권한이 없습니다.');
+        pErr.code = 'permission-denied';
+        throw pErr;
+      }
+
+      if (name === 'tenantRead') {
+        return await executeTenantFirestoreRead({
+          currentUser,
+          companyId: cid,
+          path: data?.path,
+          membership
+        });
+      }
+      if (name === 'tenantWrite') {
+        return await executeTenantFirestoreWrite({
+          currentUser,
+          companyId: cid,
+          path: data?.path,
+          operation: data?.operation || 'set',
+          data: data?.data,
+          merge: data?.merge === true,
+          membership
+        });
+      }
+      return await executeTenantFirestoreDelete({
+        currentUser,
+        companyId: cid,
+        path: data?.path,
+        membership
+      });
     }
 
     throw new Error(`지원되지 않는 인증 요청입니다: ${name}`);
