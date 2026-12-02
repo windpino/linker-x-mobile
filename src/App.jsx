@@ -5273,7 +5273,6 @@ function App({ authSession }) {
             scheduleTypes={scheduleTypes}
             hiddenScheduleTypes={hiddenScheduleTypes}
             onAdd={() => setIsScheduleRegistrationOpen(true)}
-            onAddOrder={() => { setEditingOrder(null); setOrderingPartner(null); setIsSalesOrderOpen(true); }}
             isDashboardLocked={true}
             onOpenScheduleDetail={handleOpenScheduleDetail}
             onCopy={(s) => {

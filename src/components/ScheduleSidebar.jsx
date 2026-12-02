@@ -36,7 +36,8 @@ const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedu
   };
 
   const [deletingId, setDeletingId] = React.useState(null);
-  const formattedDate = format(selectedDate, 'M월 d일', { locale: ko });
+  const WEEKDAY_SHORT = ['일', '월', '화', '수', '목', '금', '토'];
+  const formattedDate = `${selectedDate.getMonth() + 1}/${selectedDate.getDate()}/${WEEKDAY_SHORT[selectedDate.getDay()]}`;
   
   const isAdmin = currentUser?.role === 'super_admin' || currentUser?.role === 'admin' || currentUser?.userId === 'admin';
   const dailySchedules = (schedules || [])
@@ -67,19 +68,21 @@ const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedu
 
   return (
     <div className="sidebar" style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-      {/* 캘린더 상단 헤더: 시계 아이콘 + 날짜 내비게이션 + '+ 수주' & '+ 일정' 버튼 */}
-      <div className="sidebar-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '0 0 12px 0', borderBottom: '1px solid #f1f5f9', marginBottom: '12px', cursor: isDashboardLocked ? 'default' : 'grab', flexShrink: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', whiteSpace: 'nowrap', minWidth: 0 }}>
-          <Clock className="mobile-schedule-clock" size={22} strokeWidth={2.4} aria-hidden="true" />
+      {/* 캘린더 상단 헤더: 시계 아이콘 + 날짜 내비게이션(12/2/수) + '+ 일정 추가' 버튼 (한 줄 고정) */}
+      <div className="sidebar-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'nowrap', gap: '6px', padding: '0 0 10px 0', borderBottom: '1px solid #f1f5f9', marginBottom: '10px', cursor: isDashboardLocked ? 'default' : 'grab', flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', minWidth: 0 }}>
+          <Clock className="mobile-schedule-clock" size={20} strokeWidth={2.4} aria-hidden="true" />
           
           <div style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '4px',
+            gap: '2px',
             backgroundColor: '#f8fafc',
             border: '1px solid #e2e8f0',
-            borderRadius: '12px',
-            padding: '3px 6px'
+            borderRadius: '10px',
+            padding: '4px 6px',
+            whiteSpace: 'nowrap',
+            flexShrink: 0
           }}>
             {onDateSelect && (
               <button
@@ -108,9 +111,8 @@ const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedu
                 <ChevronLeft size={16} strokeWidth={2.4} />
               </button>
             )}
-            <div className="mobile-schedule-date" style={{ fontSize: '0.85rem', fontWeight: 800, color: '#0f172a', textAlign: 'center' }}>
-              <span>{formattedDate} 일정</span>
-              <small>{format(selectedDate, 'yyyy년 EEEE', { locale: ko })}</small>
+            <div className="mobile-schedule-date" style={{ fontSize: '0.9rem', fontWeight: 800, color: '#0f172a', whiteSpace: 'nowrap', padding: '0 4px', lineHeight: 1 }}>
+              <span>{formattedDate}</span>
             </div>
             {onDateSelect && (
               <button
@@ -142,35 +144,21 @@ const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedu
           </div>
 
           {dailySchedules.length > 0 && (
-            <span style={{ fontSize: '0.72rem', color: '#007aff', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', padding: '1px 7px', borderRadius: '10px', fontWeight: 800, flexShrink: 0 }}>
+            <span style={{ fontSize: '0.72rem', color: '#007aff', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', padding: '2px 7px', borderRadius: '10px', fontWeight: 800, flexShrink: 0, whiteSpace: 'nowrap' }}>
               {dailySchedules.length}건
             </span>
           )}
         </div>
 
-        <div className="mobile-schedule-actions" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-          {onAddOrder && (
-            <button className="mobile-schedule-order"
-              type="button"
-              onClick={(e) => { e.stopPropagation(); playMenuClickSound(); onAddOrder(); }} 
-              style={{ 
-                padding: '6px 12px', fontSize: '0.78rem', fontWeight: 800, 
-                display: 'flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap',
-                backgroundColor: '#007aff', color: '#ffffff', borderRadius: '12px', border: 'none', cursor: 'pointer',
-                boxShadow: '0 3px 8px rgba(0, 122, 255, 0.3)'
-              }}
-            >
-              <Plus size={13} strokeWidth={2.5} /> 수주
-            </button>
-          )}
+        <div className="mobile-schedule-actions" style={{ display: 'flex', alignItems: 'center', marginLeft: 'auto', flexShrink: 0 }}>
           <button className="mobile-schedule-add"
             type="button"
             onClick={(e) => { e.stopPropagation(); playMenuClickSound(); onAdd(); }} 
             style={{ 
-              padding: '6px 12px', fontSize: '0.78rem', fontWeight: 800, 
-              display: 'flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap',
-              backgroundColor: '#0ea5e9', color: '#ffffff', borderRadius: '12px', border: 'none', cursor: 'pointer',
-              boxShadow: '0 3px 8px rgba(14, 165, 233, 0.3)'
+              padding: '6px 11px', fontSize: '0.78rem', fontWeight: 800, 
+              display: 'inline-flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap',
+              backgroundColor: '#0ea5e9', color: '#ffffff', borderRadius: '10px', border: 'none', cursor: 'pointer',
+              boxShadow: '0 3px 8px rgba(14, 165, 233, 0.3)', flexShrink: 0
             }}
           >
             <Plus size={13} strokeWidth={2.5} /> 일정 추가
@@ -327,20 +315,20 @@ const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedu
           </div>
         ) : (
           <div className="mobile-schedule-empty" style={{
-            height: '100%', minHeight: '180px', display: 'flex', flexDirection: 'column', 
-            alignItems: 'center', justifyContent: 'center', padding: '20px 16px', textAlign: 'center'
+            height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', 
+            alignItems: 'center', justifyContent: 'center', padding: '12px 14px', textAlign: 'center'
           }}>
             {/* 유기적 소프트 블루 클라우드 배경 및 3D 캘린더 일러스트레이션 */}
             <div style={{
               position: 'relative',
-              width: '180px',
-              height: '110px',
+              width: '150px',
+              height: '86px',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              marginBottom: '14px'
+              marginBottom: '10px'
             }}>
-              <svg style={{ position: 'absolute', width: '180px', height: '110px', top: 0, left: 0 }} viewBox="0 0 180 110" fill="none">
+              <svg style={{ position: 'absolute', width: '150px', height: '86px', top: 0, left: 0 }} viewBox="0 0 180 110" fill="none">
                 <path d="M40 70C25 70 12 58 12 43C12 30 22 19 35 18C42 8 57 2 73 5C88 -1 106 2 118 12C128 7 141 8 149 16C162 18 171 29 170 42C170 57 158 68 143 69C138 69 135 70 130 70H40Z" fill="#eff6ff" />
                 <circle cx="28" cy="78" r="3" fill="#bfdbfe" />
                 <circle cx="152" cy="72" r="4" fill="#93c5fd" />
@@ -348,7 +336,7 @@ const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedu
               </svg>
 
               <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                <svg width="72" height="68" viewBox="0 0 80 75" fill="none">
+                <svg width="60" height="56" viewBox="0 0 80 75" fill="none">
                   <ellipse cx="40" cy="72" rx="30" ry="3" fill="#cbd5e1" opacity="0.6" />
                   <rect x="12" y="14" width="56" height="52" rx="10" fill="#ffffff" stroke="#e2e8f0" strokeWidth="1.5" />
                   <path d="M12 24C12 18.4772 16.4772 14 22 14H58C63.5228 14 68 18.4772 68 24V26H12V24Z" fill="#007aff" />

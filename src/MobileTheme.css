@@ -13,6 +13,9 @@
 }
 
 .mobile-workspace.app-container {
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
   background: linear-gradient(180deg, #edf4fe 0, #f7faff 55%, #edf5ff 100%);
   color: var(--lx-m-ink);
 }
@@ -73,16 +76,18 @@
 .mobile-topbar-actions button:hover { background: #ffffff1a; }
 
 .mobile-workspace .mobile-home {
-  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
-  padding: 13px 11px 15px;
-  gap: 12px;
+  padding: 10px 11px;
+  gap: 10px;
 }
 .mobile-home > * { flex-shrink: 0; }
 .mobile-home-card {
-  padding: 13px;
+  padding: 11px 12px;
   border: 1px solid #e3edfb;
   border-radius: 17px;
   background: var(--lx-m-panel);
@@ -93,8 +98,8 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 9px;
-  min-height: 46px;
-  padding: 7px 10px;
+  min-height: 40px;
+  padding: 6px 10px;
   border: 1px solid #cbdffb;
   border-radius: 12px;
   background: linear-gradient(105deg, #edf6ff, #e8efff);
@@ -124,7 +129,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 7px;
-  margin-block-end: 12px;
+  margin-block-end: 9px;
 }
 .mobile-home-card-heading h2 {
   flex: 1 0 auto;
@@ -171,7 +176,7 @@
   justify-content: start;
   gap: 7px;
   min-width: 0;
-  min-height: 85px;
+  min-height: 76px;
   padding: 8px 5px;
   border: 1px solid color-mix(in srgb, var(--tile-color, #2265ca) 18%, white);
   border-radius: 11px;
@@ -212,32 +217,46 @@
   text-align: center;
 }
 
-.mobile-schedule-card { display: flex; flex-direction: column; flex: 1 0 auto; }
-.mobile-schedule-card .sidebar-header { flex-wrap: wrap; }
+.mobile-schedule-card {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.mobile-schedule-card .sidebar-header {
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
 .mobile-schedule-card .mobile-schedule-clock {
-  width: 32px;
-  height: 32px;
-  padding: 6px;
+  width: 28px;
+  height: 28px;
+  padding: 5px;
   flex: none;
   color: white;
   background: var(--lx-m-action);
   border-radius: 50%;
 }
-.mobile-schedule-card .mobile-schedule-date { display: grid; gap: 3px; }
-.mobile-schedule-date small { color: var(--lx-m-muted); font-size: 0.66rem; }
-.mobile-schedule-card .mobile-schedule-actions { margin-inline-start: auto; }
+.mobile-schedule-card .mobile-schedule-date {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.mobile-schedule-card .mobile-schedule-actions {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
 .mobile-schedule-card .mobile-schedule-add {
   background: var(--lx-m-action) !important;
-  min-height: 36px;
-}
-.mobile-schedule-card .mobile-schedule-order {
-  background: var(--lx-m-blue-soft) !important;
-  box-shadow: none !important;
-  color: #1757a5 !important;
-  min-height: 36px;
+  min-height: 34px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .mobile-schedule-card .mobile-schedule-empty {
-  min-height: 225px;
+  min-height: 0;
+  height: 100%;
   border: 1px solid #e0eafa;
   border-radius: 14px;
   background: radial-gradient(ellipse at 50% 0, #eaf4ff, #f6f9fe 72%);
