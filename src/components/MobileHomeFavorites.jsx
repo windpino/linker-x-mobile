@@ -1,11 +1,11 @@
 import React from 'react';
-import { ChevronRight, LayoutDashboard, Plus, Star } from 'lucide-react';
+import { ChevronRight, Edit2, LayoutDashboard, Plus, Star } from 'lucide-react';
 
 export default function MobileHomeFavorites({
   menus, notice, noticeFade, onOpenNotice, onOpenMenu, onEditFavorites, onMenuAction, renderMenuIcon
 }) {
-  const visibleMenus = menus.slice(0, 7);
-  const menuColors = ['blue', 'mint', 'orange', 'pink', 'violet', 'teal', 'indigo'];
+  const visibleMenus = menus.slice(0, 4);
+  const menuColors = ['blue', 'mint', 'orange', 'pink'];
 
   return (
     <>
@@ -23,6 +23,9 @@ export default function MobileHomeFavorites({
         <div className="mobile-home-card-heading">
           <span className="mobile-favorites-star" aria-hidden="true"><Star size={18} fill="currentColor" /></span>
           <h2 id="mobile-favorites-heading">자주 찾는 메뉴</h2>
+          <button className="mobile-outline-action" type="button" onClick={onEditFavorites}>
+            <Edit2 size={14} aria-hidden="true" /> 편집
+          </button>
           <button className="mobile-outline-action" type="button" onClick={onOpenMenu}>
             <LayoutDashboard size={15} aria-hidden="true" /> 전체 메뉴
           </button>
@@ -42,10 +45,12 @@ export default function MobileHomeFavorites({
               <span>{menu.name}</span>
             </button>
           ))}
-          <button className="mobile-favorite-tile mobile-favorite-edit" type="button" onClick={onEditFavorites}>
-            <Plus size={24} aria-hidden="true" />
-            <span>{visibleMenus.length === 7 ? '메뉴 편집' : '메뉴 추가'}</span>
-          </button>
+          {visibleMenus.length < 4 && (
+            <button className="mobile-favorite-tile mobile-favorite-edit" type="button" onClick={onEditFavorites}>
+              <Plus size={24} aria-hidden="true" />
+              <span>메뉴 추가</span>
+            </button>
+          )}
         </div>
       </section>
     </>

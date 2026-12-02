@@ -101,6 +101,8 @@ const ALL_PERMS = {
 // ─────────────────────────────────────────────────────────
 // 자주 찾는 메뉴 전체 목록 (App 함수 외부에 한 번만 정의)
 // ─────────────────────────────────────────────────────────
+const MAX_FAVORITE_MENUS = 4;
+
 const ALL_FAVORITE_MENUS = [
   { id: 'staff',               name: '직원관리',        category: '기초자료등록',   emoji: '👤' },
   { id: 'warehouse',           name: '창고관리',        category: '기초자료등록',   emoji: '🏠' },
@@ -802,13 +804,13 @@ function App({ authSession }) {
       const rawSaved = localStorage.getItem(key);
       const saved = (rawSaved && rawSaved !== 'undefined' && rawSaved !== 'null') ? JSON.parse(rawSaved) : null;
       if (saved && Array.isArray(saved)) {
-        return saved.slice(0, 7);
+        return saved.slice(0, MAX_FAVORITE_MENUS);
       }
     } catch (e) {
       console.warn('Failed to parse favoriteMenus:', e);
     }
     return [
-      'sales_order', 'partner', 'product', 'warehouse', 'staff', 'account', 'expense'
+      'sales_order', 'partner', 'product', 'warehouse'
     ];
   });
   
@@ -917,12 +919,12 @@ function App({ authSession }) {
         const rawFavs = localStorage.getItem(favKey);
         const savedFavs = (rawFavs && rawFavs !== 'undefined' && rawFavs !== 'null') ? JSON.parse(rawFavs) : null;
         if (savedFavs && Array.isArray(savedFavs)) {
-          setFavoriteMenus(savedFavs.slice(0, 7));
+          setFavoriteMenus(savedFavs.slice(0, MAX_FAVORITE_MENUS));
         } else {
-          setFavoriteMenus(['sales_order', 'partner', 'product', 'warehouse', 'staff', 'account', 'expense']);
+          setFavoriteMenus(['sales_order', 'partner', 'product', 'warehouse']);
         }
       } catch (e) {
-        setFavoriteMenus(['sales_order', 'partner', 'product', 'warehouse', 'staff', 'account', 'expense']);
+        setFavoriteMenus(['sales_order', 'partner', 'product', 'warehouse']);
       }
       
       try {
@@ -1484,7 +1486,11 @@ function App({ authSession }) {
 
           const sSnap = await getDoc(docRef);
           if (sSnap.exists()) {
-            const dataVal = sSnap.data().value;
+            const rawVal = sSnap.data().value;
+            const dataVal =
+              sd.name === 'favoriteMenus' && Array.isArray(rawVal)
+                ? rawVal.slice(0, MAX_FAVORITE_MENUS)
+                : rawVal;
             sd.setter(dataVal);
             localStorage.setItem(`${sd.name}_${companyId}`, JSON.stringify(dataVal));
 
@@ -3332,26 +3338,27 @@ function App({ authSession }) {
       const menuId = e.detail;
       setFavoriteMenus(prev => {
         let next;
-        const activeFavs = prev.filter(Boolean);
+        const currentSlots = (Array.isArray(prev) ? prev : []).slice(0, MAX_FAVORITE_MENUS);
+        const activeFavs = currentSlots.filter(Boolean);
         
-        if (prev.includes(menuId)) {
+        if (currentSlots.includes(menuId)) {
           // 이미 즐겨찾기에 등록된 경우 제거 (null로 대체하여 슬롯 구조 유지)
-          next = prev.map(id => id === menuId ? null : id);
+          next = currentSlots.map(id => id === menuId ? null : id);
           showToast('즐겨찾기 메뉴에서 삭제되었습니다.', 'info');
         } else {
           // 즐겨찾기에 등록되지 않은 경우 추가
-          if (activeFavs.length >= 7) {
-            alert('자주 찾는 메뉴는 최대 7개까지만 등록할 수 있습니다.');
-            return prev;
+          if (activeFavs.length >= MAX_FAVORITE_MENUS) {
+            alert(`자주 찾는 메뉴는 최대 ${MAX_FAVORITE_MENUS}개까지만 등록할 수 있습니다.`);
+            return currentSlots;
           }
           
           // 빈 슬롯(null)이 있으면 그 자리를 채우고, 없으면 맨 뒤에 추가
-          const nullIdx = prev.indexOf(null);
+          const nullIdx = currentSlots.indexOf(null);
           if (nullIdx !== -1) {
-            next = [...prev];
+            next = [...currentSlots];
             next[nullIdx] = menuId;
           } else {
-            next = [...prev, menuId];
+            next = [...currentSlots, menuId].slice(0, MAX_FAVORITE_MENUS);
           }
           showToast('즐겨찾기 메뉴에 추가되었습니다.', 'success');
         }
@@ -3866,10 +3873,10 @@ function App({ authSession }) {
             <div className="favorites-grid-wrapper" style={{ padding: '4px 0' }}>
               <div className="favorites-grid" style={{ 
                 display: 'grid', 
-                gridTemplateColumns: 'repeat(5, 1fr)', gap: '2px',
+                gridTemplateColumns: 'repeat(4, 1fr)', gap: '2px',
                 rowGap: '12px'
               }}>
-                {Array.from({ length: 10 }).map((_, idx) => {
+                {Array.from({ length: MAX_FAVORITE_MENUS }).map((_, idx) => {
                   const menuId = (favoriteMenus || [])[idx];
                   const menu = [
                     { id: 'staff', name: '직원 관리', icon: <Users size={20} />, action: () => setIsStaffManagerOpen(true) },
@@ -7202,16 +7209,17 @@ function App({ authSession }) {
           currentMenus={favoriteMenus}
           onClose={() => setIsFavoriteSettingsOpen(false)}
           onSave={(newMenus) => {
-            setFavoriteMenus(newMenus);
+            const trimmedMenus = (newMenus || []).slice(0, MAX_FAVORITE_MENUS);
+            setFavoriteMenus(trimmedMenus);
             // 로컬스토리지 저장
             const key = currentUser?.userId ? `favoriteMenus_${currentUser.userId}` : 'favoriteMenus';
-            localStorage.setItem(key, JSON.stringify(newMenus));
+            localStorage.setItem(key, JSON.stringify(trimmedMenus));
             // Firebase 저장
             if (currentUser?.companyId) {
               const docRef = currentUser.userId 
                 ? doc(db, 'companies', currentUser.companyId, 'userSettings', currentUser.userId + '_favoriteMenus')
                 : doc(db, 'companies', currentUser.companyId, 'settings', 'favoriteMenus');
-              setDoc(docRef, { value: newMenus })
+              setDoc(docRef, { value: trimmedMenus })
                 .catch(err => console.warn('Firebase favorite sync failed:', err));
             }
             setIsFavoriteSettingsOpen(false);
@@ -7487,11 +7495,11 @@ function App({ authSession }) {
 }
 
 // ─────────────────────────────────────────────────────────
-// Sub-component for Favorite Settings Modal (10개)
+// Sub-component for Favorite Settings Modal (최대 4개)
 function FavoriteSettingsModal({ currentMenus, onClose, onSave }) {
   const [tempMenus, setTempMenus] = useState(() => {
-    const base = (currentMenus || []).slice(0, 10);
-    return [...base, ...Array(10 - base.length).fill(null)];
+    const base = (currentMenus || []).slice(0, MAX_FAVORITE_MENUS);
+    return [...base, ...Array(MAX_FAVORITE_MENUS - base.length).fill(null)];
   });
 
   const updateSlot = (index, value) => {
@@ -7523,9 +7531,9 @@ function FavoriteSettingsModal({ currentMenus, onClose, onSave }) {
   };
 
   return (
-    <WindowModal title="자주 찾는 메뉴 설정 (총 10개)" onClose={onClose}>
+    <WindowModal title={`자주 찾는 메뉴 설정 (최대 ${MAX_FAVORITE_MENUS}개)`} onClose={onClose}>
       <div className="favorite-settings-modal" style={{ width: '100%', padding: '16px' }}>
-        <p className="settings-hint" style={{ marginBottom: '16px' }}>각 슬롯(총 10개)에 배치할 메뉴를 선택하세요. 비워두려면 '없음'을 선택하세요.</p>
+        <p className="settings-hint" style={{ marginBottom: '16px' }}>각 슬롯(최대 {MAX_FAVORITE_MENUS}개)에 배치할 메뉴를 선택하세요. 비워두려면 '없음'을 선택하세요.</p>
         
         <div className="settings-grid" style={{ 
           display: 'grid', 
