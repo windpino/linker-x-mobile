@@ -7437,22 +7437,16 @@ function App({ authSession }) {
       )}
       <PwaInstallPrompt />
 
-      {/* 모바일 최적화 하단 고정 네비게이션 바 (세 가지 핵심 버튼: 수주 / 가운데 원형 상차 / 재고이동) */}
+      {/* 모바일 최적화 하단 고정 네비게이션 바 (수주 / 상차 / 배송순서 / 재고이동 / 메뉴) */}
       {currentUser && !isSalesOrderOpen && !isSalesInvoiceOpen && !isPurchaseInvoiceOpen && (
         <MobileBottomNav
           currentUser={currentUser}
-          onOpenHome={() => {
-            setIsOrderListOpen(false);
-            setIsInventoryTransferOpen(false);
-            window.dispatchEvent(new CustomEvent('linkerx_close_mobile_menu'));
-            document.getElementById('mobile-home')?.scrollTo({ top: 0 });
-          }}
           onOpenMenu={() => window.dispatchEvent(new CustomEvent('linkerx_toggle_mobile_menu'))}
           activeTab={
             isSalesOrderOpen ? 'sales_order' :
             (isOrderListOpen && orderListInitialTab === 'summary') ? 'loading_check' :
-            isOrderListOpen ? 'order_list' :
-            isInventoryTransferOpen ? 'inventory_transfer' : 'home'
+            isOrderListOpen ? 'delivery_order' :
+            isInventoryTransferOpen ? 'inventory_transfer' : ''
           }
           onOpenSalesOrder={() => {
             if (!hasMobileMenuPermission(currentUser, '모바일_수주')) {
@@ -7477,6 +7471,17 @@ function App({ authSession }) {
             setIsInventoryTransferOpen(false);
             window.dispatchEvent(new CustomEvent('linkerx_close_mobile_menu'));
             openLoadingCheck();
+          }}
+          onOpenDeliveryOrder={() => {
+            if (!hasMobileMenuPermission(currentUser, '모바일_상차') && !hasMenuPermission(currentUser, '수주목록')) {
+              alert('[배송순서] 메뉴에 대한 접근 권한이 없습니다.');
+              return;
+            }
+            setIsSalesOrderOpen(false);
+            setIsSalesInvoiceOpen(false);
+            setIsInventoryTransferOpen(false);
+            window.dispatchEvent(new CustomEvent('linkerx_close_mobile_menu'));
+            openOrderList(currentUser?.name || null, null, 'all', 'list');
           }}
           onOpenInventoryTransfer={() => {
             if (!hasMobileMenuPermission(currentUser, '모바일_재고이동')) {

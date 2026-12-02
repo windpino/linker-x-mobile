@@ -683,7 +683,7 @@ const OrderList = ({
 
   return (
     <WindowModal 
-      title={isMobileView ? "수주 목록" : "수주 목록 및 현황"} 
+      title={isMobileView ? (activeTab === 'list' ? '배송순서' : '상차') : '수주 목록 및 현황'} 
       onClose={onClose} 
       width="1150px"
       contentPadding={isMobileView ? "0" : undefined}
@@ -932,7 +932,7 @@ const OrderList = ({
               }}
             >
               <ShoppingCart size={15} />
-              수주목록 ({filteredOrders.length})
+              배송순서 ({filteredOrders.length})
             </button>
           </div>
         )}
