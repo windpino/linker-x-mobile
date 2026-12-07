@@ -199,7 +199,7 @@ export function renderReceiptToCanvas(receiptData, { width = PAPER_WIDTH_PX, fee
   }
 
   const canvas = document.createElement('canvas');
-  const paddingX = 6;
+  const paddingX = 4;
   const contentWidth = width - paddingX * 2;
   const fontFamily = '"Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", "Roboto", sans-serif';
 
@@ -212,9 +212,9 @@ export function renderReceiptToCanvas(receiptData, { width = PAPER_WIDTH_PX, fee
   let y = 12;
 
   const pushDivider = (style = 'solid') => {
-    y = Math.round(y + 7);
+    y = Math.round(y + 8);
     commands.push({ type: 'divider', y, style });
-    y = Math.round(y + 12);
+    y = Math.round(y + 13);
   };
 
   const pushCenterText = (text, size, weight = '800', lineGap = 8) => {
@@ -226,10 +226,10 @@ export function renderReceiptToCanvas(receiptData, { width = PAPER_WIDTH_PX, fee
     }
   };
 
-  const pushKeyValue = (label, value, size = 22, weight = '700', valueWeight = '800') => {
+  const pushKeyValue = (label, value, size = 25, weight = '700', valueWeight = '800') => {
     ctx.font = `${valueWeight} ${size}px ${fontFamily}`;
     const valueWidth = ctx.measureText(value).width;
-    const maxLabelWidth = Math.max(64, contentWidth - valueWidth - 10);
+    const maxLabelWidth = Math.max(64, contentWidth - valueWidth - 8);
     ctx.font = `${weight} ${size}px ${fontFamily}`;
     const labelLines = wrapTextLines(ctx, label, maxLabelWidth);
     labelLines.forEach((line, idx) => {
@@ -237,34 +237,34 @@ export function renderReceiptToCanvas(receiptData, { width = PAPER_WIDTH_PX, fee
       if (idx === 0) {
         commands.push({ type: 'text', text: value, x: width - paddingX, y: Math.round(y), align: 'right', font: `${valueWeight} ${size}px ${fontFamily}` });
       }
-      y += size + 8;
+      y += size + 9;
     });
   };
 
   // 1. Header
-  pushCenterText(receiptData.title || '거래명세표', 36, '900', 10);
+  pushCenterText(receiptData.title || '거래명세표', 42, '900', 10);
   if (receiptData.subtitle) {
-    pushCenterText(receiptData.subtitle, 22, '700', 7);
+    pushCenterText(receiptData.subtitle, 25, '800', 8);
   }
   pushDivider('double');
 
   // 2. Metadata
-  if (receiptData.dateText) pushKeyValue('일자', receiptData.dateText, 21, '700', '800');
-  if (receiptData.invoiceNo && receiptData.invoiceNo !== '-') pushKeyValue('전표번호', receiptData.invoiceNo, 21, '700', '700');
-  if (receiptData.supplierName) pushKeyValue('공급자', receiptData.supplierName, 22, '700', '800');
-  if (receiptData.supplierPhone) pushKeyValue('연락처', receiptData.supplierPhone, 20, '700', '700');
-  if (receiptData.partnerName) pushKeyValue('거래처', `${receiptData.partnerName} 귀하`, 23, '800', '900');
-  if (receiptData.partnerPhone) pushKeyValue('거래처전화', receiptData.partnerPhone, 20, '700', '700');
+  if (receiptData.dateText) pushKeyValue('일자', receiptData.dateText, 24, '700', '800');
+  if (receiptData.invoiceNo && receiptData.invoiceNo !== '-') pushKeyValue('전표번호', receiptData.invoiceNo, 24, '700', '800');
+  if (receiptData.supplierName) pushKeyValue('공급자', receiptData.supplierName, 25, '700', '800');
+  if (receiptData.supplierPhone) pushKeyValue('연락처', receiptData.supplierPhone, 23, '700', '800');
+  if (receiptData.partnerName) pushKeyValue('거래처', `${receiptData.partnerName} 귀하`, 27, '800', '900');
+  if (receiptData.partnerPhone) pushKeyValue('거래처전화', receiptData.partnerPhone, 23, '700', '800');
 
   pushDivider('solid');
 
   // 3. Items table header
-  const colQtyX = width - paddingX - 165;
+  const colQtyX = width - paddingX - 180;
   const colAmountX = width - paddingX;
-  commands.push({ type: 'text', text: '품목', x: paddingX, y: Math.round(y), align: 'left', font: `800 22px ${fontFamily}` });
-  commands.push({ type: 'text', text: '수량', x: colQtyX, y: Math.round(y), align: 'right', font: `800 22px ${fontFamily}` });
-  commands.push({ type: 'text', text: '금액', x: colAmountX, y: Math.round(y), align: 'right', font: `800 22px ${fontFamily}` });
-  y += 28;
+  commands.push({ type: 'text', text: '품목', x: paddingX, y: Math.round(y), align: 'left', font: `800 25px ${fontFamily}` });
+  commands.push({ type: 'text', text: '수량', x: colQtyX, y: Math.round(y), align: 'right', font: `800 25px ${fontFamily}` });
+  commands.push({ type: 'text', text: '금액', x: colAmountX, y: Math.round(y), align: 'right', font: `800 25px ${fontFamily}` });
+  y += 32;
   pushDivider('dashed');
 
   // 4. Items rows (large crisp Korean text; wrapped cleanly so nothing ever clips on 58mm)
@@ -274,26 +274,26 @@ export function renderReceiptToCanvas(receiptData, { width = PAPER_WIDTH_PX, fee
     const amtStr = formatMoney(item.amount);
     const nameStr = String(item.name || '품목');
 
-    ctx.font = `800 25px ${fontFamily}`;
+    ctx.font = `900 30px ${fontFamily}`;
     const nameLines = wrapTextLines(ctx, nameStr, contentWidth);
     for (const line of nameLines) {
-      commands.push({ type: 'text', text: line, x: paddingX, y: Math.round(y), align: 'left', font: `800 25px ${fontFamily}` });
-      y += 31;
+      commands.push({ type: 'text', text: line, x: paddingX, y: Math.round(y), align: 'left', font: `900 30px ${fontFamily}` });
+      y += 37;
     }
 
     const detailLeft = item.unitPrice ? `단가 ${formatNumber(item.unitPrice)}` : '';
     if (detailLeft) {
-      commands.push({ type: 'text', text: detailLeft, x: paddingX + 2, y: Math.round(y), align: 'left', font: `700 20px ${fontFamily}` });
+      commands.push({ type: 'text', text: detailLeft, x: paddingX + 2, y: Math.round(y + 2), align: 'left', font: `700 22px ${fontFamily}` });
     }
-    commands.push({ type: 'text', text: qtyStr, x: colQtyX, y: Math.round(y), align: 'right', font: `800 22px ${fontFamily}` });
-    commands.push({ type: 'text', text: amtStr, x: colAmountX, y: Math.round(y), align: 'right', font: `900 23px ${fontFamily}` });
-    y += 32;
+    commands.push({ type: 'text', text: qtyStr, x: colQtyX, y: Math.round(y), align: 'right', font: `800 25px ${fontFamily}` });
+    commands.push({ type: 'text', text: amtStr, x: colAmountX, y: Math.round(y - 1), align: 'right', font: `900 27px ${fontFamily}` });
+    y += 36;
   }
 
   pushDivider('double');
 
   // 5. Grand Total
-  pushKeyValue('합 계', formatMoney(receiptData.totalAmount), 30, '900', '900');
+  pushKeyValue('합 계', formatMoney(receiptData.totalAmount), 35, '900', '900');
 
   // 6. Payments & Balance (live invoice only)
   const hasBalanceInfo =
@@ -304,32 +304,32 @@ export function renderReceiptToCanvas(receiptData, { width = PAPER_WIDTH_PX, fee
   if (Array.isArray(receiptData.paymentBreakdown) && receiptData.paymentBreakdown.length > 0) {
     pushDivider('dashed');
     for (const p of receiptData.paymentBreakdown) {
-      pushKeyValue(`입금(${p.label})`, formatMoney(p.amount), 21, '700', '800');
+      pushKeyValue(`입금(${p.label})`, formatMoney(p.amount), 24, '700', '800');
     }
   }
 
   if (hasBalanceInfo) {
     pushDivider('dashed');
-    pushKeyValue('전미수', formatMoney(receiptData.previousBalance), 22, '700', '800');
-    pushKeyValue('입금합계', formatMoney(receiptData.receivedAmount), 22, '700', '800');
-    pushKeyValue('현미수', formatMoney(receiptData.finalBalance), 25, '900', '900');
+    pushKeyValue('전미수', formatMoney(receiptData.previousBalance), 25, '700', '800');
+    pushKeyValue('입금합계', formatMoney(receiptData.receivedAmount), 25, '700', '800');
+    pushKeyValue('현미수', formatMoney(receiptData.finalBalance), 29, '900', '900');
   }
 
   // 7. Signature Box
   if (receiptData.showSignature) {
     pushDivider('solid');
-    commands.push({ type: 'text', text: '상기 물품을 정히 인수함.', x: paddingX, y: Math.round(y), align: 'left', font: `700 20px ${fontFamily}` });
-    y += 30;
-    commands.push({ type: 'text', text: '인수자 :', x: paddingX, y: Math.round(y), align: 'left', font: `800 22px ${fontFamily}` });
-    commands.push({ type: 'text', text: '( 서명 )', x: width - paddingX, y: Math.round(y), align: 'right', font: `700 21px ${fontFamily}` });
+    commands.push({ type: 'text', text: '상기 물품을 정히 인수함.', x: paddingX, y: Math.round(y), align: 'left', font: `700 23px ${fontFamily}` });
     y += 34;
+    commands.push({ type: 'text', text: '인수자 :', x: paddingX, y: Math.round(y), align: 'left', font: `800 25px ${fontFamily}` });
+    commands.push({ type: 'text', text: '( 서명 )', x: width - paddingX, y: Math.round(y), align: 'right', font: `700 24px ${fontFamily}` });
+    y += 38;
   }
 
   // 8. Footer
   if (Array.isArray(receiptData.footerLines) && receiptData.footerLines.length > 0) {
     pushDivider('dashed');
     for (const line of receiptData.footerLines) {
-      pushCenterText(line, 20, '700', 6);
+      pushCenterText(line, 23, '700', 7);
     }
   }
 

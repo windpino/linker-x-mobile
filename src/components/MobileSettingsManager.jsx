@@ -137,7 +137,7 @@ export default function MobileSettingsManager({ onClose, showToast }) {
   ];
 
   return (
-    <WindowModal title="📱 모바일 전용 환경설정" onClose={onClose}>
+    <WindowModal title="📱 모바일 전용 환경설정" onClose={onClose} contentPadding="0">
       <div className="mobile-settings-modal">
         
         {/* 안내 배너: 데스크탑과 분리된 독립 설정 */}

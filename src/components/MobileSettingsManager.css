@@ -1,9 +1,9 @@
 /* Mobile Settings Manager Styles */
 .mobile-settings-modal {
-  padding: 16px;
+  padding: 8px 6px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
   background-color: #f8fafc;
   min-height: 100%;
   box-sizing: border-box;
@@ -13,23 +13,23 @@
   background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
   border: 1px solid #bfdbfe;
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: 10px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   color: #1e40af;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   line-height: 1.4;
 }
 
 .mobile-settings-card {
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 14px 16px;
+  border-radius: 10px;
+  padding: 12px 10px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
 }
 
