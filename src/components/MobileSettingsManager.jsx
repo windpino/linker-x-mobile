@@ -122,39 +122,30 @@ export default function MobileSettingsManager({ onClose, showToast }) {
   };
 
   const toneList = [
-    { id: 'pop', name: '팝 (Pop)', desc: '현대적인 팝 터치음' },
-    { id: 'click', name: '클릭 (Click)', desc: '경쾌한 타건 클릭음' },
-    { id: 'chime', name: '차임 (Chime)', desc: '맑고 고운 벨소리' },
-    { id: 'soft', name: '소프트 (Soft)', desc: '은은하고 차분한 탭음' }
+    { id: 'pop', name: '팝 (Pop)' },
+    { id: 'click', name: '클릭 (Click)' },
+    { id: 'chime', name: '차임 (Chime)' },
+    { id: 'soft', name: '소프트 (Soft)' }
   ];
 
   const fontScales = [
-    { value: 95, label: '95% (작게)' },
-    { value: 100, label: '100% (보통)' },
-    { value: 105, label: '105% (약간 큼)' },
-    { value: 110, label: '110% (크게)' },
-    { value: 115, label: '115% (매우 큼)' }
+    { value: 95, label: '95%' },
+    { value: 100, label: '100%' },
+    { value: 105, label: '105%' },
+    { value: 110, label: '110%' },
+    { value: 115, label: '115%' }
   ];
 
   return (
-    <WindowModal title="📱 모바일 전용 환경설정" onClose={onClose} contentPadding="0">
+    <WindowModal title="📱 모바일 환경설정" onClose={onClose} contentPadding="0">
       <div className="mobile-settings-modal">
-        
-        {/* 안내 배너: 데스크탑과 분리된 독립 설정 */}
-        <div className="mobile-settings-banner">
-          <Info size={20} style={{ flexShrink: 0 }} />
-          <div>
-            <strong>모바일 독립 설정 안내</strong><br />
-            이 설정은 데스크탑 PC 화면에 전혀 영향을 주지 않으며, 현재 모바일 기기의 작동 환경만 단독으로 제어합니다.
-          </div>
-        </div>
 
-        {/* 0. 전표 프린터 (58mm 블루투스 ESC/POS 직접 출력) 카드 */}
+        {/* 0. 전표 프린터 (58mm 블루투스) */}
         <div className="mobile-settings-card" style={{ border: '1.5px solid #bfdbfe' }}>
           <div className="mobile-settings-card-header" style={{ justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Printer size={18} color="#2563eb" />
-              <h4>전표 프린터 (58mm 블루투스)</h4>
+              <h4>전표 프린터 (58mm)</h4>
             </div>
             <span style={{
               fontSize: '0.68rem',
@@ -165,14 +156,9 @@ export default function MobileSettingsManager({ onClose, showToast }) {
               color: printerEnv.hasCapacitorPrinter ? '#15803d' : (printerEnv.isSecureContext && printerEnv.hasWebBluetooth ? '#1d4ed8' : '#b45309')
             }}>
               {printerEnv.hasCapacitorPrinter
-                ? '안드로이드 앱 직접 연결'
-                : (printerEnv.isSecureContext && printerEnv.hasWebBluetooth ? '웹 블루투스(BLE) 준비됨' : 'HTTPS 보안 연결 필요')}
+                ? '앱 연결'
+                : (printerEnv.isSecureContext && printerEnv.hasWebBluetooth ? 'BLE 준비됨' : 'HTTPS 필요')}
             </span>
-          </div>
-
-          <div style={{ fontSize: '0.74rem', color: '#475569', lineHeight: 1.5, marginBottom: '10px' }}>
-            별도 인쇄 앱(RawBT 등) 없이 링커엑스 안에서 바로 58mm 전표를 출력합니다.
-            한글 깨짐 방지를 위해 58mm(384px) 이미지(ESC/POS 래스터)로 변환해 전송하며, 페어링 PIN 요청 시 <strong>0000</strong>을 입력하세요.
           </div>
 
           {!printerEnv.hasCapacitorPrinter && !printerEnv.isSecureContext && (
@@ -180,37 +166,30 @@ export default function MobileSettingsManager({ onClose, showToast }) {
               backgroundColor: '#fffbeb',
               border: '1px solid #fde68a',
               borderRadius: '8px',
-              padding: '8px 10px',
-              fontSize: '0.73rem',
-              color: '#92400e',
-              lineHeight: 1.45,
-              marginBottom: '10px'
+              padding: '6px 9px',
+              fontSize: '0.72rem',
+              color: '#92400e'
             }}>
-              <strong>현재 접속 주소({printerEnv.origin})는 일반 HTTP입니다.</strong><br />
-              안드로이드 Chrome에서 웹 블루투스를 쓰려면 <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code>에 현재 주소를 등록하거나 USB 포트 포워딩(<code>localhost</code>)으로 접속해 주세요.
+              HTTPS 주소에서 접속해야 블루투스를 사용할 수 있습니다.
             </div>
           )}
 
-          {/* 현재 이 기기에 저장된 기본 프린터 상태 */}
+          {/* 저장된 기본 프린터 */}
           {settings.defaultReceiptPrinter && (
             <div style={{
               backgroundColor: '#f0fdf4',
               border: '1px solid #bbf7d0',
               borderRadius: '8px',
-              padding: '10px 12px',
-              marginBottom: '10px',
+              padding: '8px 10px',
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
               gap: '8px'
             }}>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#15803d' }}>이 기기의 기본 프린터</div>
-                <div style={{ fontSize: '0.86rem', fontWeight: 800, color: '#0f172a', wordBreak: 'break-all' }}>
+                <div style={{ fontSize: '0.68rem', fontWeight: 700, color: '#15803d' }}>기본 프린터</div>
+                <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#0f172a', wordBreak: 'break-all' }}>
                   {settings.defaultReceiptPrinter.name}
-                </div>
-                <div style={{ fontSize: '0.7rem', color: '#475569', marginTop: '2px' }}>
-                  방식: {settings.defaultReceiptPrinter.transport === 'capacitor_bt' ? 'Android Native' : 'Web Bluetooth (BLE)'} · 58mm 한글 래스터
                 </div>
               </div>
               <button
@@ -220,7 +199,7 @@ export default function MobileSettingsManager({ onClose, showToast }) {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '4px',
-                  padding: '6px 9px',
+                  padding: '5px 8px',
                   borderRadius: '6px',
                   border: '1px solid #fecaca',
                   backgroundColor: '#ffffff',
@@ -236,58 +215,44 @@ export default function MobileSettingsManager({ onClose, showToast }) {
             </div>
           )}
 
-          {/* 3단계 순차 설정: 1. 프린터 선택 -> 2. 테스트 인쇄 -> 3. 이 기기의 기본 프린터로 저장 */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {/* 1단계 */}
-            <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                <div>
-                  <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>1. 프린터 선택</div>
-                  <div style={{ fontSize: '0.71rem', color: '#64748b' }}>
-                    {selectedPrinter
-                      ? `선택됨: ${selectedPrinter.name} (쓰기 채널 검증됨)`
-                      : 'CY-BX58G-ED13 등 블루투스 프린터를 검색해 연결합니다.'}
+          {/* 1. 프린터 선택 -> 2. 테스트 인쇄 -> 3. 기본 프린터 저장 */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '8px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>1. 프린터 선택</div>
+                {selectedPrinter && (
+                  <div style={{ fontSize: '0.71rem', color: '#2563eb', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {selectedPrinter.name}
                   </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={Boolean(printerBusy)}
-                  onClick={handleSelectPrinter}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                    padding: '7px 12px',
-                    borderRadius: '7px',
-                    border: 'none',
-                    backgroundColor: '#2563eb',
-                    color: '#ffffff',
-                    fontSize: '0.76rem',
-                    fontWeight: 700,
-                    cursor: printerBusy ? 'wait' : 'pointer',
-                    flexShrink: 0
-                  }}
-                >
-                  <Bluetooth size={14} />
-                  {printerBusy === 'selecting' ? '연결 확인 중...' : (selectedPrinter ? '다시 선택' : '프린터 선택')}
-                </button>
+                )}
               </div>
-              {selectedPrinter && (
-                <div style={{ marginTop: '6px', fontSize: '0.68rem', color: '#475569', backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '5px 8px', wordBreak: 'break-all' }}>
-                  서비스: {selectedPrinter.serviceUuid || '-'} / 쓰기모드: {selectedPrinter.writeMode || '-'}
-                </div>
-              )}
+              <button
+                type="button"
+                disabled={Boolean(printerBusy)}
+                onClick={handleSelectPrinter}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '6px 11px',
+                  borderRadius: '7px',
+                  border: 'none',
+                  backgroundColor: '#2563eb',
+                  color: '#ffffff',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  cursor: printerBusy ? 'wait' : 'pointer',
+                  flexShrink: 0
+                }}
+              >
+                <Bluetooth size={14} />
+                {printerBusy === 'selecting' ? '연결 중...' : (selectedPrinter ? '변경' : '선택')}
+              </button>
             </div>
 
-            {/* 2단계 */}
-            <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px' }}>
+            <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '8px 10px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                <div>
-                  <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>2. 테스트 인쇄</div>
-                  <div style={{ fontSize: '0.71rem', color: '#64748b' }}>
-                    샘플: 링커엑스 테스트 / 냉동크릴 2박스 / 합계 10,000원
-                  </div>
-                </div>
+                <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>2. 테스트 인쇄</div>
                 <button
                   type="button"
                   disabled={Boolean(printerBusy) || (!selectedPrinter && !settings.defaultReceiptPrinter)}
@@ -296,7 +261,7 @@ export default function MobileSettingsManager({ onClose, showToast }) {
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '5px',
-                    padding: '7px 12px',
+                    padding: '6px 11px',
                     borderRadius: '7px',
                     border: 'none',
                     backgroundColor: (!selectedPrinter && !settings.defaultReceiptPrinter) ? '#cbd5e1' : '#0284c7',
@@ -313,30 +278,26 @@ export default function MobileSettingsManager({ onClose, showToast }) {
               </div>
 
               {testTxResult && (
-                <div style={{ marginTop: '8px', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '7px', padding: '8px 10px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.76rem', fontWeight: 800, color: '#1d4ed8' }}>
-                    <CheckCircle2 size={15} />
-                    프린터로 데이터 전송 완료 ({testTxResult.bytesSent.toLocaleString()} bytes / {testTxResult.chunksSent}패킷)
+                <div style={{ marginTop: '8px', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '7px', padding: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.75rem', fontWeight: 800, color: '#1d4ed8' }}>
+                    <CheckCircle2 size={14} />
+                    전송 완료 ({testTxResult.bytesSent.toLocaleString()}B)
                   </div>
-                  <div style={{ fontSize: '0.71rem', color: '#334155', marginTop: '3px' }}>
-                    ※ 데이터 전송 완료와 실제 종이 출력은 별개입니다. 프린터 용지에 한글과 금액이 잘리지 않고 출력되었는지 직접 확인해 주세요.
-                  </div>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '7px', fontSize: '0.76rem', fontWeight: 700, color: '#0f172a', cursor: 'pointer' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px', fontSize: '0.75rem', fontWeight: 700, color: '#0f172a', cursor: 'pointer' }}>
                     <input
                       type="checkbox"
                       checked={paperConfirmed}
                       onChange={(e) => setPaperConfirmed(e.target.checked)}
                       style={{ width: '16px', height: '16px', accentColor: '#16a34a' }}
                     />
-                    실제 종이에 한글·금액이 정상 출력됨을 확인했습니다
+                    실물 용지 출력 확인
                   </label>
                   {testTxResult.previewDataUrl && (
-                    <div style={{ marginTop: '8px', textAlign: 'center', backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '6px' }}>
-                      <div style={{ fontSize: '0.67rem', color: '#64748b', marginBottom: '4px' }}>전송된 58mm(384px) 래스터 이미지 미리보기</div>
+                    <div style={{ marginTop: '6px', textAlign: 'center', backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '4px' }}>
                       <img
                         src={testTxResult.previewDataUrl}
-                        alt="58mm 샘플 전표 미리보기"
-                        style={{ maxWidth: '210px', width: '100%', height: 'auto', border: '1px dashed #cbd5e1' }}
+                        alt="58mm 샘플 미리보기"
+                        style={{ maxWidth: '190px', width: '100%', height: 'auto' }}
                       />
                     </div>
                   )}
@@ -344,14 +305,8 @@ export default function MobileSettingsManager({ onClose, showToast }) {
               )}
             </div>
 
-            {/* 3단계 */}
-            <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-              <div>
-                <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>3. 이 기기의 기본 프린터로 저장</div>
-                <div style={{ fontSize: '0.71rem', color: '#64748b' }}>
-                  저장 후 매출전표 화면의 [인쇄]를 누르면 바로 이 프린터로 출력됩니다.
-                </div>
-              </div>
+            <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '8px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>3. 기본 프린터 저장</div>
               <button
                 type="button"
                 disabled={!selectedPrinter || Boolean(printerBusy)}
@@ -360,7 +315,7 @@ export default function MobileSettingsManager({ onClose, showToast }) {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '5px',
-                  padding: '7px 12px',
+                  padding: '6px 11px',
                   borderRadius: '7px',
                   border: 'none',
                   backgroundColor: !selectedPrinter ? '#cbd5e1' : '#16a34a',
@@ -371,49 +326,42 @@ export default function MobileSettingsManager({ onClose, showToast }) {
                   flexShrink: 0
                 }}
               >
-                <Check size={14} /> 기본 프린터 저장
+                <Check size={14} /> 저장
               </button>
             </div>
           </div>
 
-          {/* 오류 상세 안내 (권한 거부 / 프린터 꺼짐 / 연결 실패 / SPP 전용 의심 구분) */}
           {printerError && (
             <div style={{
-              marginTop: '10px',
+              marginTop: '6px',
               backgroundColor: '#fef2f2',
               border: '1px solid #fecaca',
               borderRadius: '8px',
-              padding: '10px 12px',
+              padding: '8px 10px',
               display: 'flex',
               alignItems: 'flex-start',
-              gap: '8px'
+              gap: '6px'
             }}>
-              <AlertTriangle size={17} color="#dc2626" style={{ flexShrink: 0, marginTop: '2px' }} />
+              <AlertTriangle size={16} color="#dc2626" style={{ flexShrink: 0, marginTop: '2px' }} />
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: '0.8rem', fontWeight: 800, color: '#991b1b' }}>
-                  [{printerError.code}] {printerError.title}
-                </div>
-                <div style={{ fontSize: '0.73rem', color: '#b91c1c', marginTop: '3px', lineHeight: 1.45 }}>
-                  {printerError.message}
-                </div>
+                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#991b1b' }}>{printerError.title}</div>
+                <div style={{ fontSize: '0.72rem', color: '#b91c1c', marginTop: '2px', lineHeight: 1.4 }}>{printerError.message}</div>
               </div>
             </div>
           )}
         </div>
 
-        {/* 1. 버튼 사운드 & 햅틱 피드백 카드 */}
+        {/* 1. 효과음 및 진동 */}
         <div className="mobile-settings-card">
           <div className="mobile-settings-card-header">
             <Volume2 size={18} color="#2563eb" />
-            <h4>버튼 효과음 및 터치 피드백</h4>
+            <h4>효과음 및 진동</h4>
           </div>
 
-          {/* 메인 체크박스: 모든 버튼 클릭 시 소리 나오도록 설정 */}
           <div className="mobile-setting-item">
             <label className="mobile-setting-row" onClick={() => updateSetting('enableButtonSound', !settings.enableButtonSound)}>
               <div className="mobile-setting-label">
-                <span className="title">모든 화면 버튼 터치 시 효과음 재생</span>
-                <span className="desc">모바일 화면의 모든 버튼, 탭, 메뉴 클릭 시 소리를 재생합니다.</span>
+                <span className="title">버튼 효과음</span>
               </div>
               <input 
                 type="checkbox" 
@@ -425,11 +373,9 @@ export default function MobileSettingsManager({ onClose, showToast }) {
             </label>
           </div>
 
-          {/* 소리 음색 선택 (체크 활성화 시 표시) */}
           {settings.enableButtonSound && (
             <>
-              <div className="mobile-setting-item" style={{ marginTop: '4px' }}>
-                <span style={{ fontSize: '0.84rem', fontWeight: 700, color: '#334155' }}>효과음 음색 선택</span>
+              <div className="mobile-setting-item">
                 <div className="tone-selector-grid">
                   {toneList.map(t => {
                     const isSelected = settings.soundTone === t.id;
@@ -442,10 +388,7 @@ export default function MobileSettingsManager({ onClose, showToast }) {
                           handleTestSound(t.id, settings.soundVolume);
                         }}
                       >
-                        <div>
-                          <div>{t.name}</div>
-                          <div style={{ fontSize: '0.68rem', color: isSelected ? '#3b82f6' : '#94a3b8', fontWeight: 500 }}>{t.desc}</div>
-                        </div>
+                        <span>{t.name}</span>
                         <button 
                           className="tone-preview-btn"
                           onClick={(e) => handleTestSound(t.id, settings.soundVolume, e)}
@@ -459,11 +402,10 @@ export default function MobileSettingsManager({ onClose, showToast }) {
                 </div>
               </div>
 
-              {/* 볼륨 조절 슬라이더 */}
-              <div className="mobile-setting-item" style={{ marginTop: '8px' }}>
+              <div className="mobile-setting-item">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.84rem', fontWeight: 700, color: '#334155' }}>효과음 볼륨</span>
-                  <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#2563eb' }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#334155' }}>볼륨</span>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#2563eb' }}>
                     {Math.round((settings.soundVolume || 0.15) / 0.4 * 100)}%
                   </span>
                 </div>
@@ -479,18 +421,16 @@ export default function MobileSettingsManager({ onClose, showToast }) {
                   }}
                   onMouseUp={() => handleTestSound(settings.soundTone, settings.soundVolume)}
                   onTouchEnd={() => handleTestSound(settings.soundTone, settings.soundVolume)}
-                  style={{ width: '100%', accentColor: '#2563eb', cursor: 'pointer', marginTop: '4px' }}
+                  style={{ width: '100%', accentColor: '#2563eb', cursor: 'pointer' }}
                 />
               </div>
             </>
           )}
 
-          {/* 햅틱(진동) 피드백 체크박스 */}
-          <div className="mobile-setting-item" style={{ borderTop: '1px solid #f1f5f9', paddingTop: '10px' }}>
+          <div className="mobile-setting-item" style={{ borderTop: '1px solid #f1f5f9', paddingTop: '8px' }}>
             <label className="mobile-setting-row" onClick={() => updateSetting('enableHaptic', !settings.enableHaptic)}>
               <div className="mobile-setting-label">
-                <span className="title">버튼 터치 시 햅틱(진동) 피드백</span>
-                <span className="desc">버튼을 누를 때 손끝에 가벼운 터치 진동을 전달합니다. (지원 스마트폰)</span>
+                <span className="title">터치 진동 (햅틱)</span>
               </div>
               <input 
                 type="checkbox" 
@@ -503,18 +443,17 @@ export default function MobileSettingsManager({ onClose, showToast }) {
           </div>
         </div>
 
-        {/* 2. 모바일 AI 비서 & 편의 제어 카드 */}
+        {/* 2. 화면 표시 옵션 */}
         <div className="mobile-settings-card">
           <div className="mobile-settings-card-header">
             <Bot size={18} color="#16a34a" />
-            <h4>미스링 AI 비서 & 기능 제어</h4>
+            <h4>화면 표시 옵션</h4>
           </div>
 
           <div className="mobile-setting-item">
             <label className="mobile-setting-row" onClick={() => updateSetting('enableMissRing', !settings.enableMissRing)}>
               <div className="mobile-setting-label">
-                <span className="title">모바일 미스링 AI 비서 표시</span>
-                <span className="desc">화면 우측 하단에 미스링 플로팅 챗봇 버튼을 노출합니다.</span>
+                <span className="title">미스링 AI 비서 표시</span>
               </div>
               <input 
                 type="checkbox" 
@@ -526,11 +465,10 @@ export default function MobileSettingsManager({ onClose, showToast }) {
             </label>
           </div>
 
-          <div className="mobile-setting-item" style={{ borderTop: '1px solid #f1f5f9', paddingTop: '10px' }}>
+          <div className="mobile-setting-item" style={{ borderTop: '1px solid #f1f5f9', paddingTop: '8px' }}>
             <label className="mobile-setting-row" onClick={() => updateSetting('showMenuIcons', !settings.showMenuIcons)}>
               <div className="mobile-setting-label">
-                <span className="title">드로어 및 퀵메뉴 아이콘 표시</span>
-                <span className="desc">모바일 메뉴 목록에 이모지/아이콘을 함께 표시합니다.</span>
+                <span className="title">메뉴 아이콘 표시</span>
               </div>
               <input 
                 type="checkbox" 
@@ -542,11 +480,10 @@ export default function MobileSettingsManager({ onClose, showToast }) {
             </label>
           </div>
 
-          <div className="mobile-setting-item" style={{ borderTop: '1px solid #f1f5f9', paddingTop: '10px' }}>
+          <div className="mobile-setting-item" style={{ borderTop: '1px solid #f1f5f9', paddingTop: '8px' }}>
             <label className="mobile-setting-row" onClick={() => updateSetting('showReceiptSignature', settings.showReceiptSignature === false ? true : false)}>
               <div className="mobile-setting-label">
-                <span className="title">거래명세표(전표) 서명란 표시</span>
-                <span className="desc">매출전표 영수증 출력 시 하단 인수자 서명란을 표시합니다.</span>
+                <span className="title">전표 서명란 표시</span>
               </div>
               <input 
                 type="checkbox" 
@@ -559,11 +496,11 @@ export default function MobileSettingsManager({ onClose, showToast }) {
           </div>
         </div>
 
-        {/* 3. 모바일 화면 가독성 (글자 크기) 카드 */}
+        {/* 3. 글자 크기 */}
         <div className="mobile-settings-card">
           <div className="mobile-settings-card-header">
             <Type size={18} color="#d97706" />
-            <h4>모바일 화면 가독성 (글자 크기 배율)</h4>
+            <h4>글자 크기</h4>
           </div>
 
           <div className="mobile-setting-item">
@@ -578,19 +515,16 @@ export default function MobileSettingsManager({ onClose, showToast }) {
                 </button>
               ))}
             </div>
-            <span style={{ fontSize: '0.74rem', color: '#64748b', marginTop: '4px' }}>
-              선택한 글자 배율이 모바일 전체 화면 요소에 자연스럽게 적용됩니다.
-            </span>
           </div>
         </div>
 
         {/* 4. 하단 액션 버튼 */}
         <div className="mobile-settings-footer">
           <button className="btn-reset" onClick={handleReset}>
-            <RotateCcw size={16} /> 기본값 초기화
+            <RotateCcw size={16} /> 초기화
           </button>
           <button className="btn-save" onClick={handleSaveAndClose}>
-            <Check size={18} /> 확인 및 적용
+            <Check size={18} /> 적용
           </button>
         </div>
 
