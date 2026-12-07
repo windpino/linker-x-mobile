@@ -210,15 +210,15 @@ export function renderReceiptToCanvas(receiptData, { width = PAPER_WIDTH_PX, fee
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
   const commands = [];
-  let y = 12;
+  let y = 6;
 
   const pushDivider = (style = 'solid') => {
-    y = Math.round(y + 8);
+    y = Math.round(y + 5);
     commands.push({ type: 'divider', y, style });
-    y = Math.round(y + 13);
+    y = Math.round(y + 9);
   };
 
-  const pushCenterText = (text, size, weight = '800', lineGap = 8) => {
+  const pushCenterText = (text, size, weight = '800', lineGap = 6) => {
     ctx.font = `${weight} ${size}px ${fontFamily}`;
     const lines = wrapTextLines(ctx, text, contentWidth);
     for (const line of lines) {
@@ -238,7 +238,7 @@ export function renderReceiptToCanvas(receiptData, { width = PAPER_WIDTH_PX, fee
       if (idx === 0) {
         commands.push({ type: 'text', text: value, x: width - paddingX, y: Math.round(y), align: 'right', font: `${valueWeight} ${size}px ${fontFamily}` });
       }
-      y += size + 9;
+      y += size + 6;
     });
   };
 

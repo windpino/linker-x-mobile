@@ -345,7 +345,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * Send raw ESC/POS bytes to the specified printer profile in paced chunks.
  * Note: Returns transmission confirmation only (NOT physical paper confirmation).
  */
-export async function sendEscPosBytes(bytes, printerProfile, { chunkSize = 80, delayMs = 28 } = {}) {
+export async function sendEscPosBytes(bytes, printerProfile, { chunkSize = 180, delayMs = 4 } = {}) {
   if (!printerProfile) {
     throw new ThermalPrinterError(
       PRINTER_ERROR_CODES.NO_DEFAULT_PRINTER,
@@ -421,27 +421,56 @@ export async function sendEscPosBytes(bytes, printerProfile, { chunkSize = 80, d
     throw classifyPrinterError(err);
   }
 
-  // Prefer ACK-verified writeWithResponse when available to prevent BLE buffer drops (horizontal streaks);
-  // fall back to safely paced writeWithoutResponse if write is unsupported.
+  // High-speed continuous streaming: prefer writeWithoutResponse with MTU auto-negotiation
+  // (180 -> 120 -> 64 -> 20) and tiny inter-packet pacing so the thermal head never starves or stops mid-print.
+  const canWriteWithoutResponse =
+    Boolean(characteristic.properties.writeWithoutResponse) &&
+    typeof characteristic.writeValueWithoutResponse === 'function';
   const canWriteWithResponse =
-    Boolean(characteristic.properties.write) && typeof characteristic.writeValueWithResponse === 'function';
-  const effectiveChunkSize = canWriteWithResponse ? Math.min(chunkSize, 100) : Math.min(chunkSize, 60);
-  const effectiveDelayMs = canWriteWithResponse ? 8 : Math.max(delayMs, 30);
+    Boolean(characteristic.properties.write) &&
+    typeof characteristic.writeValueWithResponse === 'function';
+
+  const mtuLadder = [Math.min(chunkSize, 200), 120, 64, 20];
+  let activeChunkSize = mtuLadder[0];
   let chunksSent = 0;
+  let bytesSinceBreather = 0;
+  const BREATHER_BYTES = 1600; // Brief 15ms pause every ~1.6KB keeps printer RX buffer full without overflow
 
   try {
-    for (let offset = 0; offset < bytes.length; offset += effectiveChunkSize) {
-      const slice = bytes.slice(offset, Math.min(offset + effectiveChunkSize, bytes.length));
-      if (canWriteWithResponse) {
-        await characteristic.writeValueWithResponse(slice);
-      } else if (typeof characteristic.writeValueWithoutResponse === 'function') {
-        await characteristic.writeValueWithoutResponse(slice);
-      } else {
-        await characteristic.writeValue(slice);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const slice = bytes.slice(offset, Math.min(offset + activeChunkSize, bytes.length));
+      try {
+        if (canWriteWithoutResponse) {
+          await characteristic.writeValueWithoutResponse(slice);
+        } else if (canWriteWithResponse) {
+          await characteristic.writeValueWithResponse(slice);
+        } else {
+          await characteristic.writeValue(slice);
+        }
+      } catch (writeErr) {
+        // Auto step-down chunk size if the BLE MTU is smaller than activeChunkSize
+        const nextSize = mtuLadder.find((sz) => sz < activeChunkSize);
+        if (offset === 0 && nextSize) {
+          activeChunkSize = nextSize;
+          continue;
+        }
+        throw writeErr;
       }
+
+      offset += slice.length;
       chunksSent += 1;
-      if (offset + effectiveChunkSize < bytes.length && effectiveDelayMs > 0) {
-        await sleep(effectiveDelayMs);
+      bytesSinceBreather += slice.length;
+
+      if (offset < bytes.length) {
+        if (canWriteWithoutResponse) {
+          if (bytesSinceBreather >= BREATHER_BYTES) {
+            bytesSinceBreather = 0;
+            await sleep(15);
+          } else if (delayMs > 0) {
+            await sleep(delayMs);
+          }
+        }
       }
     }
   } catch (err) {
