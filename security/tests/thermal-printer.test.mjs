@@ -12,39 +12,38 @@ import {
   classifyPrinterError,
 } from '../../src/utils/thermalPrinter/bluetoothPrinter.js';
 
-test('1. 58mm ESC/POS 래스터 인코더: ESC @ + GS v 0 + 384px(48바이트) + 자동커터 미포함 + 용지 피드 검증', () => {
+test('1. 58mm ESC/POS 래스터 인코더: ESC @ + ESC 3 0 + 단일 GS v 0(384px/48바이트) + ESC 2 + 용지 피드 검증', () => {
   const width = PAPER_WIDTH_PX; // 384
-  const height = 260; // > 240px to verify vertical band splitting
+  const height = 260; // <= 1600px stays in 1 continuous GS v 0 band to prevent horizontal lines
   const pixels = new Uint8Array(width * height);
   // Set top-left 8 pixels to black (0xFF) on row 0
   for (let x = 0; x < 8; x += 1) pixels[x] = 1;
 
   const bytes = encodeMonochromeBitmapToEscPos({ width, height, pixels, feedLines: 5 });
 
-  // Starts with ESC @ (0x1B 0x40)
+  // Starts with ESC @ (0x1B 0x40) + ESC 3 0 (0x1B 0x33 0x00)
   assert.equal(bytes[0], 0x1b);
   assert.equal(bytes[1], 0x40);
+  assert.equal(bytes[2], 0x1b);
+  assert.equal(bytes[3], 0x33);
+  assert.equal(bytes[4], 0x00);
 
-  // First band header: GS v 0 0x00 xL=48 xH=0 yL=240 yH=0
-  assert.equal(bytes[2], 0x1d);
-  assert.equal(bytes[3], 0x76);
-  assert.equal(bytes[4], 0x30);
-  assert.equal(bytes[5], 0x00);
-  assert.equal(bytes[6], PAPER_BYTES_PER_ROW);
-  assert.equal(bytes[7], 0x00);
-  assert.equal(bytes[8], 240);
-  assert.equal(bytes[9], 0x00);
+  // Single band header: GS v 0 0x00 xL=48 xH=0 yL=4 yH=1 (260 = 0x0104)
+  assert.equal(bytes[5], 0x1d);
+  assert.equal(bytes[6], 0x76);
+  assert.equal(bytes[7], 0x30);
+  assert.equal(bytes[8], 0x00);
+  assert.equal(bytes[9], PAPER_BYTES_PER_ROW);
+  assert.equal(bytes[10], 0x00);
+  assert.equal(bytes[11], 260 & 0xff);
+  assert.equal(bytes[12], (260 >> 8) & 0xff);
 
   // First pixel byte of row 0 is 0xFF
-  assert.equal(bytes[10], 0xff);
+  assert.equal(bytes[13], 0xff);
 
-  // Second band header starts after 2 + 8 + (48 * 240) = 11530
-  const secondBandOffset = 2 + 8 + PAPER_BYTES_PER_ROW * 240;
-  assert.equal(bytes[secondBandOffset], 0x1d);
-  assert.equal(bytes[secondBandOffset + 1], 0x76);
-  assert.equal(bytes[secondBandOffset + 6], 20); // remaining 260 - 240 = 20 rows
-
-  // Ends with ESC d 5 (0x1B 0x64 0x05) for manual tear-off (no auto-cutter GS V)
+  // Ends with ESC 2 (0x1B 0x32) + ESC d 5 (0x1B 0x64 0x05) for manual tear-off (no auto-cutter GS V)
+  assert.equal(bytes[bytes.length - 5], 0x1b);
+  assert.equal(bytes[bytes.length - 4], 0x32);
   assert.equal(bytes[bytes.length - 3], 0x1b);
   assert.equal(bytes[bytes.length - 2], 0x64);
   assert.equal(bytes[bytes.length - 1], 5);

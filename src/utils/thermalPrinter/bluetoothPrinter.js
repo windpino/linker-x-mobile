@@ -345,7 +345,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * Send raw ESC/POS bytes to the specified printer profile in paced chunks.
  * Note: Returns transmission confirmation only (NOT physical paper confirmation).
  */
-export async function sendEscPosBytes(bytes, printerProfile, { chunkSize = 120, delayMs = 22 } = {}) {
+export async function sendEscPosBytes(bytes, printerProfile, { chunkSize = 80, delayMs = 28 } = {}) {
   if (!printerProfile) {
     throw new ThermalPrinterError(
       PRINTER_ERROR_CODES.NO_DEFAULT_PRINTER,
@@ -421,22 +421,27 @@ export async function sendEscPosBytes(bytes, printerProfile, { chunkSize = 120, 
     throw classifyPrinterError(err);
   }
 
-  const useWithoutResponse = Boolean(characteristic.properties.writeWithoutResponse);
+  // Prefer ACK-verified writeWithResponse when available to prevent BLE buffer drops (horizontal streaks);
+  // fall back to safely paced writeWithoutResponse if write is unsupported.
+  const canWriteWithResponse =
+    Boolean(characteristic.properties.write) && typeof characteristic.writeValueWithResponse === 'function';
+  const effectiveChunkSize = canWriteWithResponse ? Math.min(chunkSize, 100) : Math.min(chunkSize, 60);
+  const effectiveDelayMs = canWriteWithResponse ? 8 : Math.max(delayMs, 30);
   let chunksSent = 0;
 
   try {
-    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-      const slice = bytes.slice(offset, Math.min(offset + chunkSize, bytes.length));
-      if (useWithoutResponse && typeof characteristic.writeValueWithoutResponse === 'function') {
-        await characteristic.writeValueWithoutResponse(slice);
-      } else if (typeof characteristic.writeValueWithResponse === 'function') {
+    for (let offset = 0; offset < bytes.length; offset += effectiveChunkSize) {
+      const slice = bytes.slice(offset, Math.min(offset + effectiveChunkSize, bytes.length));
+      if (canWriteWithResponse) {
         await characteristic.writeValueWithResponse(slice);
+      } else if (typeof characteristic.writeValueWithoutResponse === 'function') {
+        await characteristic.writeValueWithoutResponse(slice);
       } else {
         await characteristic.writeValue(slice);
       }
       chunksSent += 1;
-      if (offset + chunkSize < bytes.length && delayMs > 0) {
-        await sleep(delayMs);
+      if (offset + effectiveChunkSize < bytes.length && effectiveDelayMs > 0) {
+        await sleep(effectiveDelayMs);
       }
     }
   } catch (err) {

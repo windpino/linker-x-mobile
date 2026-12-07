@@ -8,7 +8,7 @@
 
 export const PAPER_WIDTH_PX = 384;
 export const PAPER_BYTES_PER_ROW = PAPER_WIDTH_PX / 8; // 48 bytes
-const MAX_BAND_HEIGHT = 240; // Keep raster bands compact for low-RAM 58mm printer buffers
+const MAX_BAND_HEIGHT = 1600; // Single continuous GS v 0 band for normal receipts prevents inter-band horizontal gaps
 
 const formatMoney = (value) => `${(Number(value) || 0).toLocaleString('ko-KR')}원`;
 const formatNumber = (value) => (Number(value) || 0).toLocaleString('ko-KR');
@@ -31,10 +31,10 @@ export function encodeMonochromeBitmapToEscPos({ width, height, pixels, feedLine
 
   const chunks = [];
 
-  // ESC @ : Initialize printer
-  chunks.push(new Uint8Array([0x1b, 0x40]));
+  // ESC @ : Initialize printer, ESC 3 0 : Set line spacing to 0 dots (prevents horizontal gaps between raster blocks)
+  chunks.push(new Uint8Array([0x1b, 0x40, 0x1b, 0x33, 0x00]));
 
-  // Slice image vertically into safe GS v 0 bands
+  // Slice image vertically only if taller than MAX_BAND_HEIGHT
   for (let startY = 0; startY < safeHeight; startY += MAX_BAND_HEIGHT) {
     const bandHeight = Math.min(MAX_BAND_HEIGHT, safeHeight - startY);
     const xL = bytesPerRow & 0xff;
@@ -67,7 +67,8 @@ export function encodeMonochromeBitmapToEscPos({ width, height, pixels, feedLine
     chunks.push(header, bandData);
   }
 
-  // ESC d n : Print and feed n lines (clean manual tear-off; no GS V auto-cut command)
+  // ESC 2 : Restore default line spacing, ESC d n : Print and feed n lines (manual tear-off; no auto-cut)
+  chunks.push(new Uint8Array([0x1b, 0x32]));
   if (safeFeed > 0) {
     chunks.push(new Uint8Array([0x1b, 0x64, safeFeed]));
   }
