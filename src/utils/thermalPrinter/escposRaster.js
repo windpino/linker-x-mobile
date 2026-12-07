@@ -199,9 +199,9 @@ export function renderReceiptToCanvas(receiptData, { width = PAPER_WIDTH_PX, fee
   }
 
   const canvas = document.createElement('canvas');
-  const paddingX = 10;
+  const paddingX = 6;
   const contentWidth = width - paddingX * 2;
-  const fontFamily = '"Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+  const fontFamily = '"Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", "Roboto", sans-serif';
 
   // Measure pass using a scratch context
   canvas.width = width;
@@ -212,88 +212,88 @@ export function renderReceiptToCanvas(receiptData, { width = PAPER_WIDTH_PX, fee
   let y = 12;
 
   const pushDivider = (style = 'solid') => {
-    y += 6;
+    y = Math.round(y + 7);
     commands.push({ type: 'divider', y, style });
-    y += 10;
+    y = Math.round(y + 12);
   };
 
-  const pushCenterText = (text, size, weight = '700', lineGap = 6) => {
+  const pushCenterText = (text, size, weight = '800', lineGap = 8) => {
     ctx.font = `${weight} ${size}px ${fontFamily}`;
     const lines = wrapTextLines(ctx, text, contentWidth);
     for (const line of lines) {
-      commands.push({ type: 'text', text: line, x: width / 2, y, align: 'center', font: `${weight} ${size}px ${fontFamily}` });
+      commands.push({ type: 'text', text: line, x: Math.round(width / 2), y: Math.round(y), align: 'center', font: `${weight} ${size}px ${fontFamily}` });
       y += size + lineGap;
     }
   };
 
-  const pushKeyValue = (label, value, size = 19, weight = '600', valueWeight = '700') => {
+  const pushKeyValue = (label, value, size = 22, weight = '700', valueWeight = '800') => {
     ctx.font = `${valueWeight} ${size}px ${fontFamily}`;
     const valueWidth = ctx.measureText(value).width;
-    const maxLabelWidth = Math.max(60, contentWidth - valueWidth - 10);
+    const maxLabelWidth = Math.max(64, contentWidth - valueWidth - 10);
     ctx.font = `${weight} ${size}px ${fontFamily}`;
     const labelLines = wrapTextLines(ctx, label, maxLabelWidth);
     labelLines.forEach((line, idx) => {
-      commands.push({ type: 'text', text: line, x: paddingX, y, align: 'left', font: `${weight} ${size}px ${fontFamily}` });
+      commands.push({ type: 'text', text: line, x: paddingX, y: Math.round(y), align: 'left', font: `${weight} ${size}px ${fontFamily}` });
       if (idx === 0) {
-        commands.push({ type: 'text', text: value, x: width - paddingX, y, align: 'right', font: `${valueWeight} ${size}px ${fontFamily}` });
+        commands.push({ type: 'text', text: value, x: width - paddingX, y: Math.round(y), align: 'right', font: `${valueWeight} ${size}px ${fontFamily}` });
       }
-      y += size + 7;
+      y += size + 8;
     });
   };
 
   // 1. Header
-  pushCenterText(receiptData.title || '거래명세표', 30, '900', 8);
+  pushCenterText(receiptData.title || '거래명세표', 36, '900', 10);
   if (receiptData.subtitle) {
-    pushCenterText(receiptData.subtitle, 18, '700', 6);
+    pushCenterText(receiptData.subtitle, 22, '700', 7);
   }
   pushDivider('double');
 
   // 2. Metadata
-  if (receiptData.dateText) pushKeyValue('일자', receiptData.dateText, 18, '700', '700');
-  if (receiptData.invoiceNo && receiptData.invoiceNo !== '-') pushKeyValue('전표번호', receiptData.invoiceNo, 18, '700', '600');
-  if (receiptData.supplierName) pushKeyValue('공급자', receiptData.supplierName, 18, '700', '700');
-  if (receiptData.supplierPhone) pushKeyValue('연락처', receiptData.supplierPhone, 17, '600', '600');
-  if (receiptData.partnerName) pushKeyValue('거래처', `${receiptData.partnerName} 귀하`, 19, '700', '800');
-  if (receiptData.partnerPhone) pushKeyValue('거래처전화', receiptData.partnerPhone, 17, '600', '600');
+  if (receiptData.dateText) pushKeyValue('일자', receiptData.dateText, 21, '700', '800');
+  if (receiptData.invoiceNo && receiptData.invoiceNo !== '-') pushKeyValue('전표번호', receiptData.invoiceNo, 21, '700', '700');
+  if (receiptData.supplierName) pushKeyValue('공급자', receiptData.supplierName, 22, '700', '800');
+  if (receiptData.supplierPhone) pushKeyValue('연락처', receiptData.supplierPhone, 20, '700', '700');
+  if (receiptData.partnerName) pushKeyValue('거래처', `${receiptData.partnerName} 귀하`, 23, '800', '900');
+  if (receiptData.partnerPhone) pushKeyValue('거래처전화', receiptData.partnerPhone, 20, '700', '700');
 
   pushDivider('solid');
 
   // 3. Items table header
-  const colQtyX = width - paddingX - 155;
+  const colQtyX = width - paddingX - 165;
   const colAmountX = width - paddingX;
-  commands.push({ type: 'text', text: '품목', x: paddingX, y, align: 'left', font: `800 18px ${fontFamily}` });
-  commands.push({ type: 'text', text: '수량', x: colQtyX, y, align: 'right', font: `800 18px ${fontFamily}` });
-  commands.push({ type: 'text', text: '금액', x: colAmountX, y, align: 'right', font: `800 18px ${fontFamily}` });
-  y += 24;
+  commands.push({ type: 'text', text: '품목', x: paddingX, y: Math.round(y), align: 'left', font: `800 22px ${fontFamily}` });
+  commands.push({ type: 'text', text: '수량', x: colQtyX, y: Math.round(y), align: 'right', font: `800 22px ${fontFamily}` });
+  commands.push({ type: 'text', text: '금액', x: colAmountX, y: Math.round(y), align: 'right', font: `800 22px ${fontFamily}` });
+  y += 28;
   pushDivider('dashed');
 
-  // 4. Items rows (wrap long item names cleanly so nothing ever clips on 58mm)
+  // 4. Items rows (large crisp Korean text; wrapped cleanly so nothing ever clips on 58mm)
   const items = Array.isArray(receiptData.items) ? receiptData.items : [];
   for (const item of items) {
     const qtyStr = String(item.qtyText ?? '');
     const amtStr = formatMoney(item.amount);
     const nameStr = String(item.name || '품목');
 
-    ctx.font = `700 20px ${fontFamily}`;
+    ctx.font = `800 25px ${fontFamily}`;
     const nameLines = wrapTextLines(ctx, nameStr, contentWidth);
     for (const line of nameLines) {
-      commands.push({ type: 'text', text: line, x: paddingX, y, align: 'left', font: `700 20px ${fontFamily}` });
-      y += 25;
+      commands.push({ type: 'text', text: line, x: paddingX, y: Math.round(y), align: 'left', font: `800 25px ${fontFamily}` });
+      y += 31;
     }
 
     const detailLeft = item.unitPrice ? `단가 ${formatNumber(item.unitPrice)}` : '';
     if (detailLeft) {
-      commands.push({ type: 'text', text: detailLeft, x: paddingX + 4, y, align: 'left', font: `600 17px ${fontFamily}` });
+      commands.push({ type: 'text', text: detailLeft, x: paddingX + 2, y: Math.round(y), align: 'left', font: `700 20px ${fontFamily}` });
     }
-    commands.push({ type: 'text', text: qtyStr, x: colQtyX, y, align: 'right', font: `700 19px ${fontFamily}` });
-    commands.push({ type: 'text', text: amtStr, x: colAmountX, y, align: 'right', font: `800 19px ${fontFamily}` });
-    y += 27;
+    commands.push({ type: 'text', text: qtyStr, x: colQtyX, y: Math.round(y), align: 'right', font: `800 22px ${fontFamily}` });
+    commands.push({ type: 'text', text: amtStr, x: colAmountX, y: Math.round(y), align: 'right', font: `900 23px ${fontFamily}` });
+    y += 32;
   }
 
   pushDivider('double');
 
   // 5. Grand Total
-  pushKeyValue('합 계', formatMoney(receiptData.totalAmount), 25, '900', '900');
+  pushKeyValue('합 계', formatMoney(receiptData.totalAmount), 30, '900', '900');
 
   // 6. Payments & Balance (live invoice only)
   const hasBalanceInfo =
@@ -304,42 +304,43 @@ export function renderReceiptToCanvas(receiptData, { width = PAPER_WIDTH_PX, fee
   if (Array.isArray(receiptData.paymentBreakdown) && receiptData.paymentBreakdown.length > 0) {
     pushDivider('dashed');
     for (const p of receiptData.paymentBreakdown) {
-      pushKeyValue(`입금(${p.label})`, formatMoney(p.amount), 18, '600', '700');
+      pushKeyValue(`입금(${p.label})`, formatMoney(p.amount), 21, '700', '800');
     }
   }
 
   if (hasBalanceInfo) {
     pushDivider('dashed');
-    pushKeyValue('전미수', formatMoney(receiptData.previousBalance), 19, '700', '700');
-    pushKeyValue('입금합계', formatMoney(receiptData.receivedAmount), 19, '700', '700');
-    pushKeyValue('현미수', formatMoney(receiptData.finalBalance), 21, '900', '900');
+    pushKeyValue('전미수', formatMoney(receiptData.previousBalance), 22, '700', '800');
+    pushKeyValue('입금합계', formatMoney(receiptData.receivedAmount), 22, '700', '800');
+    pushKeyValue('현미수', formatMoney(receiptData.finalBalance), 25, '900', '900');
   }
 
   // 7. Signature Box
   if (receiptData.showSignature) {
     pushDivider('solid');
-    commands.push({ type: 'text', text: '상기 물품을 정히 인수함.', x: paddingX, y, align: 'left', font: `600 17px ${fontFamily}` });
-    y += 28;
-    commands.push({ type: 'text', text: '인수자 :', x: paddingX, y, align: 'left', font: `700 19px ${fontFamily}` });
-    commands.push({ type: 'text', text: '( 서명 )', x: width - paddingX, y, align: 'right', font: `600 17px ${fontFamily}` });
+    commands.push({ type: 'text', text: '상기 물품을 정히 인수함.', x: paddingX, y: Math.round(y), align: 'left', font: `700 20px ${fontFamily}` });
     y += 30;
+    commands.push({ type: 'text', text: '인수자 :', x: paddingX, y: Math.round(y), align: 'left', font: `800 22px ${fontFamily}` });
+    commands.push({ type: 'text', text: '( 서명 )', x: width - paddingX, y: Math.round(y), align: 'right', font: `700 21px ${fontFamily}` });
+    y += 34;
   }
 
   // 8. Footer
   if (Array.isArray(receiptData.footerLines) && receiptData.footerLines.length > 0) {
     pushDivider('dashed');
     for (const line of receiptData.footerLines) {
-      pushCenterText(line, 17, '600', 5);
+      pushCenterText(line, 20, '700', 6);
     }
   }
 
-  y += 14;
+  y += 16;
   const finalHeight = Math.ceil(y);
 
-  // Paint pass
+  // Paint pass (high-contrast crisp monochrome for 203-dpi thermal head)
   canvas.width = width;
   canvas.height = finalHeight;
   const paintCtx = canvas.getContext('2d', { willReadFrequently: true });
+  paintCtx.imageSmoothingEnabled = false;
   paintCtx.fillStyle = '#ffffff';
   paintCtx.fillRect(0, 0, width, finalHeight);
   paintCtx.fillStyle = '#000000';
@@ -354,21 +355,21 @@ export function renderReceiptToCanvas(receiptData, { width = PAPER_WIDTH_PX, fee
     } else if (cmd.type === 'divider') {
       paintCtx.beginPath();
       if (cmd.style === 'dashed') {
-        paintCtx.setLineDash([6, 4]);
-        paintCtx.lineWidth = 1.5;
+        paintCtx.setLineDash([8, 5]);
+        paintCtx.lineWidth = 2;
         paintCtx.moveTo(paddingX, cmd.y);
         paintCtx.lineTo(width - paddingX, cmd.y);
         paintCtx.stroke();
         paintCtx.setLineDash([]);
       } else if (cmd.style === 'double') {
-        paintCtx.lineWidth = 2;
-        paintCtx.moveTo(paddingX, cmd.y - 2);
-        paintCtx.lineTo(width - paddingX, cmd.y - 2);
-        paintCtx.moveTo(paddingX, cmd.y + 2);
-        paintCtx.lineTo(width - paddingX, cmd.y + 2);
+        paintCtx.lineWidth = 2.5;
+        paintCtx.moveTo(paddingX, cmd.y - 3);
+        paintCtx.lineTo(width - paddingX, cmd.y - 3);
+        paintCtx.moveTo(paddingX, cmd.y + 3);
+        paintCtx.lineTo(width - paddingX, cmd.y + 3);
         paintCtx.stroke();
       } else {
-        paintCtx.lineWidth = 2;
+        paintCtx.lineWidth = 2.5;
         paintCtx.moveTo(paddingX, cmd.y);
         paintCtx.lineTo(width - paddingX, cmd.y);
         paintCtx.stroke();
@@ -376,12 +377,12 @@ export function renderReceiptToCanvas(receiptData, { width = PAPER_WIDTH_PX, fee
     }
   }
 
-  // Convert RGBA canvas to 1-bit monochrome pixels
+  // Convert RGBA canvas to crisp 1-bit monochrome pixels (tight threshold 155 eliminates gray anti-alias halos)
   const imgData = paintCtx.getImageData(0, 0, width, finalHeight).data;
   const pixels = new Uint8Array(width * finalHeight);
   for (let i = 0, p = 0; i < imgData.length; i += 4, p += 1) {
     const lum = imgData[i] * 0.299 + imgData[i + 1] * 0.587 + imgData[i + 2] * 0.114;
-    pixels[p] = lum < 185 ? 1 : 0;
+    pixels[p] = lum < 155 ? 1 : 0;
   }
 
   const escposBytes = encodeMonochromeBitmapToEscPos({
