@@ -352,7 +352,7 @@ export default function AuthGate({children}) {
   const [messageType, setMessageType] = useState('info'); // 'info' | 'error' | 'success' | 'warning'
 
   // Unauthenticated view mode: 'login' | 'signup' | 'reset_password' | 'confirm_reset' | 'verify_email_result'
-  const [viewMode, setViewMode] = useState('login');
+  const [viewMode, setViewMode] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('signup') === '1' ? 'signup' : 'login');
   const viewModeRef = useRef(viewMode);
   viewModeRef.current = viewMode;
   // Signup target type: 'new_tenant' (새 회원사 등록) | 'existing_tenant' (기존 회원사 소속 신청)
@@ -479,13 +479,20 @@ export default function AuthGate({children}) {
         };
       }
 
-      if (approved?.authRole === 'platform_admin' || hasClaim || isVerifiedSuper) {
+      if (approved?.authRole === 'platform_admin' || approved?.role === 'super_admin' || hasClaim || isVerifiedSuper) {
         const sessionWithClaims = {
           ...approved,
+          authUid: approved?.authUid || u.uid,
+          id: approved?.id || u.uid,
+          userId: approved?.userId || u.uid,
+          companyId: 'linker_x_hq',
+          companyName: approved?.companyName || '링커엑스(Linker X) 본사 운영팀',
           role: 'super_admin',
           authRole: 'platform_admin',
           isPlatformAdmin: true,
           isPlatformStaff: true,
+          email: approved?.email || u.email,
+          name: approved?.name || u.displayName || '슈퍼관리자',
           claims
         };
         await prepareSessionScope(sessionWithClaims);
@@ -585,7 +592,18 @@ export default function AuthGate({children}) {
         }
       })();
 
-      if (isEmailVerified && await hasPlatformSuperAdminPrivilege(activeUser) && currentStored?.companyId !== 'linker_x_hq') {
+      const isPlatformSupportSwitch = Boolean(
+        currentStored?.isPlatformSupportMode === true &&
+        currentStored?.companyId &&
+        currentStored.companyId !== 'linker_x_hq'
+      );
+
+      if (
+        isEmailVerified &&
+        !isPlatformSupportSwitch &&
+        await hasPlatformSuperAdminPrivilege(activeUser) &&
+        (currentStored?.companyId !== 'linker_x_hq' || currentStored?.role !== 'super_admin' || currentStored?.authRole !== 'platform_admin')
+      ) {
         const isPlatform = await resolvePlatformAdmin(activeUser);
         if (isPlatform) {
           clearPendingSignupFlow();
@@ -636,6 +654,9 @@ export default function AuthGate({children}) {
         showMsg('회사 입장 전 이메일 인증이 필요합니다.', 'error');
         setIdentity(prev => prev ? ({ ...prev, emailVerified: false }) : null);
         return false;
+      }
+      if (targetCid === 'linker_x_hq' && await hasPlatformSuperAdminPrivilege(verifiedUser)) {
+        return await resolvePlatformAdmin(verifiedUser);
       }
       let approved;
       try {
@@ -690,8 +711,8 @@ export default function AuthGate({children}) {
       setWorkspaces(ws);
       setPendingInvitations(invs);
 
-      // 1) 단일 소속 & 대기 초대 없음 -> 즉시 해당 워크스페이스로 자동 입장!
-      if (ws.length === 1 && invs.length === 0) {
+      // 1) 단일 소속 & 대기 초대 없음 -> 즉시 해당 워크스페이스로 자동 입장 (단, 권한 해제로 강제 복귀한 경우 안내 메시지 및 목록 표시)
+      if (!options?.skipAutoEnter && ws.length === 1 && invs.length === 0) {
         clearPendingSignupFlow();
         await enter(ws[0].companyId);
         return;
@@ -1079,25 +1100,98 @@ export default function AuthGate({children}) {
   useEffect(() => {
     if (!sessionCompanyId || !sessionUid) return;
     let live = true;
-    const timer = setInterval(async () => {
+
+    const isRevocationFailure = (err) => {
+      const code = String(err?.code || '').toLowerCase();
+      const msg = String(err?.message || '').toLowerCase();
+      return (
+        code.includes('permission-denied') ||
+        code.includes('unauthenticated') ||
+        code.includes('failed-precondition') ||
+        msg.includes('소속 승인') ||
+        msg.includes('권한') ||
+        msg.includes('해제')
+      );
+    };
+
+    const revokeLocalCompanySession = (reasonText) => {
+      if (!live) return;
+      clearSessionScope({ purgeCache: true, revokedCompanyId: sessionCompanyId });
+      localStorage.removeItem('currentUser');
+      setSession(null);
+      showMsg(
+        reasonText || '이 회사의 소속 승인 상태가 해제(퇴사 처리)되어 화면을 닫고 로컬 캐시를 정리했습니다.',
+        'error'
+      );
+      const activeUser = (typeof window !== 'undefined' && window.__mockFirebaseUser) || auth.currentUser;
+      if (activeUser && activeUser.emailVerified) {
+        loadUserWorkspacesAndInvites(activeUser, { skipAutoEnter: true }).catch(() => {});
+      }
+    };
+
+    const verifyCurrentSession = async () => {
       try {
-        const next = withoutSecrets(await callAuth('authSession', { companyId: sessionCompanyId }));
+        let next = withoutSecrets(await callAuth('authSession', { companyId: sessionCompanyId }));
+        if (sessionCompanyId === 'linker_x_hq' && await hasPlatformSuperAdminPrivilege(auth.currentUser)) {
+          next = {
+            ...next,
+            companyId: 'linker_x_hq',
+            companyName: next?.companyName || '링커엑스(Linker X) 본사 운영팀',
+            role: 'super_admin',
+            authRole: 'platform_admin',
+            isPlatformAdmin: true,
+            isPlatformStaff: true
+          };
+        }
         if (live) {
           await prepareSessionScope(next);
           setSession(next);
           localStorage.setItem('currentUser', JSON.stringify(next));
         }
-      } catch {
-        if (live) {
-          setSession(null);
-          localStorage.removeItem('currentUser');
-          showMsg('소속 승인 상태가 변경되었거나 유효하지 않습니다.', 'error');
+      } catch (err) {
+        if (sessionCompanyId === 'linker_x_hq' && await hasPlatformSuperAdminPrivilege(auth.currentUser)) {
+          return;
+        }
+        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        if (!isOffline && (isRevocationFailure(err) || String(err?.code || '') === '')) {
+          revokeLocalCompanySession();
         }
       }
-    }, 60000);
+    };
+
+    const handleRevokedEvent = (ev) => {
+      const targetCid = ev?.detail?.companyId;
+      if (!targetCid || targetCid === sessionCompanyId) {
+        revokeLocalCompanySession(ev?.detail?.reason);
+      }
+    };
+
+    const handleOnlineOrFocus = (ev) => {
+      if (ev?.type === 'visibilitychange' && typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      verifyCurrentSession();
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('lx:company-access-revoked', handleRevokedEvent);
+      window.addEventListener('online', handleOnlineOrFocus);
+      window.addEventListener('focus', handleOnlineOrFocus);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleOnlineOrFocus);
+    }
+
+    const timer = setInterval(verifyCurrentSession, 15000);
     return () => {
       live = false;
       clearInterval(timer);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('lx:company-access-revoked', handleRevokedEvent);
+        window.removeEventListener('online', handleOnlineOrFocus);
+        window.removeEventListener('focus', handleOnlineOrFocus);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleOnlineOrFocus);
+      }
     };
   }, [sessionCompanyId, sessionUid]);
 

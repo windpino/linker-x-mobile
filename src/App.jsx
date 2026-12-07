@@ -212,8 +212,19 @@ const getFavMenuIcon = (menuId, size = 18) => {
 const FAV_CATEGORIES = ['기초자료등록', '매출/주문관리', '매입/발주관리', '재고관리', '입출금관리', '스마트지원', '데이터관리', '환경설정'];
 
 function App({ authSession }) {
+  const isSuperAdminUser = (u) => Boolean(
+    u && (
+      u.role === 'super_admin' ||
+      u.authRole === 'platform_admin' ||
+      u.isPlatformAdmin === true ||
+      u.claims?.superAdmin === true ||
+      u.claims?.platform_admin === true ||
+      u.claims?.role === 'super_admin'
+    )
+  );
+
   const [currentView, setCurrentView] = useState(() => {
-    if (authSession?.role === 'super_admin') return 'super_admin';
+    if (isSuperAdminUser(authSession) && !authSession?.isPlatformSupportMode) return 'super_admin';
     if (authSession?.companyId === 'linker_x_hq' || authSession?.isPlatformStaff) return 'platform_ops';
     return 'dashboard';
   });
@@ -1119,7 +1130,12 @@ function App({ authSession }) {
   }, [currentUser, currentView]);
 
   // Roles and permissions are supplied exclusively by the approved server session.
-  React.useEffect(() => { setCurrentUser(authSession); }, [authSession]);
+  React.useEffect(() => {
+    setCurrentUser(authSession);
+    if (isSuperAdminUser(authSession) && !authSession?.isPlatformSupportMode && authSession?.companyId === 'linker_x_hq') {
+      setCurrentView('super_admin');
+    }
+  }, [authSession]);
 
   const handleLogout = async () => {
     await signOut(auth);
@@ -1730,6 +1746,7 @@ function App({ authSession }) {
 
   const onMoveStock = async (from, to, productName, qty, isAuto = false, customDate = null, relatedOrderId = null, operator = null) => {
     try {
+      if (!from || !to || String(from).trim() === String(to).trim()) return;
       const companyId = currentUser?.companyId || 'default';
       const getLocalDateStr = () => {
         const d = new Date();
@@ -1951,6 +1968,7 @@ function App({ authSession }) {
 
   const onRevertAutoMoveStock = async (from, to, productName, qty, relatedOrderId = null) => {
     try {
+      if (!from || !to || String(from).trim() === String(to).trim()) return;
       const companyId = currentUser?.companyId || 'default';
       const nextInv = { ...inventory };
       if (!nextInv[from]) nextInv[from] = {};
@@ -2631,7 +2649,7 @@ function App({ authSession }) {
       const isStaffDefaultMainWH = isMainWHName(staffDefaultWH);
 
       let targetWH = invData.warehouse || warehouses[0]?.name || '메인창고';
-      if (isStaffDefaultMainWH || isMainWHName(targetWH)) {
+      if (isMainWHName(targetWH) || (!invData.warehouse && isStaffDefaultMainWH)) {
         targetWH = mainWH;
       }
 
@@ -2641,11 +2659,12 @@ function App({ authSession }) {
 
       const itemsList = Array.isArray(invData.items) ? invData.items : [];
       const newHistoryEntries = [];
+      const autoSourceWH = invData.autoTransferFrom || mainWH;
 
       for (const item of itemsList) {
         const itemQty = Number(item.qty) || 0;
         
-        if (targetWH !== mainWH && !isStaffDefaultMainWH && !isMainWHName(targetWH)) {
+        if (!invData.skipAutoTransfer && targetWH !== autoSourceWH && !isMainWHName(targetWH)) {
           const product = products.find(p => p.name === item.name);
           const initialStock = (product && product.warehouse === targetWH) ? (Number(product.initialStock) || 0) : 0;
           const currentTargetStock = initialStock + (whInv[item.name] || 0);
@@ -2653,22 +2672,22 @@ function App({ authSession }) {
           const deficit = Math.max(0, itemQty - currentTargetStock);
           
           if (deficit > 0) {
-            const mainInitialStock = (product && (product.warehouse === mainWH || (!product.warehouse && mainWH.includes('메인')))) ? (Number(product.initialStock) || 0) : 0;
-            const mainWHChanges = nextInv[mainWH]?.[item.name] || 0;
-            const mainWHStock = mainInitialStock + mainWHChanges;
+            const sourceInitialStock = (product && (product.warehouse === autoSourceWH || (!product.warehouse && isMainWHName(autoSourceWH)))) ? (Number(product.initialStock) || 0) : 0;
+            const sourceWHChanges = nextInv[autoSourceWH]?.[item.name] || 0;
+            const sourceWHStock = sourceInitialStock + sourceWHChanges;
             
-            const transferQty = Math.max(0, Math.min(deficit, mainWHStock));
+            const transferQty = Math.max(0, Math.min(deficit, sourceWHStock));
             
             if (transferQty > 0) {
-              if (!nextInv[mainWH]) nextInv[mainWH] = {};
-              nextInv[mainWH][item.name] = (nextInv[mainWH][item.name] || 0) - transferQty;
+              if (!nextInv[autoSourceWH]) nextInv[autoSourceWH] = {};
+              nextInv[autoSourceWH][item.name] = (nextInv[autoSourceWH][item.name] || 0) - transferQty;
               whInv[item.name] = (whInv[item.name] || 0) + transferQty;
               
               const autoTransferId = Date.now() + Math.random();
               const autoEntry = {
                 id: autoTransferId,
                 date: invData.date,
-                from: mainWH,
+                from: autoSourceWH,
                 to: targetWH,
                 item: item.name,
                 spec: item.spec || '-',
@@ -4932,17 +4951,13 @@ function App({ authSession }) {
 
   if (currentView === 'onboarding') return <button onClick={handleLogout}>계정 인증 화면으로 돌아가기</button>;
 
-  if (currentView === 'platform_ops' || (currentUser?.companyId === 'linker_x_hq' && currentUser?.role !== 'super_admin')) {
-    return (
-      <PlatformOpsPortal
-        currentUser={currentUser}
-        onLogout={handleLogout}
-        onSwitchWorkspace={onSwitchWorkspace || handleLogout}
-      />
-    );
-  }
+  const showSuperAdminView = currentView === 'super_admin' || (
+    currentUser?.companyId === 'linker_x_hq' &&
+    isSuperAdminUser(currentUser) &&
+    !currentUser?.isPlatformSupportMode
+  );
 
-  if (currentView === 'super_admin') {
+  if (showSuperAdminView) {
     return (
       <SuperAdmin 
         onClose={handleLogout} 
@@ -4979,12 +4994,22 @@ function App({ authSession }) {
           });
 
           setCurrentUser(prev => {
-            const next = { ...(prev || {}), companyId: id };
+            const next = { ...(prev || {}), companyId: id, isPlatformSupportMode: true };
             try { localStorage.setItem('currentUser', JSON.stringify(next)); } catch (e) {}
             return next;
           });
           setCurrentView('dashboard');
         }}
+      />
+    );
+  }
+
+  if (currentView === 'platform_ops' || (currentUser?.companyId === 'linker_x_hq' && !isSuperAdminUser(currentUser))) {
+    return (
+      <PlatformOpsPortal
+        currentUser={currentUser}
+        onLogout={handleLogout}
+        onSwitchWorkspace={handleLogout}
       />
     );
   }

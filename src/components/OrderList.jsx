@@ -3,6 +3,18 @@ import { List, ShoppingCart, Users, Search, Trash2, Edit3, CheckCircle2, FileTex
 import WindowModal from './WindowModal';
 import { addDays, DateNavButton, formatMonthDay } from '../utils/dateNavigationUtils';
 import { playMenuClickSound, playLoadSound, playUnloadSound } from '../utils/audio';
+import {
+  getMainWarehouseName,
+  isMainWarehouseName,
+  resolveUserOwnWarehouse,
+  resolveOrderTargetWarehouse,
+  resolveOrderOutWarehouse,
+  resolveOrderItemOutWarehouse,
+  shouldTransferStockOnLoad,
+  isOwnWarehouseSelected,
+  applyOrderWarehouseChange,
+  getWarehouseSelectOptions
+} from '../utils/orderWarehouseUtils';
 
 const OrderList = ({ 
   onClose, 
@@ -30,17 +42,12 @@ const OrderList = ({
   const isSim = new URLSearchParams(window.location.search).get('mode') === 'sim';
   const isMobileView = true;
 
+  const mainWH = getMainWarehouseName(warehouses);
+
   // 로그인한 사용자의 배정 창고
   const loggedInWarehouse = React.useMemo(() => {
-    if (currentUser?.warehouse && currentUser.warehouse !== '-' && currentUser.warehouse !== '전체 창고') {
-      return currentUser.warehouse;
-    }
-    const staffMatch = staffList.find(s => s.name === currentUser?.name || s.id === currentUser?.id);
-    if (staffMatch?.warehouse && staffMatch.warehouse !== '-' && staffMatch.warehouse !== '전체 창고') {
-      return staffMatch.warehouse;
-    }
-    return '';
-  }, [currentUser, staffList]);
+    return resolveUserOwnWarehouse({ currentUser, staffList, warehouses });
+  }, [currentUser, staffList, warehouses]);
 
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin' || currentUser?.userId === 'admin';
   const canSelectOtherStaff = isAdmin || currentUser?.viewOtherWarehouseOrders === true;
@@ -199,9 +206,10 @@ const OrderList = ({
     return palettes[Math.abs(hash) % palettes.length];
   };
 
-  const parseOrderItems = React.useCallback((text) => {
+  const parseOrderItems = React.useCallback((text, orderOutWh = null) => {
     if (!text) return [];
     const tokens = text.trim().split(/[\s\n]+/);
+    const defaultOut = orderOutWh || mainWH;
     return tokens.map((token, idx) => {
       const match = token.match(/^(.+?)(\d+)$/);
       if (match) {
@@ -213,12 +221,14 @@ const OrderList = ({
           raw: token,
           category: product ? (product.category || '기타') : '미등록상품',
           name: product?.name || nameOrAbbr,
-          qty: qty
+          qty: qty,
+          outWarehouse: defaultOut,
+          inWarehouse: loggedInWarehouse
         };
       }
-      return { id: idx, raw: token, category: '알 수 없음', name: token, qty: 0 };
+      return { id: idx, raw: token, category: '알 수 없음', name: token, qty: 0, outWarehouse: defaultOut, inWarehouse: loggedInWarehouse };
     });
-  }, [products]);
+  }, [products, mainWH, loggedInWarehouse]);
 
   const resolvedPartners = React.useMemo(() => {
     if (Array.isArray(partners) && partners.length > 0) return partners;
@@ -367,6 +377,14 @@ const OrderList = ({
 
   const hasTotals = Object.keys(categoryTotals).length > 0;
 
+  const handleOrderWarehouseChange = (order, newWarehouse) => {
+    const parsedFallback = parseOrderItems(order.itemsText, order.outWarehouse || mainWH);
+    const { outWarehouse, items } = applyOrderWarehouseChange(order, newWarehouse, parsedFallback, warehouses);
+    if (onUpdateOrder) {
+      onUpdateOrder(order.id, { outWarehouse, items });
+    }
+  };
+
   // 품목 합계 창에서 품목 클릭 시 해당 품목 전체 일괄 상차/상차풀기 핸들러
   const handleBatchToggleProduct = (targetCategory, targetItemName) => {
     const matchingItems = [];
@@ -408,17 +426,25 @@ const OrderList = ({
 
       let currentItems = orderUpdates.get(order.id);
       if (!currentItems) {
-        currentItems = [...((order.items && Array.isArray(order.items) && order.items.length > 0) ? order.items : parseOrderItems(order.itemsText))];
+        currentItems = [...((order.items && Array.isArray(order.items) && order.items.length > 0) ? order.items : parseOrderItems(order.itemsText, order.outWarehouse || mainWH))];
         orderUpdates.set(order.id, currentItems);
       }
-      currentItems[itemIdx] = { ...currentItems[itemIdx], loaded: targetLoadState };
 
-      const outWarehouse = order.outWarehouse || item.outWarehouse || '본사창고';
-      const inWarehouse = (order.inWarehouse && order.inWarehouse !== '차량' && order.inWarehouse !== '-')
-        ? order.inWarehouse
-        : (item.inWarehouse && item.inWarehouse !== '차량' && item.inWarehouse !== '-')
-          ? item.inWarehouse
-          : (loggedInWarehouse || '차량');
+      const outWarehouse = resolveOrderItemOutWarehouse({ order, item: currentItems[itemIdx] || item, warehouses });
+      const inWarehouse = resolveOrderTargetWarehouse({ order, item: currentItems[itemIdx] || item, currentUser, staffList, warehouses });
+      const needsTransfer = shouldTransferStockOnLoad(outWarehouse, inWarehouse, warehouses);
+      const wasTransferred = currentItems[itemIdx]?.transferredOnLoad !== undefined
+        ? Boolean(currentItems[itemIdx].transferredOnLoad)
+        : needsTransfer;
+
+      currentItems[itemIdx] = {
+        ...currentItems[itemIdx],
+        loaded: targetLoadState,
+        outWarehouse,
+        inWarehouse,
+        transferredOnLoad: targetLoadState ? needsTransfer : false
+      };
+
       const prod = products.find(p => p.name === item.name || p.abbreviation === item.name);
       const initialStock = prod?.initialStock || 0;
       const stockCacheKey = `${outWarehouse}_${item.name}`;
@@ -427,20 +453,24 @@ const OrderList = ({
         ? (cachedStock - initialStock)
         : ((inventory[outWarehouse]?.[item.name] !== undefined)
             ? inventory[outWarehouse][item.name]
-            : (inventory['본사창고']?.[item.name] || 0));
+            : (inventory[mainWH]?.[item.name] ?? inventory['본사창고']?.[item.name] ?? 0));
       const qtyNum = Number(item.qty || 0);
 
       if (targetLoadState) {
-        const nextStock = initialStock + currentWhStock - qtyNum;
-        stockOverrides.current[stockCacheKey] = nextStock;
-        onMoveStock(outWarehouse, inWarehouse, item.name, item.qty, true, order.date, order.id);
+        if (needsTransfer) {
+          const nextStock = initialStock + currentWhStock - qtyNum;
+          stockOverrides.current[stockCacheKey] = nextStock;
+          onMoveStock(outWarehouse, inWarehouse, item.name, item.qty, true, order.date, order.id);
+        }
       } else {
-        const nextStock = initialStock + currentWhStock + qtyNum;
-        stockOverrides.current[stockCacheKey] = nextStock;
-        if (onRevertAutoMoveStock) {
-          onRevertAutoMoveStock(outWarehouse, inWarehouse, item.name, item.qty, order.id);
-        } else {
-          onMoveStock(inWarehouse, outWarehouse, item.name, item.qty, true, order.date, order.id);
+        if (wasTransferred) {
+          const nextStock = initialStock + currentWhStock + qtyNum;
+          stockOverrides.current[stockCacheKey] = nextStock;
+          if (onRevertAutoMoveStock) {
+            onRevertAutoMoveStock(outWarehouse, inWarehouse, item.name, item.qty, order.id);
+          } else {
+            onMoveStock(inWarehouse, outWarehouse, item.name, item.qty, true, order.date, order.id);
+          }
         }
       }
     });
@@ -456,7 +486,7 @@ const OrderList = ({
 
   const handleItemMove = (order, item, itemIdx) => {
     const key = `${order.id}-${itemIdx}`;
-    const currentItems = order.items || parseOrderItems(order.itemsText);
+    const currentItems = (order.items && Array.isArray(order.items) && order.items.length > 0) ? order.items : parseOrderItems(order.itemsText, order.outWarehouse || mainWH);
     const updatedItems = [...currentItems];
     
     // 로컬 옵티미스틱 상태 우선 판별
@@ -469,19 +499,26 @@ const OrderList = ({
     } else {
       playUnloadSound();
     }
-    
-    updatedItems[itemIdx] = { ...updatedItems[itemIdx], loaded: isNowLoaded };
+
+    // 창고 명칭 안전 확보 (변경된 출고창고 및 본인창고 여부 판정)
+    const outWarehouse = resolveOrderItemOutWarehouse({ order, item: updatedItems[itemIdx] || item, warehouses });
+    const inWarehouse = resolveOrderTargetWarehouse({ order, item: updatedItems[itemIdx] || item, currentUser, staffList, warehouses });
+    const needsTransfer = shouldTransferStockOnLoad(outWarehouse, inWarehouse, warehouses);
+    const wasTransferred = updatedItems[itemIdx]?.transferredOnLoad !== undefined
+      ? Boolean(updatedItems[itemIdx].transferredOnLoad)
+      : needsTransfer;
+
+    updatedItems[itemIdx] = {
+      ...updatedItems[itemIdx],
+      loaded: isNowLoaded,
+      outWarehouse,
+      inWarehouse,
+      transferredOnLoad: isNowLoaded ? needsTransfer : false
+    };
 
     // 1. 로컬 상태 즉시 변경 (0ms 딜레이 없이 UI 색상 및 체크 즉시 전환)
     setProcessedItems(prev => ({ ...prev, [key]: isNowLoaded }));
 
-    // 창고 명칭 안전 확보
-    const outWarehouse = order.outWarehouse || item.outWarehouse || '본사창고';
-    const inWarehouse = (order.inWarehouse && order.inWarehouse !== '차량' && order.inWarehouse !== '-')
-      ? order.inWarehouse
-      : (item.inWarehouse && item.inWarehouse !== '차량' && item.inWarehouse !== '-')
-        ? item.inWarehouse
-        : (loggedInWarehouse || '차량');
     const prod = products.find(p => p.name === item.name || p.abbreviation === item.name);
     const initialStock = prod?.initialStock || 0;
 
@@ -492,27 +529,33 @@ const OrderList = ({
       ? (cachedStock - initialStock)
       : ((inventory[outWarehouse]?.[item.name] !== undefined)
           ? inventory[outWarehouse][item.name]
-          : (inventory['본사창고']?.[item.name] || 0));
+          : (inventory[mainWH]?.[item.name] ?? inventory['본사창고']?.[item.name] ?? 0));
 
     const qtyNum = Number(item.qty || 0);
 
-    // 2. 재고 이동 백그라운드 처리
+    // 2. 재고 이동 백그라운드 처리 (본인창고 선택 시에는 창고이동 없이 상차 상태만 체크)
     if (isNowLoaded) {
-      // 상차 시: 재고 차감 (0일 때 3개 실으면 -3)
-      const nextStock = initialStock + currentWhStock - qtyNum;
-      stockOverrides.current[stockCacheKey] = nextStock;
-      onMoveStock(outWarehouse, inWarehouse, item.name, item.qty, true, order.date, order.id);
-      setStockFeedback(prev => ({ ...prev, [key]: `상차완료(재고): ${nextStock}` }));
-    } else {
-      // 상차 풀기(취소) 시: 재고 복구 (-3에서 3개 풀면 정확히 0)
-      const nextStock = initialStock + currentWhStock + qtyNum;
-      stockOverrides.current[stockCacheKey] = nextStock;
-      if (onRevertAutoMoveStock) {
-        onRevertAutoMoveStock(outWarehouse, inWarehouse, item.name, item.qty, order.id);
+      if (needsTransfer) {
+        const nextStock = initialStock + currentWhStock - qtyNum;
+        stockOverrides.current[stockCacheKey] = nextStock;
+        onMoveStock(outWarehouse, inWarehouse, item.name, item.qty, true, order.date, order.id);
+        setStockFeedback(prev => ({ ...prev, [key]: `상차 [${outWarehouse}→${inWarehouse}] 재고: ${nextStock}` }));
       } else {
-        onMoveStock(inWarehouse, outWarehouse, item.name, item.qty, true, order.date, order.id);
+        setStockFeedback(prev => ({ ...prev, [key]: `본인창고 (이동없음 · 재고: ${initialStock + currentWhStock})` }));
       }
-      setStockFeedback(prev => ({ ...prev, [key]: `상차취소(재고): ${nextStock}` }));
+    } else {
+      if (wasTransferred) {
+        const nextStock = initialStock + currentWhStock + qtyNum;
+        stockOverrides.current[stockCacheKey] = nextStock;
+        if (onRevertAutoMoveStock) {
+          onRevertAutoMoveStock(outWarehouse, inWarehouse, item.name, item.qty, order.id);
+        } else {
+          onMoveStock(inWarehouse, outWarehouse, item.name, item.qty, true, order.date, order.id);
+        }
+        setStockFeedback(prev => ({ ...prev, [key]: `상차취소(재고): ${nextStock}` }));
+      } else {
+        setStockFeedback(prev => ({ ...prev, [key]: `상차취소 (이동없음)` }));
+      }
     }
 
     // 3. 부모 컴포넌트 즉각 동기화
@@ -530,7 +573,7 @@ const OrderList = ({
   const handleShowStock = (e, order, item, itemIdx) => {
     if (e && e.stopPropagation) e.stopPropagation();
     const key = `${order.id}-${itemIdx}`;
-    const outWarehouse = order.outWarehouse || item.outWarehouse || '본사창고';
+    const outWarehouse = resolveOrderItemOutWarehouse({ order, item, warehouses });
     const stockCacheKey = `${outWarehouse}_${item.name}`;
     const cachedStock = stockOverrides.current[stockCacheKey];
     const prod = products.find(p => p.name === item.name || p.abbreviation === item.name);
@@ -569,22 +612,24 @@ const OrderList = ({
       return;
     }
 
-    const allItems = order.items || parseOrderItems(order.itemsText);
+    const allItems = (order.items && Array.isArray(order.items) && order.items.length > 0) ? order.items : parseOrderItems(order.itemsText, order.outWarehouse || mainWH);
     const checkedItems = allItems.filter((item, idx) => (`${order.id}-${idx}` in processedItems ? processedItems[`${order.id}-${idx}`] : item.loaded));
     const unloadedItems = allItems.filter((item, idx) => !(`${order.id}-${idx}` in processedItems ? processedItems[`${order.id}-${idx}`] : item.loaded));
 
-    // 1. 상차하지 않은 품목에 대해서는 매출전표로 품목 전송하지 않음
-    if (checkedItems.length === 0) {
+    const outWH = resolveOrderOutWarehouse({ order, warehouses });
+    const inWH = resolveOrderTargetWarehouse({ order, currentUser, staffList, warehouses });
+    const isOwnWhMode = !shouldTransferStockOnLoad(outWH, inWH, warehouses);
+    const hadLoadedItems = checkedItems.length > 0;
+
+    // 1. 본인창고 선택 시 상차 없이 바로 본인창고 매출전표로 전송 가능, 타창고 출고 시 상차 품목 필요
+    if (!hadLoadedItems && !isOwnWhMode) {
       alert('상차 완료된 품목이 없습니다.\n상차할 품목을 먼저 터치하여 체크한 후 [납품 완료]를 눌러주세요.');
       return;
     }
 
-    const itemsToTransfer = checkedItems;
-
-    const outWH = order.outWarehouse || '본사창고';
-    const inWH = (order.inWarehouse && order.inWarehouse !== '차량' && order.inWarehouse !== '-')
-      ? order.inWarehouse
-      : (loggedInWarehouse || '차량');
+    const itemsToTransfer = hadLoadedItems ? checkedItems : allItems;
+    const remainingForOrder = hadLoadedItems ? unloadedItems : [];
+    const shouldSkipAutoTransfer = isOwnWhMode || hadLoadedItems;
 
     const invoiceItems = itemsToTransfer.map((item, idx) => {
       const product = products.find(p => p.name === item.name || p.abbreviation === item.name);
@@ -594,6 +639,7 @@ const OrderList = ({
       const itemTotal = qtyNum * price;
       const itemSupplyValue = isTaxFree ? itemTotal : Math.floor(itemTotal / 1.1);
       const itemTax = isTaxFree ? 0 : itemTotal - itemSupplyValue;
+      const itemOutWh = resolveOrderItemOutWarehouse({ order, item, warehouses });
 
       return {
         id: Date.now() + idx,
@@ -606,8 +652,8 @@ const OrderList = ({
         supplyValue: itemSupplyValue,
         tax: itemTax,
         total: itemTotal,
-        outWarehouse: item.outWarehouse || outWH,
-        inWarehouse: item.inWarehouse || inWH
+        outWarehouse: isOwnWhMode ? inWH : itemOutWh,
+        inWarehouse: inWH
       };
     });
 
@@ -618,8 +664,13 @@ const OrderList = ({
         orderId: order.id, 
         salesOrderId: order.id, 
         isFromOrder: true,
+        warehouse: inWH,
+        outWarehouse: isOwnWhMode ? inWH : outWH,
+        inWarehouse: inWH,
+        skipAutoTransfer: shouldSkipAutoTransfer,
+        autoTransferFrom: shouldSkipAutoTransfer ? null : outWH,
         items: invoiceItems,
-        remainingOrderItems: unloadedItems
+        remainingOrderItems: remainingForOrder
       });
       return;
     }
@@ -638,13 +689,17 @@ const OrderList = ({
         partner: order.partner,
         date: order.date,
         manager: order.manager || currentUser?.name || '미지정',
-        warehouse: inWH || outWH,
+        warehouse: inWH,
+        outWarehouse: isOwnWhMode ? inWH : outWH,
+        inWarehouse: inWH,
+        skipAutoTransfer: shouldSkipAutoTransfer,
+        autoTransferFrom: shouldSkipAutoTransfer ? null : outWH,
         items: invoiceItems,
         receivedAmount: 0,
         payments: { cash: 0, account: 0, card: 0, bill: 0 },
         discount: 0,
         isFromOrder: true,
-        remainingOrderItems: unloadedItems
+        remainingOrderItems: remainingForOrder
       });
     }
 
@@ -1387,6 +1442,49 @@ const OrderList = ({
                               {order.partner}
                             </span>
 
+                            {(() => {
+                              const orderOutWh = resolveOrderOutWarehouse({ order, warehouses });
+                              const orderInWh = resolveOrderTargetWarehouse({ order, currentUser, staffList, warehouses });
+                              const isOwnSelected = isOwnWarehouseSelected({ outWarehouse: orderOutWh, ownWarehouse: orderInWh, warehouses });
+                              const isChanged = !isMainWarehouseName(orderOutWh, warehouses) && !isOwnSelected;
+                              const whOptions = getWarehouseSelectOptions({ warehouses, ownWarehouse: orderInWh, currentValue: orderOutWh });
+                              return (
+                                <select
+                                  value={orderOutWh}
+                                  disabled={isCompleted}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onMouseDown={(e) => e.stopPropagation()}
+                                  onTouchStart={(e) => e.stopPropagation()}
+                                  onChange={(e) => {
+                                    e.stopPropagation();
+                                    handleOrderWarehouseChange(order, e.target.value);
+                                  }}
+                                  title={isOwnSelected
+                                    ? `본인창고 (${orderOutWh}) 선택됨: 이동 없이 전표전송 시 본인창고에서 직접 차감됩니다.`
+                                    : `출고창고: ${orderOutWh} → ${orderInWh}`}
+                                  style={{
+                                    height: '26px',
+                                    maxWidth: '132px',
+                                    padding: '0 6px',
+                                    fontSize: '0.73rem',
+                                    fontWeight: 800,
+                                    borderRadius: '6px',
+                                    outline: 'none',
+                                    flexShrink: 0,
+                                    cursor: isCompleted ? 'default' : 'pointer',
+                                    opacity: isCompleted ? 0.7 : 1,
+                                    border: isOwnSelected ? '1.5px solid #10b981' : (isChanged ? '1.5px solid #f59e0b' : '1px solid #cbd5e1'),
+                                    backgroundColor: isOwnSelected ? '#ecfdf5' : (isChanged ? '#fffbeb' : '#ffffff'),
+                                    color: isOwnSelected ? '#047857' : (isChanged ? '#b45309' : '#1e293b')
+                                  }}
+                                >
+                                  {whOptions.map(opt => (
+                                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                  ))}
+                                </select>
+                              );
+                            })()}
+
                             {isCollapsed && (
                               <span style={{
                                 fontSize: '0.76rem',
@@ -1586,7 +1684,7 @@ const OrderList = ({
                                             <button
                                               onClick={(e) => {
                                                 e.stopPropagation();
-                                                onOpenInventoryMismatch && onOpenInventoryMismatch(order.outWarehouse, item.name);
+                                                onOpenInventoryMismatch && onOpenInventoryMismatch(resolveOrderItemOutWarehouse({ order, item, warehouses }), item.name);
                                               }}
                                               style={{
                                                 border: '1px solid rgba(245, 158, 11, 0.5)',
@@ -1707,6 +1805,42 @@ const OrderList = ({
                           >
                             {order.partner}
                           </div>
+                          {(() => {
+                            const orderOutWh = resolveOrderOutWarehouse({ order, warehouses });
+                            const orderInWh = resolveOrderTargetWarehouse({ order, currentUser, staffList, warehouses });
+                            const isOwnSelected = isOwnWarehouseSelected({ outWarehouse: orderOutWh, ownWarehouse: orderInWh, warehouses });
+                            const isChanged = !isMainWarehouseName(orderOutWh, warehouses) && !isOwnSelected;
+                            const whOptions = getWarehouseSelectOptions({ warehouses, ownWarehouse: orderInWh, currentValue: orderOutWh });
+                            return (
+                              <select
+                                value={orderOutWh}
+                                disabled={isOrderCompleted(order)}
+                                onClick={(e) => e.stopPropagation()}
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onChange={(e) => handleOrderWarehouseChange(order, e.target.value)}
+                                title={isOwnSelected
+                                  ? `본인창고 (${orderOutWh}) 선택됨: 이동 없이 전표전송 시 본인창고에서 직접 차감됩니다.`
+                                  : `출고창고: ${orderOutWh} → ${orderInWh}`}
+                                style={{
+                                  height: '28px',
+                                  maxWidth: '165px',
+                                  padding: '0 8px',
+                                  fontSize: '0.76rem',
+                                  fontWeight: 800,
+                                  borderRadius: '6px',
+                                  outline: 'none',
+                                  cursor: isOrderCompleted(order) ? 'default' : 'pointer',
+                                  border: isOwnSelected ? '1.5px solid #10b981' : (isChanged ? '1.5px solid #f59e0b' : '1px solid #cbd5e1'),
+                                  backgroundColor: isOwnSelected ? '#ecfdf5' : (isChanged ? '#fffbeb' : '#ffffff'),
+                                  color: isOwnSelected ? '#047857' : (isChanged ? '#b45309' : '#1e293b')
+                                }}
+                              >
+                                {whOptions.map(opt => (
+                                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                ))}
+                              </select>
+                            );
+                          })()}
                           {isOrderCompleted(order) ? (
                             <span style={{ 
                               fontSize: '0.68rem', 
@@ -2145,7 +2279,8 @@ const OrderList = ({
                                     (출고창고 재고: {(() => {
                                       const prod = products.find(p => p.name === item.name || p.abbreviation === item.name);
                                       const initialStock = prod?.initialStock || 0;
-                                      const currentStock = initialStock + (inventory[order.outWarehouse]?.[item.name] || 0);
+                                      const itemOutWh = resolveOrderItemOutWarehouse({ order, item, warehouses });
+                                      const currentStock = initialStock + (inventory[itemOutWh]?.[item.name] || 0);
                                       return currentStock.toLocaleString();
                                     })()}개)
                                   </span>

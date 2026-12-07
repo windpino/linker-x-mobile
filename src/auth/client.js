@@ -604,13 +604,70 @@ export function resetUnavailableCloudFunctions() {
   unavailableCloudFunctions.clear();
 }
 
+const SERVER_AUTHORITATIVE_CALLS = new Set([
+  'auditFirestoreData',
+  'exportFirestoreCleanupBackup',
+  'cleanupFirestoreLeftovers',
+  'backfillOperationalLogTtl',
+  'manageDelegatedStaffInvitations',
+  'getCompanySignupReport',
+  'getCompanySeatSummary',
+  'updateStaffMobileOption',
+  'previewStaffHandover',
+  'handoverStaffResponsibilities',
+  'revokeStaffAccess',
+  'acceptInvitation',
+  'createStaffInvitation',
+  'connectStaffAccount',
+  'getMyWorkspaces',
+  'authSession',
+  'tenantRead',
+  'tenantWrite',
+  'tenantDelete'
+]);
+const REVOCATION_CHECK_CALLS = new Set(['authSession', 'tenantRead', 'tenantWrite', 'tenantDelete']);
+const NO_FALLBACK_CALLS = new Set([
+  'auditFirestoreData',
+  'exportFirestoreCleanupBackup',
+  'cleanupFirestoreLeftovers',
+  'backfillOperationalLogTtl',
+  'manageDelegatedStaffInvitations',
+  'getCompanySignupReport',
+  'getCompanySeatSummary',
+  'updateStaffMobileOption',
+  'previewStaffHandover',
+  'handoverStaffResponsibilities'
+]);
+
 export async function callAuth(name, data) { 
-  if (authTargetMode === 'production' && !unavailableCloudFunctions.has(name)) {
+  const hasMockUser = typeof window !== 'undefined' && Boolean(window.__mockFirebaseUser);
+  const shouldCallServer = NO_FALLBACK_CALLS.has(name) || (!hasMockUser && (
+    (authTargetMode === 'production' && !unavailableCloudFunctions.has(name)) ||
+    (authTargetMode === 'emulator' && SERVER_AUTHORITATIVE_CALLS.has(name))
+  ));
+
+  if (shouldCallServer) {
     try {
       return (await httpsCallable(functions, name)(data)).data;
     } catch (err) {
-      const code = err?.code || '';
+      const code = String(err?.code || '');
       const msg = String(err?.message || '');
+      if (
+        (code.includes('permission-denied') || code.includes('failed-precondition') || code.includes('unauthenticated')) &&
+        REVOCATION_CHECK_CALLS.has(name) &&
+        data?.companyId &&
+        data.companyId !== 'linker_x_hq' &&
+        typeof window !== 'undefined'
+      ) {
+        window.dispatchEvent(new CustomEvent('lx:company-access-revoked', {
+          detail: { companyId: data.companyId, code, reason: msg }
+        }));
+      }
+
+      if (authTargetMode === 'emulator' || NO_FALLBACK_CALLS.has(name)) {
+        throw err;
+      }
+
       // When Cloud Functions is not deployed yet in production (404 / not-found) or temporarily unavailable,
       // gracefully fall back to unified Firestore client handler so tenant creation, workspace access, and login never fail.
       if (
@@ -1751,9 +1808,8 @@ export async function callAuth(name, data) {
           return {
             ...s,
             companyId: cid,
-            accountStatus: 'unlinked',
-            linkedUid: null,
-            linkedEmail: null,
+            accountStatus: 'revoked',
+            membershipStatus: 'resigned',
             resigned: true,
             resignedAt: new Date().toISOString()
           };
@@ -2003,6 +2059,7 @@ export async function callAuth(name, data) {
         }
       }
       if (!inv || inv.status !== 'pending') throw new Error('유효하지 않거나 이미 처리된 초대입니다.');
+      if (inv.source === 'platform_delegate') throw new Error('대행 초대는 서버에서만 수락할 수 있습니다. 잠시 후 다시 시도해 주세요.');
       if (inv.targetEmail !== (currentUser.email || '').toLowerCase().trim()) {
         throw new Error('초대 대상 이메일 계정으로 로그인해야 수락할 수 있습니다.');
       }

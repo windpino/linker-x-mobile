@@ -9,7 +9,8 @@ import {
   query, 
   orderBy, 
   limit, 
-  onSnapshot 
+  onSnapshot,
+  Timestamp 
 } from 'firebase/firestore';
 
 // In-memory throttling cache to prevent duplicate spam within 10 seconds
@@ -86,6 +87,7 @@ export const logErrorToFirestore = async (errorData = {}) => {
       details: errorData.details || null,
       createdAt: formattedTime,
       timestamp: now,
+      expireAt: Timestamp.fromMillis(now + 30 * 24 * 60 * 60 * 1000),
       resolved: false
     };
 

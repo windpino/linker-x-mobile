@@ -5,6 +5,13 @@ import PartnerSearchInput from './PartnerSearchInput';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { getStaffWarehouse, isMainWarehouse } from '../utils/warehouseUtils';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
+import {
+  getMainWarehouseName,
+  resolveUserOwnWarehouse,
+  shouldTransferStockOnLoad,
+  isOwnWarehouseSelected,
+  getWarehouseSelectOptions
+} from '../utils/orderWarehouseUtils';
 import { db } from '../firebase';
 import { doc, setDoc } from 'firebase/firestore';
 import './PurchaseInvoice.css';
@@ -29,16 +36,11 @@ const SalesOrder = ({
   editingOrder, 
   themeColor: propThemeColor 
 }) => {
-  const mainWH = warehouses.find(w => w.isMain)?.name || 
-                 warehouses.find(w => w.name.includes('메인'))?.name || 
-                 warehouses.find(w => w.name.includes('main'))?.name || 
-                 warehouses[0]?.name || 
-                 '메인창고';
-  const rawStaffWH = currentUser?.warehouse || (staffList.find(s => s.name === currentUser?.name)?.warehouse);
-  const staffWH = isMainWarehouse(rawStaffWH, warehouses) ? mainWH : (rawStaffWH || mainWH);
+  const mainWH = getMainWarehouseName(warehouses);
+  const staffWH = resolveUserOwnWarehouse({ currentUser, staffList, warehouses });
 
   const defaultManager = currentUser?.name || (initialPartner && initialPartner.manager && initialPartner.manager !== '-' ? initialPartner.manager : (staffList.length > 0 ? staffList[0].name : '알 수 없음'));
-  const defaultOutWH = getStaffWarehouse(defaultManager, staffList, warehouses, currentUser);
+  const defaultOutWH = mainWH;
 
   const themeColor = propThemeColor || '#3b82f6';
 
@@ -131,11 +133,10 @@ const SalesOrder = ({
   // Reset form when editingOrder or initialPartner changes
   useEffect(() => {
     if (editingOrder) {
-      setOrderData({ ...editingOrder });
+      setOrderData({ ...editingOrder, outWarehouse: editingOrder.outWarehouse || mainWH });
       setStep('order');
     } else if (initialPartner) {
       const nextMgr = initialPartner.manager && initialPartner.manager !== '-' ? initialPartner.manager : (currentUser?.name || (staffList.length > 0 ? staffList[0].name : '알 수 없음'));
-      const nextOutWH = getStaffWarehouse(nextMgr, staffList, warehouses, currentUser);
       const d = selectedDate || new Date();
       let initialDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       if (!canIssuePastDateSlip && initialDate < todayStr) {
@@ -145,7 +146,7 @@ const SalesOrder = ({
         id: Date.now(),
         date: initialDate,
         partner: initialPartner.name,
-        outWarehouse: nextOutWH,
+        outWarehouse: mainWH,
         inWarehouse: staffWH,
         manager: nextMgr,
         itemsText: '',
@@ -153,7 +154,7 @@ const SalesOrder = ({
       });
       setStep('order');
     }
-  }, [editingOrder, initialPartner, selectedDate]);
+  }, [editingOrder, initialPartner, selectedDate, mainWH, staffWH]);
 
   const [isItemSearchOpen, setIsItemSearchOpen] = useState(false);
   const searchRef = useRef(null);
@@ -292,13 +293,15 @@ const SalesOrder = ({
             tax: itemTax,
             total: itemTotal,
             raw: token,
-            category: product.category || '기타'
+            category: product.category || '기타',
+            outWarehouse: orderData.outWarehouse || mainWH,
+            inWarehouse: orderData.inWarehouse || staffWH
           });
         }
       }
     });
     return items;
-  }, [orderData.itemsText, products, itemPrices, specialPrices, orderData.partner, partners]);
+  }, [orderData.itemsText, orderData.outWarehouse, orderData.inWarehouse, mainWH, staffWH, products, itemPrices, specialPrices, orderData.partner, partners]);
 
   const autoSaveSpecialPrice = async (targetPartner, targetProduct, newPrice, sourceName = '간편수주') => {
     if (!targetPartner || !targetProduct) return;
@@ -434,6 +437,7 @@ const SalesOrder = ({
       ...prev,
       id: Date.now(),
       partner: '',
+      outWarehouse: mainWH,
       itemsText: '',
       memo: ''
     }));
@@ -456,11 +460,19 @@ const SalesOrder = ({
       return;
     }
 
+    const selectedOut = orderData.outWarehouse || mainWH;
+    const targetIn = orderData.inWarehouse || staffWH;
+    const skipTransfer = !shouldTransferStockOnLoad(selectedOut, targetIn, warehouses);
+
     onTransferToInvoice({
       ...orderData,
-      warehouse: orderData.outWarehouse,
+      warehouse: targetIn,
       orderId: orderData.id,
       salesOrderId: orderData.id,
+      outWarehouse: skipTransfer ? targetIn : selectedOut,
+      inWarehouse: targetIn,
+      skipAutoTransfer: skipTransfer,
+      autoTransferFrom: skipTransfer ? null : selectedOut,
       items: parsedItems,
       receivedAmount: 0,
       payments: { cash: 0, account: 0, card: 0, bill: 0 },
@@ -521,6 +533,39 @@ const SalesOrder = ({
             />
           </div>
 
+          {/* 출고창고 선택 (기본: 메인창고 / 본인창고 선택 시 이동없이 바로 매출차감) */}
+          {(() => {
+            const selectedWh = orderData.outWarehouse || mainWH;
+            const isOwnSelected = isOwnWarehouseSelected({ outWarehouse: selectedWh, ownWarehouse: staffWH, warehouses });
+            const isChanged = !isMainWarehouse(selectedWh, warehouses) && !isOwnSelected;
+            const whOptions = getWarehouseSelectOptions({ warehouses, ownWarehouse: staffWH, currentValue: selectedWh });
+            return (
+              <select
+                value={selectedWh}
+                onChange={(e) => setOrderData(prev => ({ ...prev, outWarehouse: e.target.value }))}
+                title={isOwnSelected ? '본인창고 선택됨: 창고이동 없이 매출 시 본인창고 재고에서 차감됩니다.' : '출고할 창고를 선택하세요 (기본: 메인창고)'}
+                style={{
+                  height: '36px',
+                  maxWidth: '112px',
+                  padding: '0 6px',
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  borderRadius: '6px',
+                  border: isOwnSelected ? '1.5px solid #10b981' : (isChanged ? '1.5px solid #f59e0b' : '1px solid #cbd5e1'),
+                  backgroundColor: isOwnSelected ? '#ecfdf5' : (isChanged ? '#fffbeb' : '#f8fafc'),
+                  color: isOwnSelected ? '#047857' : (isChanged ? '#b45309' : '#0f172a'),
+                  outline: 'none',
+                  cursor: 'pointer',
+                  flexShrink: 0
+                }}
+              >
+                {whOptions.map(opt => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            );
+          })()}
+
           {/* [ 가리기/펼치기 버튼 ] (거래처명 검색란 오른쪽에 작은 화살표로 날짜와 담당자 토글) */}
           <button
             type="button"
@@ -554,6 +599,7 @@ const SalesOrder = ({
                 ...prev,
                 id: Date.now(),
                 partner: '',
+                outWarehouse: mainWH,
                 itemsText: '',
                 memo: ''
               }));
@@ -678,7 +724,7 @@ const SalesOrder = ({
                   setOrderData(prev => ({
                     ...prev,
                     manager: nextMgr,
-                    outWarehouse: nextOutWH || prev.outWarehouse,
+                    outWarehouse: prev.outWarehouse || mainWH,
                     inWarehouse: nextInWH || prev.inWarehouse
                   }));
                 }} 

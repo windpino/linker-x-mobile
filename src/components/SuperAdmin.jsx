@@ -12,6 +12,8 @@ import {
   DollarSign, UploadCloud, UserPlus, UserCheck, ChevronUp, Database, ArrowRight
 } from 'lucide-react';
 import SuperAdminDashboard from './SuperAdminDashboard';
+import DelegatedStaffInvite from './DelegatedStaffInvite';
+import FirestoreCleanupPanel from './FirestoreCleanupPanel';
 import ScheduleTypeManagement from './ScheduleTypeManagement';
 import ChatAssistant from './ChatAssistant';
 import PwaInstallPrompt from './PwaInstallPrompt';
@@ -86,6 +88,7 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
   const [roleModalStaff, setRoleModalStaff] = useState(null);
   const [selectedNewRole, setSelectedNewRole] = useState('support');
   const [roleUpdating, setRoleUpdating] = useState(false);
+  const [delegatedInviteCompany, setDelegatedInviteCompany] = useState(null);
 
   useEffect(() => {
     const unsub = onSnapshot(collection(db, 'platformStaff'), (snap) => {
@@ -285,19 +288,38 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
   };
 
   useEffect(() => {
+    const loadLocalCompaniesFallback = () => {
+      try {
+        if (localStorage.getItem('system_clean_initialized') === 'true') return [];
+        const deletedCompanies = JSON.parse(localStorage.getItem('deleted_company_ids') || '[]');
+        const stored = JSON.parse(localStorage.getItem('dev_companies') || '[]');
+        if (Array.isArray(stored) && stored.length > 0) {
+          return stored.filter(c => !deletedCompanies.includes(c.id));
+        }
+      } catch {}
+      return [];
+    };
+
     const unsubCompanies = onSnapshot(collection(db, 'companies'), (snapshot) => {
       const deletedCompanies = JSON.parse(localStorage.getItem('deleted_company_ids') || '[]');
-      setCompanies(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })).filter(c => !deletedCompanies.includes(c.id)));
+      if (!snapshot.empty) {
+        setCompanies(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })).filter(c => !deletedCompanies.includes(c.id)));
+      } else {
+        setCompanies(loadLocalCompaniesFallback());
+      }
+    }, (err) => {
+      console.warn('[SuperAdmin Mobile] 회원사 오프라인/권한 오류, 로컬 저장소 대체 로드:', err?.message || err);
+      setCompanies(loadLocalCompaniesFallback());
     });
     const unsubCs = onSnapshot(query(collection(db, 'cs_history'), orderBy('createdAt', 'desc')), (snapshot) => {
       setCsHistory(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-    });
+    }, (err) => console.warn('[SuperAdmin Mobile] cs_history listener warning:', err?.message || err));
     const unsubNotices = onSnapshot(query(collection(db, 'system_notices'), orderBy('createdAt', 'desc')), (snapshot) => {
       setNotices(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-    });
+    }, (err) => console.warn('[SuperAdmin Mobile] system_notices listener warning:', err?.message || err));
     const unsubSchedules = onSnapshot(query(collection(db, 'master_schedules'), orderBy('date', 'asc')), (snapshot) => {
       setMasterSchedules(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-    });
+    }, (err) => console.warn('[SuperAdmin Mobile] master_schedules listener warning:', err?.message || err));
     const unsubCategories = onSnapshot(doc(db, 'settings', 'agencyCategories'), (docSnap) => {
       if (docSnap.exists()) {
         setAgencyCategories(docSnap.data().categories || []);
@@ -1305,6 +1327,23 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
             </div>
           </button>
 
+          {/* 10-5. DB 잔여 데이터 정리 & 로그 TTL */}
+          <button
+            onClick={() => handleSelectNav('db_cleanup')}
+            style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+              padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
+              backgroundColor: activeTab === 'db_cleanup' ? '#1d4ed8' : 'transparent',
+              color: activeTab === 'db_cleanup' ? '#ffffff' : '#94a3b8',
+              fontWeight: activeTab === 'db_cleanup' ? 700 : 600, fontSize: '0.84rem'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <Database size={17} color={activeTab === 'db_cleanup' ? '#ffffff' : '#38bdf8'} />
+              <span>DB 정리 · 로그 TTL</span>
+            </div>
+          </button>
+
           {/* 11. 설정 */}
           <button
             onClick={() => handleSelectNav('settings')}
@@ -1482,6 +1521,7 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
                 {activeTab === 'cs' && '고객 지원 및 상담 내역'}
                 {activeTab === 'notices' && '시스템 공지 사항'}
                 {activeTab === 'linkerx_home' && '홈페이지 회원사 가입 & 상담 센터'}
+                {activeTab === 'db_cleanup' && 'DB 잔여 데이터 정리 & 로그 자동 만료(TTL)'}
                 {activeTab === 'settings' && '시스템 환경설정'}
               </h1>
 
@@ -1727,7 +1767,7 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
             </div>
           )}
           {activeTab === 'agencies' && (
-            <div style={{ backgroundColor: 'white', borderRadius: '16px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', overflow: 'hidden' }}>
+            <div style={{ backgroundColor: 'white', borderRadius: '16px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
                   <tr style={{ textAlign: 'left', backgroundColor: '#f8fafc', borderBottom: '2px solid #f1f5f9' }}>
@@ -1802,6 +1842,27 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
                               title="사용자 뷰 접속"
                             >
                               <ExternalLink size={14} color="#3b82f6" /> 사용자 뷰
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDelegatedInviteCompany(c)}
+                              title="회원사 직원 초대"
+                              style={{
+                                padding: '6px 12px',
+                                border: '1px solid #bfdbfe',
+                                color: '#1d4ed8',
+                                backgroundColor: '#eff6ff',
+                                borderRadius: '8px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                fontSize: '0.8rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap'
+                              }}
+                            >
+                              <UserPlus size={14} color="#2563eb" /> 직원 초대
                             </button>
                             <button 
                               onClick={() => { 
@@ -2818,6 +2879,10 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
             </div>
           )}
 
+          {activeTab === 'db_cleanup' && (
+            <FirestoreCleanupPanel />
+          )}
+
           {activeTab === 'settings' && (
             <div style={{ flex: 1, padding: '32px 40px', overflowY: 'auto' }}>
               <div style={{ maxWidth: '920px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '24px' }}>
@@ -3444,6 +3509,14 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
           scheduleTypes={masterScheduleTypes}
           onUpdateTypes={setMasterScheduleTypes}
           isMaster={true}
+        />
+      )}
+
+      {delegatedInviteCompany && (
+        <DelegatedStaffInvite
+          key={delegatedInviteCompany.id}
+          company={delegatedInviteCompany}
+          onClose={() => setDelegatedInviteCompany(null)}
         />
       )}
 

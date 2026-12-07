@@ -268,7 +268,7 @@ export async function syncUserWorkspacesFromFirestore(currentUser, deletedIds = 
 
     for (const comp of queryResults) {
       const cid = comp.id;
-      if (!cid || comp.status === 'deleted' || deletedSet.has(cid)) continue;
+      if (!cid || cid === 'linker_x_hq' || comp.status === 'deleted' || deletedSet.has(cid)) continue;
       if (cid === 'no1dmkr' && cleanEmail !== 'windpino@naver.com') continue;
       if (comp.ownerUid && comp.ownerUid !== uid) continue;
 

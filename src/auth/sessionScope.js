@@ -26,7 +26,7 @@ function listStorageKeys() {
   return Array.from(keys);
 }
 
-export function purgeTenantLocalCaches(keepCompanyId = null) {
+export function purgeTenantLocalCaches(keepCompanyId = null, revokedCompanyId = null) {
   if (typeof localStorage === 'undefined') return;
   for (const key of listStorageKeys()) {
     if (UNSCOPED_TENANT_KEYS.has(key)) {
@@ -34,6 +34,24 @@ export function purgeTenantLocalCaches(keepCompanyId = null) {
       continue;
     }
     if (key.endsWith('_default') || key.endsWith('_default_company')) {
+      localStorage.removeItem(key);
+      continue;
+    }
+    if (
+      revokedCompanyId &&
+      !key.startsWith('firebase:') &&
+      !PRESERVED_GLOBAL_KEYS.has(key) &&
+      key.includes(revokedCompanyId)
+    ) {
+      localStorage.removeItem(key);
+      continue;
+    }
+    if (
+      !keepCompanyId &&
+      !key.startsWith('firebase:') &&
+      !key.startsWith('dev_') &&
+      !PRESERVED_GLOBAL_KEYS.has(key)
+    ) {
       localStorage.removeItem(key);
       continue;
     }
@@ -52,7 +70,7 @@ export function clearSessionScope(options = {}) {
     try {
       localStorage.removeItem('authCacheOwner');
     } catch {}
-    purgeTenantLocalCaches(null);
+    purgeTenantLocalCaches(null, options?.revokedCompanyId || null);
     clearAllIdbBundles().catch(() => {});
   }
 }
