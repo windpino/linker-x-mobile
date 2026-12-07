@@ -13,6 +13,8 @@ import { doc, setDoc } from 'firebase/firestore';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 import { getMobileSettings } from '../utils/mobileSettings';
 import { printMobileReceipt } from '../utils/receiptPrinter';
+import { buildSalesInvoiceReceiptData } from '../utils/thermalPrinter/escposRaster';
+import { printReceiptData, classifyPrinterError } from '../utils/thermalPrinter/bluetoothPrinter';
 
 const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInvoices = [], editingInvoice = null, onOpenLedger, onDeleteInvoice, onPrintTaxInvoice, zIndex, selectedDate, currentUser, warehouses = [], specialPrices = [], setSpecialPrices, inventory = [], warnNoStock = true, saveMode = 'auto', themeColor: propThemeColor }) => {
   const [showReceiptModal, setShowReceiptModal] = useState(false);
@@ -24,11 +26,22 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
       return true;
     }
   });
+  const [defaultReceiptPrinter, setDefaultReceiptPrinter] = useState(() => {
+    try {
+      return getMobileSettings().defaultReceiptPrinter || null;
+    } catch {
+      return null;
+    }
+  });
+  const [btPrintState, setBtPrintState] = useState({ status: 'idle', title: '', message: '', code: '', bytesSent: 0 });
 
   useEffect(() => {
     const handleSettingsChange = (e) => {
       if (e.detail && typeof e.detail.showReceiptSignature !== 'undefined') {
         setShowReceiptSignature(e.detail.showReceiptSignature !== false);
+      }
+      if (e.detail && typeof e.detail.defaultReceiptPrinter !== 'undefined') {
+        setDefaultReceiptPrinter(e.detail.defaultReceiptPrinter || null);
       }
     };
     window.addEventListener('linkerx_mobile_settings_changed', handleSettingsChange);
@@ -152,10 +165,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
       const matchedStaff = (staffList || []).find(s => s.name === editingMgr);
       const staffWH = matchedStaff?.warehouse;
       let initialWH = editingInvoice.warehouse || editingInvoice.outWarehouse || '';
-      if (isMainWarehouse(staffWH, warehouses) || isMainWarehouse(initialWH, warehouses)) {
+      if (isMainWarehouse(initialWH, warehouses)) {
         initialWH = mainWH;
       } else if (!initialWH) {
-        initialWH = userWH;
+        initialWH = isMainWarehouse(staffWH, warehouses) ? mainWH : userWH;
       }
       const rawItems = editingInvoice.items;
       const safeItems = Array.isArray(rawItems) ? rawItems : (rawItems && typeof rawItems === 'object' ? Object.values(rawItems) : []);
@@ -2227,28 +2240,70 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <button
-                    onClick={() => {
-                      window.print();
+                    disabled={btPrintState.status === 'printing'}
+                    onClick={async () => {
+                      if (!defaultReceiptPrinter) {
+                        window.print();
+                        return;
+                      }
+                      const partnerObj = (partners || []).find(p => p.name === invoiceData.partner || String(p.id) === String(invoiceData.partnerId)) || {};
+                      setBtPrintState({
+                        status: 'printing',
+                        title: '블루투스 프린터 전송 중',
+                        message: `저장된 프린터(${defaultReceiptPrinter.name})에 연결하여 58mm 전표 데이터를 보내고 있습니다...`,
+                        code: '',
+                        bytesSent: 0
+                      });
+                      try {
+                        const receiptPayload = buildSalesInvoiceReceiptData({
+                          invoiceData,
+                          companyInfo,
+                          partnerObj,
+                          previousBalance,
+                          finalBalance,
+                          showReceiptSignature
+                        });
+                        const res = await printReceiptData(receiptPayload, defaultReceiptPrinter);
+                        setBtPrintState({
+                          status: 'transmitted',
+                          title: '프린터로 데이터 전송 완료',
+                          message: `${res.printerName}로 인쇄 데이터(${res.bytesSent.toLocaleString()} bytes)를 전송했습니다. 실제 종이에 출력되었는지 확인해 주세요.`,
+                          code: '',
+                          bytesSent: res.bytesSent
+                        });
+                      } catch (err) {
+                        const classified = classifyPrinterError(err);
+                        setBtPrintState({
+                          status: 'error',
+                          title: classified.title,
+                          message: classified.message,
+                          code: classified.code,
+                          bytesSent: 0
+                        });
+                      }
                     }}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       gap: '5px',
-                      backgroundColor: '#0284c7',
+                      backgroundColor: btPrintState.status === 'printing' ? '#64748b' : '#0284c7',
                       color: '#ffffff',
                       border: 'none',
                       padding: '6px 12px',
                       borderRadius: '6px',
                       fontWeight: 700,
                       fontSize: '13px',
-                      cursor: 'pointer'
+                      cursor: btPrintState.status === 'printing' ? 'wait' : 'pointer'
                     }}
                   >
                     <Printer size={15} />
-                    <span>프린터 출력</span>
+                    <span>{btPrintState.status === 'printing' ? '전송 중...' : (defaultReceiptPrinter ? '58mm 인쇄' : '프린터 출력')}</span>
                   </button>
                   <button
-                    onClick={() => setShowReceiptModal(false)}
+                    onClick={() => {
+                      setBtPrintState({ status: 'idle', title: '', message: '', code: '', bytesSent: 0 });
+                      setShowReceiptModal(false);
+                    }}
                     style={{
                       background: 'none',
                       border: 'none',
@@ -2263,6 +2318,33 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     <X size={20} />
                   </button>
                 </div>
+              </div>
+
+              {/* 블루투스 58mm 인쇄 상태/오류 배너 (인쇄 시 숨김) */}
+              <div className="receipt-modal-no-print" style={{ padding: '6px 14px 0 14px' }}>
+                {!defaultReceiptPrinter ? (
+                  <div style={{ fontSize: '11.5px', color: '#475569', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '6px 10px' }}>
+                    58mm 블루투스 직접 출력: <strong>[모바일 환경설정 → 전표 프린터]</strong>에서 기본 프린터를 저장하면 바로 출력됩니다.
+                  </div>
+                ) : btPrintState.status === 'idle' ? (
+                  <div style={{ fontSize: '11.5px', color: '#15803d', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', padding: '6px 10px' }}>
+                    기본 전표 프린터 연결 대상: <strong>{defaultReceiptPrinter.name}</strong> (58mm 한글 래스터)
+                  </div>
+                ) : btPrintState.status === 'printing' ? (
+                  <div style={{ fontSize: '12px', color: '#1d4ed8', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '6px', padding: '8px 10px', fontWeight: 700 }}>
+                    {btPrintState.message}
+                  </div>
+                ) : btPrintState.status === 'transmitted' ? (
+                  <div style={{ fontSize: '12px', color: '#1d4ed8', backgroundColor: '#eff6ff', border: '1px solid #93c5fd', borderRadius: '6px', padding: '8px 10px' }}>
+                    <div style={{ fontWeight: 800 }}>✓ {btPrintState.title}</div>
+                    <div style={{ marginTop: '2px', color: '#334155' }}>{btPrintState.message}</div>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '12px', color: '#991b1b', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '6px', padding: '8px 10px' }}>
+                    <div style={{ fontWeight: 800 }}>⚠ [{btPrintState.code}] {btPrintState.title}</div>
+                    <div style={{ marginTop: '2px', color: '#b91c1c' }}>{btPrintState.message}</div>
+                  </div>
+                )}
               </div>
 
               {/* 영수증 본문 (스크롤 가능 / 인쇄 영역) */}
@@ -2468,28 +2550,95 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
               {/* 하단 툴바 (인쇄 시 숨김) */}
               <div className="receipt-modal-footer receipt-modal-no-print">
                 <button
-                  onClick={() => window.print()}
+                  disabled={btPrintState.status === 'printing'}
+                  onClick={async () => {
+                    if (!defaultReceiptPrinter) {
+                      window.print();
+                      return;
+                    }
+                    const partnerObj = (partners || []).find(p => p.name === invoiceData.partner || String(p.id) === String(invoiceData.partnerId)) || {};
+                    setBtPrintState({
+                      status: 'printing',
+                      title: '블루투스 프린터 전송 중',
+                      message: `저장된 프린터(${defaultReceiptPrinter.name})에 연결하여 58mm 전표 데이터를 보내고 있습니다...`,
+                      code: '',
+                      bytesSent: 0
+                    });
+                    try {
+                      const receiptPayload = buildSalesInvoiceReceiptData({
+                        invoiceData,
+                        companyInfo,
+                        partnerObj,
+                        previousBalance,
+                        finalBalance,
+                        showReceiptSignature
+                      });
+                      const res = await printReceiptData(receiptPayload, defaultReceiptPrinter);
+                      setBtPrintState({
+                        status: 'transmitted',
+                        title: '프린터로 데이터 전송 완료',
+                        message: `${res.printerName}로 인쇄 데이터(${res.bytesSent.toLocaleString()} bytes)를 전송했습니다. 실제 종이에 출력되었는지 확인해 주세요.`,
+                        code: '',
+                        bytesSent: res.bytesSent
+                      });
+                    } catch (err) {
+                      const classified = classifyPrinterError(err);
+                      setBtPrintState({
+                        status: 'error',
+                        title: classified.title,
+                        message: classified.message,
+                        code: classified.code,
+                        bytesSent: 0
+                      });
+                    }
+                  }}
                   style={{
                     flex: 2,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: '6px',
-                    backgroundColor: '#0284c7',
+                    backgroundColor: btPrintState.status === 'printing' ? '#64748b' : '#0284c7',
                     color: '#ffffff',
                     border: 'none',
                     padding: '11px',
                     borderRadius: '8px',
                     fontWeight: 700,
                     fontSize: '14px',
-                    cursor: 'pointer'
+                    cursor: btPrintState.status === 'printing' ? 'wait' : 'pointer'
                   }}
                 >
                   <Printer size={18} />
-                  <span>🖨️ 영수증 인쇄 (프린터 출력)</span>
+                  <span>
+                    {btPrintState.status === 'printing'
+                      ? '프린터 전송 중...'
+                      : (defaultReceiptPrinter ? `58mm 인쇄 (${defaultReceiptPrinter.name})` : '영수증 인쇄 (프린터 출력)')}
+                  </span>
                 </button>
+                {defaultReceiptPrinter && (
+                  <button
+                    onClick={() => window.print()}
+                    style={{
+                      flex: 0.9,
+                      backgroundColor: '#e2e8f0',
+                      color: '#334155',
+                      border: 'none',
+                      padding: '11px 8px',
+                      borderRadius: '8px',
+                      fontWeight: 700,
+                      fontSize: '12.5px',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    브라우저 인쇄
+                  </button>
+                )}
                 <button
-                  onClick={() => setShowReceiptModal(false)}
+                  onClick={() => {
+                    setBtPrintState({ status: 'idle', title: '', message: '', code: '', bytesSent: 0 });
+                    setShowReceiptModal(false);
+                  }}
                   style={{
                     flex: 1,
                     backgroundColor: '#64748b',

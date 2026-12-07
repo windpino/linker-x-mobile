@@ -12,7 +12,8 @@ export const DEFAULT_MOBILE_SETTINGS = {
   fontScale: 100,               // 모바일 글자 가독성 배율 (%: 95, 100, 105, 110, 115)
   showMenuIcons: true,          // 드로어 및 퀵메뉴 아이콘(이모지) 표시
   enableCompactMode: false,     // 모바일 고밀도 간편 모드
-  showReceiptSignature: true    // 거래명세표(전표) 영수증 인수자 서명란 표시
+  showReceiptSignature: true,   // 거래명세표(전표) 영수증 인수자 서명란 표시
+  defaultReceiptPrinter: null   // 이 기기에 저장된 기본 58mm 블루투스 전표 프린터
 };
 
 const STORAGE_KEY = 'linkerx_mobile_standalone_settings';
