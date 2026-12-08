@@ -70,7 +70,6 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
   const isRepAdmin = Boolean(
     isInitialRep ||
     Boolean(formData.isCompanyAdmin) ||
-    (!isCloning && isEditing && isRepUser(initialData)) ||
     (formData?.userId && (
       String(formData.userId).trim().toLowerCase() === 'admin' ||
       (currentUser?.companyId && String(formData.userId).trim().toLowerCase() === String(currentUser.companyId).trim().toLowerCase())
@@ -340,7 +339,7 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
           return;
         }
         const { _docId, ...cleanForm } = formData;
-        await onSave(withoutSecrets({
+        const saved = await onSave(withoutSecrets({
           ...cleanForm, 
           jobTitle: resolvedJobTitle,
           role: isRepAdmin ? 'admin' : 'staff',
@@ -356,7 +355,7 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
           permissions: enrichedPermissions,
           id: Date.now() 
         }), true);
-        onClose();
+        if (saved !== false) onClose();
       } else {
         const payload = {
           ...formData,
@@ -379,8 +378,8 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
           password: formData.password || initialData?.password || '',
           permissions: enrichedPermissions
         };
-        await onSave(withoutSecrets(payload), false);
-        onClose();
+        const saved = await onSave(withoutSecrets(payload), false);
+        if (saved !== false) onClose();
       }
     } else {
       onClose();

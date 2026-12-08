@@ -9,22 +9,27 @@ export const collectionPolicy = {
 };
 export function hasCapability(m,keys){return m?.status==='active' && (m.role==='tenant_admin'||m.role==='admin'||m.authRole==='tenant_admin'||m.isCompanyAdmin===true||m.isMasterAdmin===true||(m.role==='tenant_staff'&&keys.some(k=>m.permissions?.[k]===true)));}
 export function canReadCollection(m,col){
- if(m?.status==='active' && (m.role==='tenant_admin'||m.role==='admin'||m.authRole==='tenant_admin'||m.isCompanyAdmin===true||m.isMasterAdmin===true)) return true;
+ if(m?.status==='active' && (m.role==='tenant_admin'||m.role==='admin'||m.authRole==='tenant_admin'||m.isCompanyAdmin===true||m.isMasterAdmin===true||(m.isPlatformAdmin===true&&m.isPlatformSupportMode===true))) return true;
  if(['staffList','partners'].includes(col))return hasCapability(m,['orders','loading','delivery','invoices','catalog']);
  return !!collectionPolicy[col]&&hasCapability(m,collectionPolicy[col]);
 }
 export function canWriteCollection(m,col){
- if(m?.status==='active' && (m.role==='tenant_admin'||m.role==='admin'||m.authRole==='tenant_admin'||m.isCompanyAdmin===true||m.isMasterAdmin===true)) return true;
+ if(m?.status==='active' && (m.role==='tenant_admin'||m.role==='admin'||m.authRole==='tenant_admin'||m.isCompanyAdmin===true||m.isMasterAdmin===true||(m.isPlatformAdmin===true&&m.isPlatformSupportMode===true))) return true;
  if(['staffList','partners'].includes(col))return m?.status==='active'&&m.role==='tenant_admin';
  const writeMap={products:['catalog'],categories:['catalog'],warehouses:['catalog'],vehicles:['catalog'],vehicleLogs:['loading','delivery'],salesInvoices:['invoices'],purchaseInvoices:['invoices'],accounts:['invoices'],expenses:['invoices'],specialPrices:['invoices'],actionLogs:['orders','loading','delivery','invoices','inventory']};
  return !!collectionPolicy[col]&&hasCapability(m,writeMap[col]||collectionPolicy[col].filter(k=>k!=='reports'));
 }
 const secrets=/password|passwd|^pwd$|token|credential|api.?key|secret|authUid|permissions|^role$|isPlatform|isCompanyAdmin|allowAllEditDelete|allowSpecialPriceSave/i;
 export function publicBusiness(value){
- if(Array.isArray(value))return value.map(publicBusiness);
+ if(Array.isArray(value))return value.filter(v=>v!==undefined).map(publicBusiness);
  if(value && typeof value==='object'){
   if(typeof value.toDate==='function')return value.toDate().toISOString();
-  return Object.fromEntries(Object.entries(value).filter(([k])=>!secrets.test(k)).map(([k,v])=>[k,publicBusiness(v)]));
+  return Object.fromEntries(
+   Object.entries(value)
+    .filter(([k,v])=>!secrets.test(k)&&v!==undefined)
+    .map(([k,v])=>[k,publicBusiness(v)])
+    .filter(([,v])=>v!==undefined)
+  );
  }
  return value;
 }

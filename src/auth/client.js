@@ -45,6 +45,7 @@ import {
   executeTenantFirestoreWrite,
   executeTenantFirestoreDelete
 } from './firestoreAuthStore.js';
+import { getEffectiveScope } from './sessionScope.js';
 
 const functions = getFunctions(app, 'asia-northeast3');
 if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_USE_EMULATOR === 'true') {
@@ -626,6 +627,18 @@ const SERVER_AUTHORITATIVE_CALLS = new Set([
   'tenantDelete'
 ]);
 const REVOCATION_CHECK_CALLS = new Set(['authSession', 'tenantRead', 'tenantWrite', 'tenantDelete']);
+const NON_REVOCATION_DENIAL_PATTERN = /기존 계정 식별자|해당 번들|회사 상태·권한·구독|설정 변경 권한|허용되지 않은|본인의 대시보드|회사 관리자 권한이 필요합니다|해당 목록|동기화 항목|동기화 권한/;
+
+export function isCompanyAccessRevocationError(name, code = '', msg = '') {
+  if (!REVOCATION_CHECK_CALLS.has(name)) return false;
+  const safeCode = String(code || '');
+  const safeMsg = String(msg || '');
+  if (safeCode.includes('unauthenticated')) return true;
+  if (safeCode.includes('permission-denied') || safeCode.includes('failed-precondition')) {
+    return !NON_REVOCATION_DENIAL_PATTERN.test(safeMsg);
+  }
+  return false;
+}
 const NO_FALLBACK_CALLS = new Set([
   'auditFirestoreData',
   'exportFirestoreCleanupBackup',
@@ -653,8 +666,7 @@ export async function callAuth(name, data) {
       const code = String(err?.code || '');
       const msg = String(err?.message || '');
       if (
-        (code.includes('permission-denied') || code.includes('failed-precondition') || code.includes('unauthenticated')) &&
-        REVOCATION_CHECK_CALLS.has(name) &&
+        isCompanyAccessRevocationError(name, code, msg) &&
         data?.companyId &&
         data.companyId !== 'linker_x_hq' &&
         typeof window !== 'undefined'
@@ -2316,6 +2328,29 @@ export async function callAuth(name, data) {
         await syncUserWorkspacesFromFirestore(currentUser, deletedIds);
         storedMemberships = JSON.parse(localStorage.getItem('dev_memberships') || '{}');
         membership = storedMemberships[`${currentUser.uid}_${cid}`];
+      }
+      if ((!membership || membership.status !== 'active') && !deletedIds.includes(cid)) {
+        const scope = getEffectiveScope();
+        if (
+          scope &&
+          scope.status === 'active' &&
+          String(scope.companyId) === cid &&
+          String(scope.authUid || scope.uid || '') === String(currentUser.uid)
+        ) {
+          const resolvedRole = scope.authRole || (scope.role === 'admin' ? 'tenant_admin' : scope.role);
+          membership = {
+            uid: currentUser.uid,
+            companyId: cid,
+            role: resolvedRole,
+            authRole: resolvedRole,
+            status: 'active',
+            permissions: scope.permissions || {},
+            isCompanyAdmin: scope.isCompanyAdmin === true,
+            isMasterAdmin: scope.isMasterAdmin === true,
+            isPlatformAdmin: scope.isPlatformAdmin === true,
+            isPlatformSupportMode: scope.isPlatformSupportMode === true
+          };
+        }
       }
       if (!membership || membership.status !== 'active' || deletedIds.includes(cid)) {
         const pErr = new Error('해당 회사 데이터에 접근할 권한이 없습니다.');

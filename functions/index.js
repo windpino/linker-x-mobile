@@ -456,10 +456,24 @@ export const updateMembership = onCall(opts,async req=>{
 async function tenantContext(req){
  const account=await identity(req),cid=id(req.data?.companyId);
  const [m,c]=await Promise.all([membershipRef(account.uid,cid).get(),db.doc(`companies/${cid}`).get()]);
- if(!active(m.data())||m.data().companyId!==cid||!active(c.data())||!['tenant_admin','tenant_staff'].includes(m.data().role))throw new HttpsError('permission-denied','승인된 회사 구성원만 접근할 수 있습니다.');
- const profile=await db.doc(`companies/${cid}/staffList/${id(m.data().legacyId)}`).get();
- if(!profile.exists)throw new HttpsError('failed-precondition','연결된 직원 문서가 없습니다.');
- return {uid:account.uid,cid,m:m.data(),company:c.data(),actorName:profile.data().name};
+ const memData=m.data();
+ if(!active(memData)||memData.companyId!==cid||!active(c.data())||!['tenant_admin','tenant_staff'].includes(memData.role))throw new HttpsError('permission-denied','승인된 회사 구성원만 접근할 수 있습니다.');
+ let staffData=null;
+ if(typeof memData.legacyId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(memData.legacyId)){
+  const profile=await db.doc(`companies/${cid}/staffList/${memData.legacyId}`).get();
+  if(profile.exists)staffData=profile.data()||{};
+ }
+ if(!staffData){
+  const q=await db.collection(`companies/${cid}/staffList`).where('linkedUid','==',account.uid).limit(1).get();
+  if(!q.empty)staffData=q.docs[0].data()||{};
+ }
+ if(!staffData){
+  if(memData.role==='tenant_admin'){
+   return {uid:account.uid,cid,m:memData,company:c.data(),actorName:c.data()?.ceo||account.displayName||'관리자',userId:String(memData?.userId||'')};
+  }
+  throw new HttpsError('failed-precondition','연결된 직원 문서가 없습니다.');
+ }
+ return {uid:account.uid,cid,m:memData,company:c.data(),actorName:staffData.name,userId:String(staffData?.userId||memData?.userId||'')};
 }
 function legacyPath(req){
  const parts=String(req.data?.path||'').split('/');

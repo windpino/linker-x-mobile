@@ -7,7 +7,8 @@ import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
 import { db } from '../firebase';
 import { doc, collection, writeBatch } from 'firebase/firestore';
 import { getDoc, getDocs, setDoc, deleteDoc } from '../auth/tenantFirestore';
-import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { saveBundle, setLocalBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
 import StaffAccountLinkModal from './common/StaffAccountLinkModal';
 import HelpTooltip from './common/HelpTooltip';
 import { callAuth } from '../auth/client';
@@ -16,6 +17,8 @@ import {
   isInitialSignupRepresentative,
   isCompanyAdminIdentity,
   mergeSafeCurrentUserAfterStaffEdit,
+  buildSanitizedStaffSavePayload,
+  isStaffSyncFallbackAllowedError,
   FULL_TENANT_ADMIN_PERMISSIONS
 } from '../utils/tenantAdminUtils';
 import './Staff.css';
@@ -74,20 +77,29 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
             if (!match) return item;
             const nextIsRep = Boolean(match.isRepresentative || item?.isRepresentative);
             const nextIsAdmin = Boolean(match.isCompanyAdmin || item?.isCompanyAdmin || nextIsRep);
+            const nextEmail = item?.email || match.email || '';
+            const nextLinkedUid = match.linkedUid ?? item?.linkedUid ?? null;
+            const nextLinkedEmail = match.linkedEmail ?? item?.linkedEmail ?? null;
+            const nextAccountStatus = match.accountStatus ?? item?.accountStatus ?? (nextLinkedUid ? 'linked' : 'unlinked');
+            const nextMembershipStatus = match.membershipStatus ?? item?.membershipStatus;
+            const nextResigned = match.resigned === true;
+            const nextRole = match.role || item?.role || (nextIsAdmin ? 'admin' : 'staff');
+            const nextAuthRole = match.authRole || item?.authRole || (nextIsAdmin ? 'tenant_admin' : 'tenant_staff');
+            const nextJobTitle = nextIsRep ? (match.jobTitle || item?.jobTitle || '대표') : (item?.jobTitle || match.jobTitle || '사원');
             return {
               ...item,
-              email: item?.email || match.email || '',
-              linkedUid: match.linkedUid ?? item?.linkedUid ?? null,
-              linkedEmail: match.linkedEmail ?? item?.linkedEmail ?? null,
-              accountStatus: match.accountStatus ?? item?.accountStatus,
-              membershipStatus: match.membershipStatus ?? item?.membershipStatus,
-              resigned: match.resigned === true,
-              role: match.role || item?.role,
-              authRole: match.authRole || item?.authRole,
+              email: nextEmail,
+              linkedUid: nextLinkedUid,
+              linkedEmail: nextLinkedEmail,
+              accountStatus: nextAccountStatus,
+              ...(nextMembershipStatus !== undefined ? { membershipStatus: nextMembershipStatus } : {}),
+              resigned: nextResigned,
+              role: nextRole,
+              authRole: nextAuthRole,
               isRepresentative: nextIsRep,
               isCompanyAdmin: nextIsAdmin,
               isMasterAdmin: Boolean(match.isMasterAdmin || item?.isMasterAdmin || nextIsRep),
-              jobTitle: nextIsRep ? (match.jobTitle || item?.jobTitle || '대표') : (item?.jobTitle || match.jobTitle)
+              jobTitle: nextJobTitle
             };
           });
           const { list: normalized } = normalizeStaffWithRepresentative(mapped, fetchedCompanyInfo, currentUser);
@@ -212,25 +224,10 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
   };
 
   const hasWritePermission = () => {
-    if (!currentUser) return true;
-    if (
-      currentUser.role === 'super_admin' || 
-      currentUser.role === 'admin' || 
-      currentUser.role === 'company' ||
-      currentUser.role === 'owner' ||
-      currentUser.isCompanyAdmin ||
-      currentUser.userId === 'admin' ||
-      (currentUser.companyId && currentUser.userId && String(currentUser.userId).trim().toLowerCase() === String(currentUser.companyId).trim().toLowerCase()) ||
-      currentUser.jobTitle === '관리자' ||
-      currentUser.jobTitle === '대표' ||
-      currentUser.jobTitle === '대표이사' ||
-      currentUser.allowAllEditDelete === true ||
-      currentUser.permissions?.ALL === true ||
-      currentUser.permissions?.['직원관리'] === true ||
-      currentUser.permissions?.staff === true ||
-      (Array.isArray(currentUser.permissions) && (currentUser.permissions.includes('직원관리') || currentUser.permissions.includes('staff')))
-    ) return true;
-    return true; // 직원관리 메뉴 진입자는 상위 권한 정책에 따라 작업 가능
+    return (
+      isCompanyAdminIdentity(currentUser, companyInfo) ||
+      (Boolean(currentUser?.isPlatformAdmin) && Boolean(currentUser?.isPlatformSupportMode))
+    );
   };
 
   const [isRegistrationOpen, setIsRegistrationOpen] = useState(false);
@@ -336,33 +333,26 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
   const handleSaveStaff = async (staffData, isCloning = false) => {
     if (!hasWritePermission()) {
       alert('마스터 데이터의 수정/삭제 권한이 없습니다.');
-      return;
+      return false;
     }
     try {
       const companyId = currentUser?.companyId;
       if (!companyId) {
         alert('회사 정보를 확인할 수 없습니다. 다시 로그인해 주세요.');
-        return;
+        return false;
       }
-      const trimmedUserId = staffData.userId ? String(staffData.userId).trim() : '';
+      if (!canWriteBundle(companyId, 'staffList')) {
+        alert('마스터 데이터의 수정/삭제 권한이 없습니다.');
+        return false;
+      }
       const isNewStaff = isCloning || !editingStaff;
-      
-      const targetDocId = (!isNewStaff && editingStaff?._docId)
-        ? editingStaff._docId
-        : (trimmedUserId 
-            ? `${companyId}_${trimmedUserId}` 
-            : `${companyId}_staff_${Date.now()}`);
-      
-      const finalData = {
-        ...(isNewStaff ? {} : (editingStaff || {})),
-        ...staffData,
-        userId: trimmedUserId,
-        password: staffData.password || editingStaff?.password || '',
-        id: isNewStaff ? (staffData.id || Date.now()) : (editingStaff?.id || staffData.id || Date.now()),
-        _docId: targetDocId,
+      const { finalData, targetDocId, trimmedUserId } = buildSanitizedStaffSavePayload(
         companyId,
-        updatedAt: new Date().toISOString()
-      };
+        editingStaff,
+        staffData,
+        isNewStaff,
+        withoutSecrets
+      );
 
       // 1. Direct Firestore subcollection document write (for login lookup)
       try {
@@ -371,28 +361,6 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
           setDoc(staffDocRef, withoutSecrets(finalData), { merge: true }),
           new Promise(r => setTimeout(r, 1500))
         ]);
-
-        // Clean up old documents if document ID or userId changed
-        const docIdsToDelete = new Set();
-        if (!isNewStaff && editingStaff?._docId && editingStaff._docId !== targetDocId) {
-          docIdsToDelete.add(editingStaff._docId);
-        }
-        if (!isNewStaff && editingStaff?.id && String(editingStaff.id) !== targetDocId && !String(editingStaff.id).includes('_')) {
-          docIdsToDelete.add(String(editingStaff.id));
-        }
-        if (!isNewStaff && editingStaff?.userId && `${companyId}_${editingStaff.userId}` !== targetDocId) {
-          docIdsToDelete.add(`${companyId}_${editingStaff.userId}`);
-        }
-        for (const oldDocId of docIdsToDelete) {
-          try {
-            await Promise.race([
-              deleteDoc(doc(db, 'companies', companyId, 'staffList', oldDocId)),
-              new Promise(r => setTimeout(r, 1000))
-            ]);
-          } catch (e) {
-            console.warn('Old staff doc delete warning:', e);
-          }
-        }
       } catch (staffDocErr) {
         console.warn('Firestore staffList individual doc write warning:', staffDocErr);
       }
@@ -452,15 +420,21 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
 
       const currentList = filterBundleListForCompany(companyId, 'staffList', staffList || []);
       const filtered = isNewStaff ? currentList : currentList.filter(s => !isSameStaff(s));
-      const nextStaffList = filterBundleListForCompany(companyId, 'staffList', [...filtered, finalData]);
+      const safeNextStaffList = withoutSecrets(filterBundleListForCompany(companyId, 'staffList', [...filtered, finalData]));
 
-      if (setStaffList) setStaffList(withoutSecrets(nextStaffList));
-      await saveBundle(companyId, 'staffList', nextStaffList);
-      localStorage.setItem(`staffList_${companyId}`, JSON.stringify(nextStaffList));
+      if (setStaffList) setStaffList(safeNextStaffList);
+      setLocalBundle(companyId, 'staffList', safeNextStaffList);
+      localStorage.setItem(`staffList_${companyId}`, JSON.stringify(safeNextStaffList));
 
+      const curEmailLow = currentUser?.email ? String(currentUser.email).toLowerCase().trim() : '';
+      const editEmailLow = editingStaff?.email ? String(editingStaff.email).toLowerCase().trim() : '';
+      const finalEmailLow = finalData.email ? String(finalData.email).toLowerCase().trim() : '';
       if (currentUser && (
         (finalData.linkedUid && currentUser.authUid && finalData.linkedUid === currentUser.authUid) ||
+        (editingStaff?.userId && currentUser.userId === String(editingStaff.userId).trim()) ||
         (trimmedUserId && currentUser.userId === trimmedUserId) ||
+        (curEmailLow && ((editEmailLow && editEmailLow === curEmailLow) || (finalEmailLow && finalEmailLow === curEmailLow))) ||
+        (editingStaff?.name && currentUser.name === editingStaff.name) ||
         (finalData.name && currentUser.name === finalData.name) ||
         (editingStaff?.id && String(currentUser.id) === String(editingStaff.id)) ||
         (finalData.id && String(currentUser.id) === String(finalData.id))
@@ -468,6 +442,17 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
         const updatedUser = mergeSafeCurrentUserAfterStaffEdit(currentUser, finalData, companyInfo);
         if (setCurrentUser) setCurrentUser(updatedUser);
         localStorage.setItem('currentUser', JSON.stringify(updatedUser));
+        prepareSessionScope(updatedUser).catch(() => {});
+      }
+
+      try {
+        await saveBundle(companyId, 'staffList', safeNextStaffList);
+      } catch (bundleErr) {
+        if (isStaffSyncFallbackAllowedError(bundleErr)) {
+          console.warn('[StaffManagement] Remote staffList bundle sync deferred (local saved):', bundleErr?.message || bundleErr);
+        } else {
+          throw bundleErr;
+        }
       }
 
       if (!isNewStaff && finalData.linkedUid && finalData.linkedUid !== currentUser?.authUid) {
@@ -491,15 +476,19 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
       }
 
       if (logOperation) {
-        await logOperation({
-          category: isNewStaff ? '등록' : '수정',
-          subCategory: '직원',
-          type: isNewStaff ? '등록' : '수정',
-          title: `직원 ${isNewStaff ? '등록' : '수정'}: ${finalData.name || '직원'}`,
-          detail: `직원명: ${finalData.name || '-'} | 직책: ${finalData.jobTitle || '-'} | 창고: ${finalData.warehouse || '-'} | 아이디: ${finalData.userId || '-'}`,
-          user: currentUser?.name || '관리자',
-          targetId: String(finalData.id || targetDocId)
-        });
+        try {
+          await logOperation({
+            category: isNewStaff ? '등록' : '수정',
+            subCategory: '직원',
+            type: isNewStaff ? '등록' : '수정',
+            title: `직원 ${isNewStaff ? '등록' : '수정'}: ${finalData.name || '직원'}`,
+            detail: `직원명: ${finalData.name || '-'} | 직책: ${finalData.jobTitle || '-'} | 창고: ${finalData.warehouse || '-'} | 아이디: ${finalData.userId || '-'}`,
+            user: currentUser?.name || '관리자',
+            targetId: String(finalData.id || targetDocId)
+          });
+        } catch (logErr) {
+          console.warn('Staff operation log warning:', logErr);
+        }
       }
 
       if (pendingLinkingApplicant) {
@@ -526,9 +515,11 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
       }
       setIsRegistrationOpen(false);
       setEditingStaff(null);
+      return true;
     } catch (err) {
       console.error('Staff save error:', err);
       alert('직원 정보 저장 중 오류가 발생했습니다: ' + (err.message || ''));
+      return false;
     }
   };
 

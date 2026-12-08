@@ -416,3 +416,100 @@ export function mergeSafeCurrentUserAfterStaffEdit(currentUser, savedStaff, comp
     } : {})
   };
 }
+
+export function resolveStaffTargetDocId(companyId, editingStaff = null, staffData = {}, isNewStaff = false) {
+  const cid = String(companyId || '').trim();
+  const trimmedUserId = staffData?.userId ? String(staffData.userId).trim() : '';
+
+  if (!isNewStaff && editingStaff && typeof editingStaff === 'object') {
+    if (typeof editingStaff._docId === 'string' && editingStaff._docId.trim()) {
+      return editingStaff._docId.trim();
+    }
+    if (
+      editingStaff.linkedUid &&
+      String(editingStaff.id || '').trim() &&
+      String(editingStaff.id).trim() === String(editingStaff.linkedUid).trim()
+    ) {
+      return String(editingStaff.linkedUid).trim();
+    }
+    if (typeof editingStaff.id === 'string' && editingStaff.id.trim()) {
+      return editingStaff.id.trim();
+    }
+  }
+
+  return trimmedUserId
+    ? `${cid}_${trimmedUserId}`
+    : `${cid}_staff_${Date.now()}`;
+}
+
+export function buildSanitizedStaffSavePayload(
+  companyId,
+  editingStaff = null,
+  staffData = {},
+  isNewStaff = false,
+  sanitizeFn = null
+) {
+  const cid = String(companyId || '').trim();
+  const trimmedUserId = staffData?.userId ? String(staffData.userId).trim() : '';
+  const targetDocId = resolveStaffTargetDocId(cid, editingStaff, staffData, isNewStaff);
+  const stableId = isNewStaff
+    ? (staffData?.id || Date.now())
+    : (editingStaff?.id ?? staffData?.id ?? Date.now());
+
+  const merged = {
+    ...(isNewStaff ? {} : (editingStaff || {})),
+    ...(staffData || {}),
+    userId: trimmedUserId,
+    id: stableId,
+    _docId: targetDocId,
+    companyId: cid,
+    updatedAt: new Date().toISOString()
+  };
+  delete merged.password;
+
+  const finalData = typeof sanitizeFn === 'function'
+    ? sanitizeFn(merged)
+    : Object.fromEntries(Object.entries(merged).filter(([, val]) => val !== undefined));
+
+  return { finalData, targetDocId, trimmedUserId };
+}
+
+const STAFF_SYNC_POLICY_DENIAL_PATTERN = /해당 번들 쓰기 권한이 없습니다|승인된 회사 구성원만|승인 상태가 변경됐습니다|회사 소속 승인|로그인이 필요합니다|유효한 회사 식별자|마스터 데이터의 수정|해당 회사 데이터에 접근할 권한이 없습니다/;
+
+export function isStaffSyncFallbackAllowedError(err) {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '');
+  const msgLower = msg.toLowerCase();
+
+  if (STAFF_SYNC_POLICY_DENIAL_PATTERN.test(msg)) {
+    return false;
+  }
+
+  if (msgLower.includes('missing or insufficient permissions')) {
+    return true;
+  }
+  if ((code === 'permission-denied' || code === 'firestore/permission-denied') && !/[가-힣]/.test(msg)) {
+    return true;
+  }
+  if (
+    code.includes('unavailable') ||
+    code.includes('not-found') ||
+    code.includes('internal') ||
+    code.includes('deadline-exceeded') ||
+    code.includes('cancelled')
+  ) {
+    return true;
+  }
+  if (
+    msgLower.includes('failed to fetch') ||
+    msgLower.includes('networkerror') ||
+    msgLower.includes('load failed') ||
+    msgLower.includes('cors') ||
+    msg.includes('Firestore 연결이 초기화되지 않았습니다') ||
+    msgLower.includes('unsupported field value')
+  ) {
+    return true;
+  }
+
+  return false;
+}

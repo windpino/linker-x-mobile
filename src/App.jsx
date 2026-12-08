@@ -1,5 +1,5 @@
 import { getDocs, getDoc } from './auth/tenantFirestore';
-import { clearSessionScope } from './auth/sessionScope';
+import { clearSessionScope, prepareSessionScope } from './auth/sessionScope';
 import { signOut } from 'firebase/auth';
 import { reauthenticate, callAuth } from './auth/client';
 import { FULL_TENANT_ADMIN_PERMISSIONS, isCompanyAdminIdentity } from './utils/tenantAdminUtils';
@@ -5175,6 +5175,7 @@ function App({ authSession }) {
           setCurrentUser(prev => {
             const next = { ...(prev || {}), companyId: id, isPlatformSupportMode: true };
             try { localStorage.setItem('currentUser', JSON.stringify(next)); } catch (e) {}
+            prepareSessionScope(next).catch(() => {});
             return next;
           });
           setCurrentView('dashboard');

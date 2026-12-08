@@ -1,9 +1,14 @@
 // Business profiles and caches must never carry reusable authentication secrets.
 const secret = /password|passwd|^pwd$|token|credential|saved.*pw|agencyPassword/i;
 export function withoutSecrets(value) {
-  if (Array.isArray(value)) return value.map(withoutSecrets);
+  if (Array.isArray(value)) return value.filter((v) => v !== undefined).map(withoutSecrets);
   if (value && Object.getPrototypeOf(value) === Object.prototype) {
-    return Object.fromEntries(Object.entries(value).filter(([key]) => !secret.test(key)).map(([key, val]) => [key, withoutSecrets(val)]));
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([key, val]) => !secret.test(key) && val !== undefined)
+        .map(([key, val]) => [key, withoutSecrets(val)])
+        .filter(([, val]) => val !== undefined)
+    );
   }
   return value;
 }

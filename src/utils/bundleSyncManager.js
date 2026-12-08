@@ -1,5 +1,6 @@
 import { canReadBundle, canWriteBundle } from '../auth/sessionScope.js';
 import { getDoc, setDoc, getDocs, deleteDoc } from '../auth/tenantFirestore.js';
+import { withoutSecrets } from '../auth/sanitize.js';
 import { db } from '../firebase.js';
 import { doc, collection, writeBatch } from 'firebase/firestore';
 import { getIdbBundle, setIdbBundle, removeIdbBundle, clearAllIdbBundles } from './idbBundleCache.js';
@@ -430,7 +431,7 @@ export const saveBundle = async (companyId, colName, list) => {
     const cleanList = filterBundleListForCompany(targetId, colName, stamped).map(item => {
       const clean = { ...item, companyId: targetId };
       delete clean._docId;
-      return clean;
+      return withoutSecrets(clean);
     });
 
     const nextVer = Math.max(getLocalVersion(companyId, colName) + 1, Math.floor(Date.now() / 1000));
