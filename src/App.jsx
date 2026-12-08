@@ -1,14 +1,15 @@
 import { getDocs, getDoc } from './auth/tenantFirestore';
 import { clearSessionScope } from './auth/sessionScope';
 import { signOut } from 'firebase/auth';
-import { reauthenticate } from './auth/client';
+import { reauthenticate, callAuth } from './auth/client';
+import { FULL_TENANT_ADMIN_PERMISSIONS, isCompanyAdminIdentity } from './utils/tenantAdminUtils';
 import { canUserViewSchedule, shouldNotifyUserForSchedule } from './utils/scheduleVisibility';
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   AlertTriangle, Package, TrendingUp, ShoppingCart, Users, User, Home, ClipboardList, Star, Settings as SettingsIcon,
   CreditCard, FileInput, FileText, Send, FileOutput, List, BarChart2, Box, DollarSign, Database, UserPlus, Calendar as CalendarIcon, LayoutDashboard,
   CheckCircle2, Info, FileSearch, Percent, History, FileSpreadsheet,
-  Key, Search, MoreVertical, ChevronLeft, ChevronRight, Plus, Menu, LogOut, Warehouse, Trash2, Clock
+  Key, Search, MoreVertical, ChevronLeft, ChevronRight, Plus, Menu, LogOut, Warehouse, Trash2, Clock, Lock, Unlock
 } from 'lucide-react';
 import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, isSameMonth, isSameDay, addDays, addMonths, subMonths } from 'date-fns';
 import { ko } from 'date-fns/locale';
@@ -93,6 +94,17 @@ import { doc, onSnapshot, collection, writeBatch, query, where } from 'firebase/
 import { safeSetDoc as setDoc, safeUpdateDoc as updateDoc, safeDeleteDoc as deleteDoc } from './utils/firestoreSafety';
 import UserSignup from './components/UserSignup';
 import { hasMenuPermission, hasMobileMenuPermission, MOBILE_CORE_MENUS, MENU_ID_TO_PERM } from './utils/menuPermissions';
+import {
+  clampCalendarHeight,
+  clampWidgetRowHeight,
+  resolveDashboardUserId,
+  loadLocalDashboardLayout,
+  saveLocalDashboardLayout,
+  resolveDashboardModeState,
+  buildDashboardConfigSnapshot,
+  buildLockedDashboardSnapshot,
+  mergeDashboardLayoutBundles
+} from './utils/dashboardLayoutUtils';
 
 const ALL_PERMS = {
   warehouse: true, staff: true, partner: true, product: true, account: true,
@@ -586,27 +598,21 @@ function App({ authSession }) {
   const [mismatchInitialSearchTerm, setMismatchInitialSearchTerm] = useState('');
   const [isTaxReportOpen, setIsTaxReportOpen] = useState(false);
   const [isResizeLocked, setIsResizeLocked] = useState(true);
-  const [isDashboardLocked, setIsDashboardLocked] = useState(() => {
-    try {
-      const saved = localStorage.getItem('isDashboardLocked');
-      return saved === null ? true : saved === 'true';
-    } catch (e) {
-      return true;
-    }
-  });
-  
-  React.useEffect(() => {
-    try {
-      localStorage.setItem('isDashboardLocked', isDashboardLocked);
-    } catch (e) {}
-  }, [isDashboardLocked]);
-  const [calendarHeight, setCalendarHeight] = useState(() => {
-    try {
-      return Number(localStorage.getItem('calendarHeight')) || 550;
-    } catch (e) {
-      return 550;
-    }
-  });
+  const initialDashboardLayout = React.useMemo(() => {
+    const bundle = loadLocalDashboardLayout(currentUser);
+    return bundle ? resolveDashboardModeState(bundle, bundle.activeMode || 1) : {
+      mode: 1,
+      widgets: ['Schedule', 'Inventory', 'Sales', 'Purchase', 'Partners', 'Warehouses'],
+      calendarHeight: 540,
+      widgetRowHeight: 290,
+      isDashboardLocked: false,
+      hasSavedLayout: false,
+      hiddenScheduleTypes: []
+    };
+  }, []);
+  const [isDashboardLocked, setIsDashboardLocked] = useState(() => initialDashboardLayout.isDashboardLocked);
+  const [calendarHeight, setCalendarHeight] = useState(() => initialDashboardLayout.calendarHeight || 540);
+  const [widgetRowHeight, setWidgetRowHeight] = useState(() => initialDashboardLayout.widgetRowHeight || 290);
   const [toast, setToast] = useState({ message: '', type: '' });
 
   const showToast = (message, type = 'info') => {
@@ -833,6 +839,9 @@ function App({ authSession }) {
   });
   
   const [dashboardConfig, setDashboardConfig] = useState(() => {
+    if (initialDashboardLayout?.widgets) {
+      return { widgets: initialDashboardLayout.widgets };
+    }
     try {
       const savedUser = localStorage.getItem('currentUser');
       const user = (savedUser && savedUser !== 'undefined' && savedUser !== 'null') ? JSON.parse(savedUser) : null;
@@ -850,6 +859,101 @@ function App({ authSession }) {
       widgets: ['Schedule', 'Inventory', 'Sales', 'Purchase', 'Partners', 'Warehouses']
     };
   });
+
+  const isDashboardLockedRef = React.useRef(isDashboardLocked);
+  isDashboardLockedRef.current = isDashboardLocked;
+  const calendarHeightRef = React.useRef(calendarHeight);
+  calendarHeightRef.current = calendarHeight;
+  const widgetRowHeightRef = React.useRef(widgetRowHeight);
+  widgetRowHeightRef.current = widgetRowHeight;
+  const dashboardConfigRef = React.useRef(dashboardConfig);
+  dashboardConfigRef.current = dashboardConfig;
+  const hiddenScheduleTypesRef = React.useRef(hiddenScheduleTypes);
+  hiddenScheduleTypesRef.current = hiddenScheduleTypes;
+
+  const persistMobileDashboardBundle = (user, bundle, firestorePayload) => {
+    const u = user || currentUser;
+    if (!u) return;
+    const companyId = u.companyId || 'default';
+    const userId = resolveDashboardUserId(u) || 'user';
+    saveLocalDashboardLayout(u, bundle);
+    if (companyId !== 'default' && companyId !== 'default_company') {
+      try {
+        setDoc(doc(db, 'companies', companyId, 'userDashboardConfig', String(userId)), firestorePayload, { merge: true })
+          .catch(e => console.warn('Mobile userDashboardConfig sync failed:', e));
+      } catch (e) {
+        console.warn('Error saving mobile dashboard settings:', e);
+      }
+    }
+  };
+
+  const commitMobileDashboardLayoutLock = (user, overrides = {}) => {
+    const u = user || currentUser;
+    if (!u) return;
+    const existingBundle = loadLocalDashboardLayout(u);
+    const activeMode = existingBundle?.activeMode || 1;
+    const { bundle, firestorePayload } = buildLockedDashboardSnapshot({
+      existingBundle,
+      mode: activeMode,
+      state: {
+        widgets: overrides.widgets !== undefined ? overrides.widgets : (dashboardConfigRef.current?.widgets || []),
+        calendarHeight: overrides.calendarHeight !== undefined ? overrides.calendarHeight : calendarHeightRef.current,
+        widgetRowHeight: overrides.widgetRowHeight !== undefined ? overrides.widgetRowHeight : widgetRowHeightRef.current,
+        hiddenScheduleTypes: overrides.hiddenScheduleTypes !== undefined ? overrides.hiddenScheduleTypes : hiddenScheduleTypesRef.current
+      }
+    });
+    persistMobileDashboardBundle(u, bundle, firestorePayload);
+  };
+
+  const saveMobileDashboardSettings = (user, updates = {}) => {
+    const u = user || currentUser;
+    if (!u) return;
+    const existingBundle = loadLocalDashboardLayout(u);
+    const activeMode = existingBundle?.activeMode || 1;
+    const resolvedExisting = existingBundle ? resolveDashboardModeState(existingBundle, activeMode) : null;
+    const preserveHasSaved = updates.hasSavedLayout !== undefined
+      ? Boolean(updates.hasSavedLayout)
+      : Boolean(resolvedExisting?.hasSavedLayout || existingBundle?.hasSavedLayout);
+    const preserveLocked = updates.isDashboardLocked !== undefined
+      ? Boolean(updates.isDashboardLocked)
+      : (preserveHasSaved ? Boolean(isDashboardLockedRef.current) : false);
+
+    const { bundle, firestorePayload } = buildDashboardConfigSnapshot({
+      existingBundle,
+      mode: activeMode,
+      state: {
+        widgets: updates.widgets !== undefined ? updates.widgets : (dashboardConfigRef.current?.widgets || []),
+        calendarHeight: updates.calendarHeight !== undefined ? updates.calendarHeight : calendarHeightRef.current,
+        widgetRowHeight: updates.widgetRowHeight !== undefined ? updates.widgetRowHeight : widgetRowHeightRef.current,
+        hiddenScheduleTypes: updates.hiddenScheduleTypes !== undefined ? updates.hiddenScheduleTypes : hiddenScheduleTypesRef.current
+      },
+      isDashboardLocked: preserveLocked,
+      hasSavedLayout: preserveHasSaved
+    });
+    persistMobileDashboardBundle(u, bundle, firestorePayload);
+  };
+
+  const handleToggleDashboardLock = () => {
+    if (!isDashboardLockedRef.current) {
+      commitMobileDashboardLayoutLock(currentUser);
+      setIsDashboardLocked(true);
+      showToast('대시보드 달력·위젯 최종 상태가 저장 및 잠금되었습니다. 다음 로그인 시 이 설정으로 유지됩니다.', 'success');
+    } else {
+      setIsDashboardLocked(false);
+      showToast('대시보드 수정 모드가 열렸습니다. 달력·위젯 크기와 순서를 조정한 뒤 열쇠를 잠그면 최종 상태가 저장됩니다.', 'info');
+    }
+  };
+
+  const moveDashboardWidget = (widgetId, direction) => {
+    if (isDashboardLockedRef.current) return;
+    const currentList = [...(dashboardConfigRef.current?.widgets || ['Schedule', 'Inventory', 'Sales', 'Purchase', 'Partners', 'Warehouses'])].filter(id => id !== 'Calendar' && id !== 'Favorites');
+    const idx = currentList.indexOf(widgetId);
+    const targetIdx = idx + direction;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= currentList.length) return;
+    const swapped = [...currentList];
+    [swapped[idx], swapped[targetIdx]] = [swapped[targetIdx], swapped[idx]];
+    setDashboardConfig({ ...dashboardConfigRef.current, widgets: swapped });
+  };
   
   const [licenseData, setLicenseData] = useState(() => {
     try {
@@ -873,9 +977,9 @@ function App({ authSession }) {
   const [useMissRing, setUseMissRing] = useState(() => {
     try {
       const saved = localStorage.getItem('systemConfig_useMissRing');
-      return saved !== 'false';
+      return saved === 'true';
     } catch {
-      return true;
+      return false;
     }
   });
 
@@ -890,21 +994,64 @@ function App({ authSession }) {
   const [isDevAssistantOpen, setIsDevAssistantOpen] = useState(false);
 
   React.useEffect(() => {
+    let active = true;
+    const syncSystemConfig = async () => {
+      if (!auth?.currentUser && !currentUser?.authUid) return;
+      try {
+        const res = await callAuth('getSystemConfig', {});
+        if (active && res?.config) {
+          if (res.config.useMissRing !== undefined) {
+            const enabled = res.config.useMissRing === true;
+            setUseMissRing(enabled);
+            localStorage.setItem('systemConfig_useMissRing', String(enabled));
+          }
+          if (res.config.useMissRingDevMode !== undefined) {
+            const devEnabled = res.config.useMissRingDevMode === true;
+            setUseMissRingDevMode(devEnabled);
+            localStorage.setItem('systemConfig_useMissRingDevMode', String(devEnabled));
+          }
+        }
+      } catch {
+        // Fallback: keep localStorage value (default false)
+      }
+    };
+    syncSystemConfig();
+
+    const onSystemConfigChanged = (ev) => {
+      if (ev?.detail?.useMissRing !== undefined) {
+        const enabled = ev.detail.useMissRing === true;
+        setUseMissRing(enabled);
+        localStorage.setItem('systemConfig_useMissRing', String(enabled));
+      }
+      if (ev?.detail?.useMissRingDevMode !== undefined) {
+        const devEnabled = ev.detail.useMissRingDevMode === true;
+        setUseMissRingDevMode(devEnabled);
+        localStorage.setItem('systemConfig_useMissRingDevMode', String(devEnabled));
+      }
+    };
+    window.addEventListener('systemConfigChanged', onSystemConfigChanged);
+
     const unsub = onSnapshot(doc(db, 'settings', 'system_config'), (snap) => {
       if (snap.exists()) {
         const data = snap.data();
         if (data.useMissRing !== undefined) {
-          setUseMissRing(data.useMissRing !== false);
-          localStorage.setItem('systemConfig_useMissRing', String(data.useMissRing !== false));
+          const enabled = data.useMissRing === true;
+          setUseMissRing(enabled);
+          localStorage.setItem('systemConfig_useMissRing', String(enabled));
         }
         if (data.useMissRingDevMode !== undefined) {
-          setUseMissRingDevMode(Boolean(data.useMissRingDevMode));
-          localStorage.setItem('systemConfig_useMissRingDevMode', String(Boolean(data.useMissRingDevMode)));
+          const devEnabled = Boolean(data.useMissRingDevMode);
+          setUseMissRingDevMode(devEnabled);
+          localStorage.setItem('systemConfig_useMissRingDevMode', String(devEnabled));
         }
       }
-    });
-    return () => unsub();
-  }, []);
+    }, () => {});
+    return () => {
+      active = false;
+      window.removeEventListener('systemConfigChanged', onSystemConfigChanged);
+      unsub();
+    };
+  }, [currentUser?.authUid]);
 
   // 모바일 전용 독립 환경설정 & 모든 버튼 클릭 효과음 초기화
   React.useEffect(() => {
@@ -932,10 +1079,27 @@ function App({ authSession }) {
   }, []);
 
   React.useEffect(() => {
+    if (currentUser) {
+      const savedLayout = loadLocalDashboardLayout(currentUser);
+      if (savedLayout) {
+        const modeState = resolveDashboardModeState(savedLayout, savedLayout.activeMode || 1);
+        setDashboardConfig({ widgets: modeState.widgets });
+        setCalendarHeight(modeState.calendarHeight || 540);
+        setWidgetRowHeight(modeState.widgetRowHeight || 290);
+        setIsDashboardLocked(modeState.isDashboardLocked);
+        if (Array.isArray(modeState.hiddenScheduleTypes)) {
+          setHiddenScheduleTypes(modeState.hiddenScheduleTypes);
+        }
+      } else {
+        setDashboardConfig({ widgets: ['Schedule', 'Inventory', 'Sales', 'Purchase', 'Partners', 'Warehouses'] });
+        setCalendarHeight(540);
+        setWidgetRowHeight(290);
+        setIsDashboardLocked(false);
+      }
+    }
+
     if (currentUser?.userId) {
       const favKey = `favoriteMenus_${currentUser.userId}`;
-      const configKey = `dashboardConfig_${currentUser.userId}`;
-      
       try {
         const rawFavs = localStorage.getItem(favKey);
         const savedFavs = (rawFavs && rawFavs !== 'undefined' && rawFavs !== 'null') ? JSON.parse(rawFavs) : null;
@@ -947,20 +1111,8 @@ function App({ authSession }) {
       } catch (e) {
         setFavoriteMenus(['sales_order', 'partner', 'product', 'warehouse']);
       }
-      
-      try {
-        const rawConfig = localStorage.getItem(configKey);
-        const savedConfig = (rawConfig && rawConfig !== 'undefined' && rawConfig !== 'null') ? JSON.parse(rawConfig) : null;
-        if (savedConfig) {
-          setDashboardConfig(savedConfig);
-        } else {
-          setDashboardConfig({ widgets: ['Schedule', 'Inventory', 'Sales', 'Purchase', 'Partners', 'Warehouses'] });
-        }
-      } catch (e) {
-        setDashboardConfig({ widgets: ['Schedule', 'Inventory', 'Sales', 'Purchase', 'Partners', 'Warehouses'] });
-      }
     }
-  }, [currentUser]);
+  }, [currentUser?.userId, currentUser?.authUid, currentUser?.id, currentUser?.name, currentUser?.companyId]);
 
   const [showLicenseAlert, setShowLicenseAlert] = useState(false);
   
@@ -1288,29 +1440,32 @@ function App({ authSession }) {
 
         const cachedStaff = localStorage.getItem(`staffList_${companyId}`);
         const parsedStaff = cachedStaff ? JSON.parse(cachedStaff) : null;
-        if (!Array.isArray(parsedStaff) || parsedStaff.length === 0) {
-          const repUserId = (currentUser.email && currentUser.email.includes('@'))
-            ? currentUser.email.split('@')[0]
+        if ((!Array.isArray(parsedStaff) || parsedStaff.length === 0) && currentUser.authRole !== 'tenant_staff' && currentUser.role !== 'partner' && isCompanyAdminIdentity(currentUser)) {
+          const repEmail = currentUser.representativeEmail || currentUser.email || '';
+          const repUserId = (repEmail && repEmail.includes('@'))
+            ? repEmail.split('@')[0]
             : (currentUser.userId || 'admin');
           const repStaff = {
-            id: currentUser.authUid || currentUser.uid || `staff_${Date.now()}`,
+            id: currentUser.authUid || currentUser.uid || `${companyId}_admin`,
             userId: repUserId,
             name: currentUser.name || '대표자',
             phone: currentUser.phone || '',
-            email: currentUser.email || '',
+            email: repEmail,
             role: 'admin',
+            authRole: 'tenant_admin',
             jobTitle: '대표',
             department: '경영진',
             zone: '본사',
             warehouse: '기본 창고',
+            isRepresentative: true,
             isCompanyAdmin: true,
             isMasterAdmin: true,
             accountStatus: 'linked',
             linkedUid: currentUser.authUid || currentUser.uid || '',
-            linkedEmail: currentUser.email || '',
+            linkedEmail: repEmail,
             linkedAt: new Date().toISOString(),
             sequence: 1,
-            permissions: { ALL: true, orders: true, loading: true, delivery: true, invoices: true, inventory: true, catalog: true, reports: true },
+            permissions: { ...FULL_TENANT_ADMIN_PERMISSIONS },
             companyId,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
@@ -1535,6 +1690,30 @@ function App({ authSession }) {
           console.warn(`Error fetching single doc ${sd.name}:`, e);
         }
       }));
+
+      // 사용자별 대시보드 달력/위젯 최종 상태 1회 동기화
+      if (currentUser) {
+        try {
+          const userId = resolveDashboardUserId(currentUser) || 'user';
+          const userDashSnap = await getDoc(doc(db, 'companies', companyId, 'userDashboardConfig', String(userId)));
+          const localBundle = loadLocalDashboardLayout(currentUser);
+          const remoteRaw = userDashSnap.exists() ? userDashSnap.data() : null;
+          const mergedBundle = mergeDashboardLayoutBundles(localBundle, remoteRaw);
+          if (mergedBundle) {
+            saveLocalDashboardLayout(currentUser, mergedBundle);
+            const modeState = resolveDashboardModeState(mergedBundle, mergedBundle.activeMode || 1);
+            setDashboardConfig({ widgets: modeState.widgets });
+            setCalendarHeight(modeState.calendarHeight || 540);
+            setWidgetRowHeight(modeState.widgetRowHeight || 290);
+            setIsDashboardLocked(modeState.isDashboardLocked);
+            if (Array.isArray(modeState.hiddenScheduleTypes)) {
+              setHiddenScheduleTypes(modeState.hiddenScheduleTypes);
+            }
+          }
+        } catch (dashErr) {
+          console.warn('Error syncing userDashboardConfig on mobile:', dashErr);
+        }
+      }
     } catch (err) {
       console.warn("One-time mobile data sync warning:", err?.message || err);
     }
@@ -3754,7 +3933,7 @@ function App({ authSession }) {
         <div 
           key="schedule-widget" 
           className={`dashboard-widget ${draggedWidgetId === 'Schedule' ? 'dragging' : ''} ${spanClass} ${!isDashboardLocked ? 'editable-mode' : ''}`}
-          style={{ height: '290px', minHeight: '290px', maxHeight: '290px', overflow: 'hidden' }}
+          style={{ height: `${widgetRowHeight}px`, minHeight: `${widgetRowHeight}px`, maxHeight: `${widgetRowHeight}px`, overflow: 'hidden' }}
           draggable={!isDashboardLocked}
           onDragStart={(e) => handleDragStart(e, 'Schedule')}
           onDragEnd={handleDragEnd}
@@ -3804,7 +3983,7 @@ function App({ authSession }) {
       <div 
         key={widgetId} 
         className={`dashboard-widget summary-widget ${draggedWidgetId === widgetId ? 'dragging' : ''} ${spanClass} ${!isDashboardLocked ? 'editable-mode' : ''}`}
-        style={{ height: '290px', minHeight: '290px', maxHeight: '290px', overflow: 'hidden' }}
+        style={{ height: `${widgetRowHeight}px`, minHeight: `${widgetRowHeight}px`, maxHeight: `${widgetRowHeight}px`, overflow: 'hidden' }}
         draggable={!isDashboardLocked}
         onDragStart={(e) => handleDragStart(e, widgetId)}
         onDragEnd={handleDragEnd}
@@ -5324,10 +5503,33 @@ function App({ authSession }) {
         <WindowModal title="대시보드 주요 위젯 (6개 현황)" onClose={() => setIsWidgetModalOpen(false)}>
           <div style={{
             display: 'flex',
-            justifyContent: 'flex-end',
-            padding: '8px 12px 0 12px',
-            backgroundColor: '#ffffff'
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '8px',
+            flexWrap: 'wrap',
+            padding: '8px 12px',
+            backgroundColor: '#ffffff',
+            borderBottom: '1px solid #f1f5f9'
           }}>
+            <button
+              onClick={() => { playMenuClickSound(); handleToggleDashboardLock(); }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '6px 11px',
+                borderRadius: '6px',
+                border: `1px solid ${isDashboardLocked ? '#cbd5e1' : '#3b82f6'}`,
+                backgroundColor: isDashboardLocked ? '#f8fafc' : '#eff6ff',
+                color: isDashboardLocked ? '#475569' : '#2563eb',
+                fontSize: '0.78rem',
+                fontWeight: 800,
+                cursor: 'pointer'
+              }}
+            >
+              {isDashboardLocked ? <Lock size={14} /> : <Unlock size={14} />}
+              {isDashboardLocked ? '잠금됨 (수정 열기)' : '열림 — 잠가서 저장'}
+            </button>
             <button 
               onClick={() => {
                 setIsWidgetModalOpen(false);
@@ -5351,24 +5553,75 @@ function App({ authSession }) {
               <SettingsIcon size={14} /> 위젯 관리설정
             </button>
           </div>
+          {!isDashboardLocked && (
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              padding: '8px 12px',
+              backgroundColor: '#eff6ff',
+              borderBottom: '1px solid #bfdbfe',
+              fontSize: '0.76rem',
+              fontWeight: 700,
+              color: '#1e40af'
+            }}>
+              <span>위젯창 높이: {widgetRowHeight}px</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <button
+                  type="button"
+                  onClick={() => setWidgetRowHeight(h => clampWidgetRowHeight(h - 20))}
+                  style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #93c5fd', background: '#fff', color: '#1d4ed8', fontWeight: 800, cursor: 'pointer' }}
+                >-</button>
+                <button
+                  type="button"
+                  onClick={() => setWidgetRowHeight(h => clampWidgetRowHeight(h + 20))}
+                  style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #93c5fd', background: '#fff', color: '#1d4ed8', fontWeight: 800, cursor: 'pointer' }}
+                >+</button>
+                <button
+                  type="button"
+                  onClick={() => setWidgetRowHeight(290)}
+                  style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid #93c5fd', background: '#dbeafe', color: '#1e40af', fontWeight: 700, cursor: 'pointer', fontSize: '0.72rem' }}
+                >기본값</button>
+              </div>
+            </div>
+          )}
           <div style={{
             display: 'flex', flexDirection: 'column',
-            gap: '12px', padding: '12px', maxHeight: '80vh', overflowY: 'auto'
+            gap: '12px', padding: '12px', maxHeight: '78vh', overflowY: 'auto'
           }}>
             {(() => {
               const activeWidgets = (dashboardConfig?.widgets || ['Schedule', 'Inventory', 'Sales', 'Purchase', 'Partners', 'Warehouses']).filter(id => id !== 'Calendar' && id !== 'Favorites');
               const maxWidgets = 6;
               const displayWidgets = activeWidgets.slice(0, maxWidgets);
-              return displayWidgets.map((widgetId) => (
-                <div key={widgetId} style={{ 
-                  border: '1px solid #e2e8f0', 
-                  borderRadius: '10px', 
-                  overflow: 'hidden', 
-                  height: '290px', 
-                  minHeight: '290px', 
-                  flexShrink: 0 
-                }}>
-                  {renderWidget(widgetId, '')}
+              return displayWidgets.map((widgetId, idx) => (
+                <div key={widgetId} style={{ display: 'flex', flexDirection: 'column', gap: '4px', flexShrink: 0 }}>
+                  {!isDashboardLocked && (
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '4px' }}>
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveDashboardWidget(widgetId, -1)}
+                        style={{ padding: '2px 8px', fontSize: '0.72rem', fontWeight: 700, borderRadius: '4px', border: '1px solid #cbd5e1', background: '#fff', opacity: idx === 0 ? 0.4 : 1, cursor: idx === 0 ? 'default' : 'pointer' }}
+                      >↑ 위로</button>
+                      <button
+                        type="button"
+                        disabled={idx === displayWidgets.length - 1}
+                        onClick={() => moveDashboardWidget(widgetId, 1)}
+                        style={{ padding: '2px 8px', fontSize: '0.72rem', fontWeight: 700, borderRadius: '4px', border: '1px solid #cbd5e1', background: '#fff', opacity: idx === displayWidgets.length - 1 ? 0.4 : 1, cursor: idx === displayWidgets.length - 1 ? 'default' : 'pointer' }}
+                      >↓ 아래로</button>
+                    </div>
+                  )}
+                  <div style={{ 
+                    border: !isDashboardLocked ? '1.5px dashed #60a5fa' : '1px solid #e2e8f0', 
+                    borderRadius: '10px', 
+                    overflow: 'hidden', 
+                    height: `${widgetRowHeight}px`, 
+                    minHeight: `${widgetRowHeight}px`, 
+                    flexShrink: 0 
+                  }}>
+                    {renderWidget(widgetId, '')}
+                  </div>
                 </div>
               ));
             })()}
@@ -5379,8 +5632,9 @@ function App({ authSession }) {
       {/* 달력 모달 창 (상단 헤더의 달력 아이콘 클릭 시 노출) */}
       {isCalendarModalOpen && (
         <WindowModal title="전체 달력 (스케줄러)" onClose={() => setIsCalendarModalOpen(false)}>
-          <div style={{ padding: '4px', overflow: 'hidden', height: '100%' }}>
+          <div style={{ padding: '4px', overflowY: 'auto', overflowX: 'hidden', height: '100%' }}>
             <Calendar 
+              height={calendarHeight}
               selectedDate={selectedDate} 
               onDateSelect={setSelectedDate} 
               onLogout={handleLogout} 
@@ -5388,7 +5642,9 @@ function App({ authSession }) {
               onAddOrder={() => { setEditingOrder(null); setOrderingPartner(null); setIsSalesOrderOpen(true); }}
               onOpenDashboardSettings={() => setIsDashboardSettingsOpen(true)}
               isDashboardLocked={isDashboardLocked}
-              onToggleDashboardLock={() => setIsDashboardLocked(!isDashboardLocked)}
+              onToggleDashboardLock={handleToggleDashboardLock}
+              onChangeHeight={(nextH) => setCalendarHeight(clampCalendarHeight(nextH, 540))}
+              onResetHeight={() => setCalendarHeight(540)}
               schedules={schedules} 
               salesOrders={salesOrders}
               salesInvoices={salesInvoices}
@@ -7225,6 +7481,7 @@ function App({ authSession }) {
           onClose={() => setIsDashboardSettingsOpen(false)}
           onSave={(newWidgets) => {
             setDashboardConfig({ ...dashboardConfig, widgets: newWidgets });
+            saveMobileDashboardSettings(currentUser, { widgets: newWidgets });
             setIsDashboardSettingsOpen(false);
             alert('변경사항이 적용 되었습니다.');
           }}
@@ -7451,7 +7708,7 @@ function App({ authSession }) {
           </div>
         </WindowModal>
       )}
-      {((useMissRing && mobileSettings.enableMissRing !== false) || useMissRingDevMode || isDevAssistantOpen) && (
+      {((useMissRing === true && mobileSettings.enableMissRing !== false) || useMissRingDevMode === true || isDevAssistantOpen) && (
         <ChatAssistant
           context={getAgentContext()}
           isOpen={isDevAssistantOpen}

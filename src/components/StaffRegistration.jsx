@@ -1,37 +1,27 @@
 import { withoutSecrets } from '../auth/sanitize';
 import React, { useState, useEffect } from 'react';
-import { UserPlus, User, Lock, Phone, Building2, Check, Edit, Eye, EyeOff, Copy, Trash2, Plus, X, Calendar } from 'lucide-react';
+import { UserPlus, User, Lock, Phone, Building2, Check, Edit, Eye, EyeOff, Copy, Trash2, Plus, X, Calendar, Shield } from 'lucide-react';
 import WindowModal from './WindowModal';
 import { db } from '../firebase';
 import { doc, setDoc } from 'firebase/firestore';
 import { MENU_PERMISSIONS, MOBILE_CORE_MENUS, normalizeMenuPermissions, enrichMenuPermissions } from '../utils/menuPermissions';
+import {
+  isRepresentativeTitle,
+  isInitialSignupRepresentative,
+  isCompanyAdminIdentity,
+  FULL_TENANT_ADMIN_PERMISSIONS
+} from '../utils/tenantAdminUtils';
 
-const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], nextSequence, staffZones = [], setStaffZones, staffJobTitles = [], setStaffJobTitles, currentUser, onDeleteStaff }) => {
+const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], nextSequence, staffZones = [], setStaffZones, staffJobTitles = [], setStaffJobTitles, currentUser, companyInfo = null, onDeleteStaff }) => {
   const mainWH = warehouses.find(w => w.isMain)?.name || warehouses[0]?.name || '메인창고';
   const isEditing = !!initialData;
   const titleText = isEditing ? "직원 정보 수정" : "신규 직원 등록";
   
-  const isRepTitle = (title) => {
-    return title === '대표' || title === '대표자' || title === '대표이사';
-  };
+  const isRepTitle = (title) => isRepresentativeTitle(title);
 
   const isRepUser = (user) => {
     if (!user) return false;
-    const uid = String(user.userId || '').trim().toLowerCase();
-    const cid = String(user.companyId || currentUser?.companyId || '').trim().toLowerCase();
-    return user.role === 'admin' || 
-           user.role === 'super_admin' || 
-           user.role === 'company' ||
-           user.role === 'owner' ||
-           user.role === 'representative' || 
-           user.role === 'ceo' ||
-           user.isCompanyAdmin === true ||
-           user.isMasterAdmin === true ||
-           uid === 'admin' ||
-           uid === 'sadmin' ||
-           uid === 'madmin' ||
-           (cid && uid && uid === cid) ||
-           isRepTitle(user.jobTitle);
+    return isInitialSignupRepresentative(user, companyInfo) || isCompanyAdminIdentity(user, companyInfo);
   };
 
   const [showPassword, setShowPassword] = useState(false);
@@ -56,6 +46,8 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
     restrictPartnerSearch: false,
     allowPastDateSlip: false,
     allowPastDateDeposit: false,
+    isCompanyAdmin: isEditing ? Boolean(isRepUser(initialData)) : false,
+    isRepresentative: isEditing ? isInitialSignupRepresentative(initialData, companyInfo) : false,
     showPurchasePrice: isEditing ? (
       initialData?.showPurchasePrice !== undefined 
         ? Boolean(initialData.showPurchasePrice) 
@@ -68,12 +60,17 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
     permissions: normalizeMenuPermissions(initialData?.permissions)
   });
 
-  // 대표 관리자 아이디 여부 판별 (최초 가입 계정 또는 최고 관리자)
+  // 최초 가입 대표자 여부 및 관리자 권한 ID 여부 판별
+  const isInitialRep = Boolean(
+    !isCloning && (
+      isInitialSignupRepresentative(initialData, companyInfo) ||
+      isInitialSignupRepresentative(formData, companyInfo)
+    )
+  );
   const isRepAdmin = Boolean(
-    (isEditing && !isCloning && (
-      isRepUser(initialData) ||
-      (currentUser?.companyId && initialData?.userId && String(initialData.userId).trim().toLowerCase() === String(currentUser.companyId).trim().toLowerCase())
-    )) ||
+    isInitialRep ||
+    Boolean(formData.isCompanyAdmin) ||
+    (!isCloning && isEditing && isRepUser(initialData)) ||
     (formData?.userId && (
       String(formData.userId).trim().toLowerCase() === 'admin' ||
       (currentUser?.companyId && String(formData.userId).trim().toLowerCase() === String(currentUser.companyId).trim().toLowerCase())
@@ -115,6 +112,8 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
         restrictPartnerSearch: initialData.restrictPartnerSearch || false,
         allowPastDateSlip: Boolean(initialData.allowPastDateSlip || initialData.permissions?.allowPastDateSlip || initialData.permissions?.['과거일자 전표발행']),
         allowPastDateDeposit: Boolean(initialData.allowPastDateDeposit || initialData.permissions?.allowPastDateDeposit || initialData.permissions?.['과거일자 입금전표발행']),
+        isCompanyAdmin: isTargetRep || isInitialSignupRepresentative(initialData, companyInfo),
+        isRepresentative: isInitialSignupRepresentative(initialData, companyInfo),
         showPurchasePrice: initialShowPrice,
         permissions: normalizeMenuPermissions(initialData?.permissions)
       });
@@ -139,6 +138,8 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
         restrictPartnerSearch: false,
         allowPastDateSlip: false,
         allowPastDateDeposit: false,
+        isCompanyAdmin: false,
+        isRepresentative: false,
         showPurchasePrice: false,
         permissions: {}
       });
@@ -314,6 +315,7 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
       });
 
       if (isRepAdmin) {
+        Object.assign(enrichedPermissions, FULL_TENANT_ADMIN_PERMISSIONS);
         MENU_PERMISSIONS.forEach(g => {
           g.items.forEach(item => {
             enrichedPermissions[item] = true;
@@ -322,11 +324,11 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
         MOBILE_CORE_MENUS.forEach(m => {
           enrichedPermissions[m.permKey] = true;
         });
-        enrichedPermissions['ALL'] = true;
-        enrichedPermissions['상품금액노출'] = true;
-        enrichedPermissions['발주_상품금액노출'] = true;
-        enrichedPermissions['타창고주문확인'] = true;
       }
+
+      const resolvedJobTitle = isInitialRep
+        ? (isRepTitle(formData.jobTitle) ? formData.jobTitle : '대표')
+        : formData.jobTitle;
 
       if (isCloning) {
         if (!formData.userId || !formData.userId.trim()) {
@@ -340,6 +342,12 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
         const { _docId, ...cleanForm } = formData;
         await onSave(withoutSecrets({
           ...cleanForm, 
+          jobTitle: resolvedJobTitle,
+          role: isRepAdmin ? 'admin' : 'staff',
+          authRole: isRepAdmin ? 'tenant_admin' : 'tenant_staff',
+          isCompanyAdmin: isRepAdmin,
+          isMasterAdmin: isRepAdmin,
+          isRepresentative: false,
           showPurchasePrice: isShowPurchasePrice,
           deleteRecentActivity: isDeleteActivity,
           viewRecentActivity: isViewActivity,
@@ -352,6 +360,12 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
       } else {
         const payload = {
           ...formData,
+          jobTitle: resolvedJobTitle,
+          role: isRepAdmin ? 'admin' : 'staff',
+          authRole: isRepAdmin ? 'tenant_admin' : 'tenant_staff',
+          isCompanyAdmin: isRepAdmin,
+          isMasterAdmin: isRepAdmin,
+          isRepresentative: isInitialRep,
           showPurchasePrice: isRepAdmin ? true : isShowPurchasePrice,
           deleteRecentActivity: isRepAdmin ? true : isDeleteActivity,
           viewRecentActivity: isRepAdmin ? true : isViewActivity,
@@ -581,12 +595,52 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
             <Lock size={20} color="#2563eb" style={{ flexShrink: 0 }} />
             <div>
               <div style={{ fontWeight: 800, fontSize: '0.86rem', color: '#1d4ed8', marginBottom: '2px' }}>
-                👑 대표 관리자 계정 (모든 시스템 권한 자동 보유)
+                {isInitialRep
+                  ? `👑 최초 가입 대표 관리자 계정 (${initialData?.linkedEmail || initialData?.email || companyInfo?.representativeEmail || formData.userId || '대표'})`
+                  : '🛡️ 회사 관리자 권한 ID (회원사 모든 창·메뉴 접근 보유)'}
               </div>
               <div style={{ fontSize: '0.76rem', color: '#3b82f6', fontWeight: 500, lineHeight: 1.4 }}>
-                최초 가입된 대표 관리자 아이디는 시스템 내 모든 메뉴 및 데이터에 대한 최고 권한을 항상 보유하므로, 별도의 권한 설정이 필요하지 않아 체크박스가 비활성화됩니다.
+                {isInitialRep
+                  ? '최초 가입 이메일 계정은 회원사 대표 관리자 ID로 자동 지정되며, 회원사 내 모든 창·메뉴·데이터 접근 권한을 항상 보유합니다.'
+                  : '관리자 권한이 부여된 계정은 해당 회원사 내 모든 창·메뉴·데이터에 제한 없이 접근할 수 있습니다.'}
               </div>
             </div>
+          </div>
+        )}
+
+        {!isInitialRep && (
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            backgroundColor: formData.isCompanyAdmin ? '#f0fdf4' : '#f8fafc',
+            border: `1.5px solid ${formData.isCompanyAdmin ? '#86efac' : '#cbd5e1'}`,
+            borderRadius: '8px',
+            padding: '10px 12px',
+            marginBottom: '10px'
+          }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', margin: 0, width: '100%' }}>
+              <input
+                type="checkbox"
+                name="isCompanyAdmin"
+                checked={Boolean(formData.isCompanyAdmin || isRepAdmin)}
+                disabled={isInitialRep}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setFormData(prev => ({
+                    ...prev,
+                    isCompanyAdmin: checked,
+                    role: checked ? 'admin' : 'staff',
+                    permissions: checked ? { ...FULL_TENANT_ADMIN_PERMISSIONS, ...(prev.permissions || {}) } : prev.permissions
+                  }));
+                }}
+              />
+              <Shield size={16} color={formData.isCompanyAdmin ? '#16a34a' : '#64748b'} />
+              <span style={{ fontWeight: 800, fontSize: '0.82rem', color: formData.isCompanyAdmin ? '#166534' : '#334155' }}>
+                🛡️ 회사 관리자 권한 ID 부여 (모든 창 접근 허용)
+              </span>
+            </label>
           </div>
         )}
 

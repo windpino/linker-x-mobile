@@ -6,6 +6,7 @@ import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
 import { db } from '../firebase';
 import { doc, setDoc, deleteDoc, writeBatch, collection, getDocs } from 'firebase/firestore';
 import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import HelpTooltip from './common/HelpTooltip';
 import './Warehouse.css';
 
 const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentUser, staffList = [], logOperation }) => {
@@ -500,14 +501,18 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
           )}
 
           {/* Header */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'nowrap', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+              <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <Box color="#3b82f6" size={18} strokeWidth={2.2} />
               </div>
-              <div>
-                <h2 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#f8fafc', margin: 0 }}>창고 관리</h2>
-                <p style={{ fontSize: '0.72rem', color: '#94a3b8', margin: 0 }}>물류 거점 및 차량 창고 순서 관리</p>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
+                <h2 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#f8fafc', margin: 0, whiteSpace: 'nowrap' }}>창고 관리</h2>
+                <HelpTooltip
+                  title="창고 순서 및 정보 관리"
+                  text="물류 거점 및 차량 창고를 등록하고 ▲/▼ 버튼으로 표시 순서를 관리합니다."
+                  size={14}
+                />
               </div>
             </div>
             

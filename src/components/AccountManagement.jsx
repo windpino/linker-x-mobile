@@ -6,6 +6,7 @@ import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
 import { db } from '../firebase';
 import { doc, setDoc, deleteDoc, collection, getDocs } from 'firebase/firestore';
 import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import HelpTooltip from './common/HelpTooltip';
 import './Account.css';
 
 const AccountManagement = ({ onClose, accounts = [], setAccounts, currentUser, logOperation }) => {
@@ -241,12 +242,19 @@ const AccountManagement = ({ onClose, accounts = [], setAccounts, currentUser, l
               <div style={{ width: '32px', height: '32px', borderRadius: '8px', backgroundColor: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <CreditCard size={18} color="#3b82f6" strokeWidth={2.5} />
               </div>
-              <div>
-                <h2 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#1e293b', margin: 0, lineHeight: 1.2 }}>
-                  계좌 관리
-                </h2>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                  <h2 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#1e293b', margin: 0, lineHeight: 1.2, whiteSpace: 'nowrap' }}>
+                    계좌 관리
+                  </h2>
+                  <HelpTooltip
+                    title="입출금 계좌 관리"
+                    text="입출금 계좌 정보와 예금주를 등록하고 검색·관리할 수 있습니다."
+                    size={14}
+                  />
+                </div>
                 <p style={{ fontSize: '0.72rem', color: '#64748b', margin: 0 }}>
-                  총 <strong style={{ color: '#3b82f6' }}>{filteredAccounts.length}</strong>개 계좌 등록됨
+                  총 <strong style={{ color: '#3b82f6' }}>{filteredAccounts.length}</strong>개 계좌
                 </p>
               </div>
             </div>

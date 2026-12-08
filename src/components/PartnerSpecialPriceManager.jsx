@@ -11,6 +11,7 @@ import { db } from '../firebase';
 import { doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { saveBundle } from '../utils/bundleSyncManager';
 import { withoutSecrets } from '../auth/sanitize';
+import HelpTooltip from './common/HelpTooltip';
 import './PartnerSpecialPrice.css';
 
 const PartnerSpecialPriceManager = ({ 
@@ -461,11 +462,16 @@ const PartnerSpecialPriceManager = ({
           
           {/* Header Action Bar */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
               <DollarSign color="#3b82f6" size={18} strokeWidth={2.5} />
-              <span style={{ fontSize: '1rem', fontWeight: 800, color: '#1e293b' }}>
+              <span style={{ fontSize: '1rem', fontWeight: 800, color: '#1e293b', whiteSpace: 'nowrap' }}>
                 특별단가 관리
               </span>
+              <HelpTooltip
+                title="거래처별 특별 공급단가"
+                text="특정 거래처에 적용할 제품별 특별 단가를 설정하며, 지정자·일자가 자동 기록됩니다."
+                size={14}
+              />
             </div>
             <div style={{ display: 'flex', gap: '6px' }}>
               <button 
@@ -913,7 +919,7 @@ const PartnerSpecialPriceManager = ({
                 <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>적용 메모 (사유)</label>
                 <input 
                   type="text"
-                  placeholder="예: 장기 계약 단가, 대량 납품 등"
+                  placeholder="계약 단가 사유 입력"
                   value={formMemo}
                   onChange={(e) => setFormMemo(e.target.value)}
                   style={{ width: '100%', padding: '7px 10px', border: '1px solid #cbd5e1', borderRadius: '6px', fontSize: '0.8rem', boxSizing: 'border-box' }}

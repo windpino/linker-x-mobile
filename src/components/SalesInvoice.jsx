@@ -2197,7 +2197,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                   <input 
                     type="text"
                     value={tempPaymentState.memo || ''}
-                    placeholder="예: 1차 수금, 무통장입금 등"
+                    placeholder="수금 메모 입력"
                     onChange={(e) => setTempPaymentState({ ...tempPaymentState, memo: e.target.value })}
                     style={{ width: '100%', padding: '6px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 600, fontSize: '0.85rem' }}
                   />

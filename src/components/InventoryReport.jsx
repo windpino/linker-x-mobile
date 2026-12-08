@@ -10,6 +10,7 @@ import { saveBundle } from '../utils/bundleSyncManager';
 import { getProductWarehouseInitialStock, getProductTotalInitialStock } from '../utils/productStockUtils';
 import { BatchWarehouseInitialStockModal } from './WarehouseInitialStockModal';
 import { formatMonthDay } from '../utils/dateNavigationUtils';
+import HelpTooltip from './common/HelpTooltip';
 import './InventoryReport.css';
 
 const InventoryReport = ({ 
@@ -1150,14 +1151,21 @@ const InventoryReport = ({
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 padding: '6px 8px',
-                backgroundColor: 'rgba(37, 99, 235, 0.15)',
-                border: '1px solid rgba(59, 130, 246, 0.3)',
+                backgroundColor: 'rgba(30, 41, 59, 0.85)',
+                border: '1px solid rgba(148, 163, 184, 0.25)',
                 borderRadius: '8px',
                 fontSize: '0.73rem',
-                color: '#93c5fd',
+                color: '#cbd5e1',
                 gap: '6px'
               }}>
-                <span>💡 <b>내역 카드를 터치/더블클릭</b>하면 <b>재고이동 수정 창</b>이 바로 열립니다.</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
+                  카드 터치·더블클릭 시 수정
+                  <HelpTooltip
+                    title="재고이동 빠른 수정"
+                    text="내역 카드를 터치하거나 더블클릭하면 재고이동 수정 창이 바로 열립니다."
+                    size={13}
+                  />
+                </span>
                 <span style={{ fontSize: '0.7rem', color: '#94a3b8', flexShrink: 0, fontWeight: 700 }}>총 {filteredDailyData.length}건</span>
               </div>
               {filteredDailyData.length === 0 ? (

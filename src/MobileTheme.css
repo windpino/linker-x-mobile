@@ -415,11 +415,17 @@
 }
 .mobile-work-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
   gap: 5px;
 }
 .mobile-work-actions button,
-.mobile-primary-action { white-space: nowrap; }
+.mobile-primary-action {
+  white-space: nowrap;
+  word-break: keep-all;
+  flex-shrink: 0;
+}
 .window-content-area .mobile-primary-action:not(:disabled) {
   background: var(--lx-m-action) !important;
   border-radius: 10px !important;

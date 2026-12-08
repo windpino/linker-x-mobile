@@ -8,6 +8,7 @@ import { ko } from 'date-fns/locale';
 import { canUserViewSchedule, getScheduleScopeMeta } from '../utils/scheduleVisibility';
 
 const Calendar = ({ 
+  height,
   selectedDate, 
   onDateSelect, 
   onLogout, 
@@ -16,6 +17,8 @@ const Calendar = ({
   onOpenDashboardSettings, 
   isDashboardLocked, 
   onToggleDashboardLock, 
+  onChangeHeight,
+  onResetHeight,
   schedules = [], 
   staffList = [], 
   currentUser, 
@@ -134,7 +137,7 @@ const Calendar = ({
   };
 
   return (
-    <div className="calendar-container" style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', padding: '0px', boxSizing: 'border-box' }}>
+    <div className="calendar-container" style={{ width: '100%', height: height ? `${height}px` : '100%', minHeight: height ? `${height}px` : undefined, display: 'flex', flexDirection: 'column', padding: '0px', boxSizing: 'border-box' }}>
       {/* 달력 상단 조작부 (모바일 초컴팩트 2행 레이아웃) */}
       <div className="calendar-header" style={{
         display: 'flex',
@@ -284,7 +287,71 @@ const Calendar = ({
           >
             <Plus size={11} /> 일정
           </button>
+          {onToggleDashboardLock && (
+            <button
+              type="button"
+              onClick={() => { playMenuClickSound(); onToggleDashboardLock(); }}
+              title={isDashboardLocked ? '잠금 상태 — 클릭하여 달력·위젯 크기 및 배치 수정' : '수정 가능 상태 — 크기·배치 조정 후 클릭하여 최종 상태 저장 및 잠금'}
+              style={{
+                padding: '3px 7px',
+                fontSize: '0.68rem',
+                fontWeight: 800,
+                borderRadius: '6px',
+                border: `1px solid ${isDashboardLocked ? '#cbd5e1' : '#3b82f6'}`,
+                backgroundColor: isDashboardLocked ? '#ffffff' : '#eff6ff',
+                color: isDashboardLocked ? '#475569' : '#2563eb',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '3px',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              {isDashboardLocked ? <Lock size={11} /> : (
+                <>
+                  <Unlock size={11} />
+                  <span>잠가서 저장</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
+        {!isDashboardLocked && onChangeHeight && (
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '6px',
+            padding: '4px 6px',
+            backgroundColor: '#eff6ff',
+            border: '1px solid #bfdbfe',
+            borderRadius: '6px',
+            fontSize: '0.7rem',
+            fontWeight: 700,
+            color: '#1e40af'
+          }}>
+            <span>달력창 높이: {height || 540}px</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <button
+                type="button"
+                onClick={() => onChangeHeight((height || 540) - 30)}
+                style={{ padding: '2px 8px', borderRadius: '4px', border: '1px solid #93c5fd', background: '#fff', color: '#1d4ed8', fontWeight: 800, cursor: 'pointer' }}
+              >-</button>
+              <button
+                type="button"
+                onClick={() => onChangeHeight((height || 540) + 30)}
+                style={{ padding: '2px 8px', borderRadius: '4px', border: '1px solid #93c5fd', background: '#fff', color: '#1d4ed8', fontWeight: 800, cursor: 'pointer' }}
+              >+</button>
+              {onResetHeight && (
+                <button
+                  type="button"
+                  onClick={onResetHeight}
+                  style={{ padding: '2px 6px', borderRadius: '4px', border: '1px solid #93c5fd', background: '#dbeafe', color: '#1e40af', fontWeight: 700, cursor: 'pointer', fontSize: '0.68rem' }}
+                >기본</button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 달력 그리드 (일정 전용 한 줄 표시 및 날짜 선택) */}

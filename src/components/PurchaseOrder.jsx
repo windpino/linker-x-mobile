@@ -5,6 +5,7 @@ import PartnerSearchInput from './PartnerSearchInput';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { exportToExcel } from '../utils/excelUtils';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
+import HelpTooltip from './common/HelpTooltip';
 import './PurchaseInvoice.css';
 
 const PurchaseOrder = ({ onClose, partners, products, onSave, onTransferToInvoice, purchaseOrders = [], currentUser, staffList = [], warehouses = [], themeColor: propThemeColor }) => {
@@ -442,14 +443,16 @@ const PurchaseOrder = ({ onClose, partners, products, onSave, onTransferToInvoic
               </div>
 
               <div className="so-card" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-                <h3 className="so-card-title" style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
-                  <span><Package size={16}/> 발주 품목 빠른 입력</span>
-                  <span style={{ fontSize: '0.75rem', fontWeight: 400, color: '#94a3b8' }}>예: 사과10 배5</span>
+                <h3 className="so-card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                    <Package size={16}/> 발주 품목 빠른 입력
+                    <HelpTooltip title="발주 빠른 입력" text="품목 약칭과 수량을 공백으로 구분해 입력합니다. (예: 사과10 배5)" size={13} />
+                  </span>
                 </h3>
                 <div style={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column' }} ref={searchRef}>
                   <textarea
                     ref={itemInputRef}
-                    placeholder="품목 약칭과 수량을 입력하세요."
+                    placeholder="약칭+수량 입력 (예: 사과10)"
                     className="so-items-textarea"
                     style={{ backgroundColor: '#ffffff', color: '#0f172a' }}
                     value={orderData.itemsText}

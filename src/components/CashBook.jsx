@@ -10,6 +10,7 @@ import { DateNavButton, DateInputWithArrows, addDays } from '../utils/dateNaviga
 import { db } from '../firebase';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import './CashBook.css';
+import HelpTooltip from './common/HelpTooltip';
 
 const CashBook = ({ 
   onClose, 
@@ -1394,15 +1395,22 @@ const CashBook = ({
             <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px', flex: '1 1 auto', overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
               {!editingTx.isNewManual && !editingTx.isManual && (
                 <div style={{
-                  padding: '9px 12px',
-                  backgroundColor: '#eff6ff',
-                  border: '1px solid #bfdbfe',
+                  padding: '7px 10px',
+                  backgroundColor: '#f8fafc',
+                  border: '1px solid #e2e8f0',
                   borderRadius: '8px',
-                  fontSize: '0.76rem',
-                  color: '#1d4ed8',
-                  lineHeight: 1.45
+                  fontSize: '0.74rem',
+                  color: '#475569',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px'
                 }}>
-                  💡 <b>안내</b>: 실제 전표({editingTx.typeLabel || '전표'})와 연동된 내역입니다. 여기서 수정하는 내용은 <b>금전출납부(수기 장부)에만 독립적으로 반영</b>되며, 원본 전표 데이터에는 영향을 주지 않습니다.
+                  <span style={{ fontWeight: 700 }}>전표({editingTx.typeLabel || '전표'}) 연동 내역 · 장부 독립 수정</span>
+                  <HelpTooltip
+                    title="금전출납부 독립 수정 안내"
+                    text="실제 전표와 연동된 내역입니다. 여기서 수정하는 내용은 금전출납부(수기 장부)에만 독립적으로 반영되며 원본 전표에는 영향을 주지 않습니다."
+                    size={13}
+                  />
                 </div>
               )}
 
@@ -1574,7 +1582,7 @@ const CashBook = ({
                   rows={2}
                   value={editForm.description}
                   onChange={e => setEditForm({ ...editForm, description: e.target.value })}
-                  placeholder="상세 내역을 수기 장부처럼 자유롭게 작성하세요 (예: [거래처명] 10월분 매출수금 입금)"
+                  placeholder="상세 적요 입력"
                   style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.82rem', resize: 'vertical', boxSizing: 'border-box' }}
                 />
               </div>

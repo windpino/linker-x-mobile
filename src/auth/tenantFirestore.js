@@ -5,7 +5,7 @@ const safeSettings=new Set(['systemSettings','staffZones','staffJobTitles','rece
 function bridged(ref){
  const p=ref?.path?.split('/');
  if(!p||p[0]!=='companies')return null;
- if(p.length===2||['staffList','partners','bundles','metadata'].includes(p[2])||(p[2]==='settings'&&safeSettings.has(p[3])))return {companyId:p[1],path:ref.path};
+ if(p.length===2||['staffList','partners','bundles','metadata','userDashboardConfig'].includes(p[2])||(p[2]==='settings'&&safeSettings.has(p[3])))return {companyId:p[1],path:ref.path};
  return null;
 }
 function snapshot(ref,value){

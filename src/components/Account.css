@@ -4,7 +4,9 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 24px;
+  gap: 10px;
+  flex-wrap: nowrap;
+  padding: 14px 18px;
   background-color: #fff;
   border-bottom: 1px solid #f1f5f9;
 }
@@ -13,16 +15,19 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  flex-shrink: 0;
+  min-width: 0;
 }
 
 .acc-title {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 1.5rem;
+  gap: 8px;
+  font-size: 1.35rem;
   font-weight: 700;
   color: #1e293b;
   margin: 0;
+  white-space: nowrap;
 }
 
 .acc-desc {
@@ -33,13 +38,18 @@
 
 .acc-actions {
   display: flex;
-  gap: 10px;
+  gap: 6px;
   align-items: center;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .acc-search-box {
   position: relative;
-  width: 280px;
+  width: clamp(140px, 22vw, 240px);
+  min-width: 120px;
 }
 
 .acc-search-box .search-icon {

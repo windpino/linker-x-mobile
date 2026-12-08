@@ -5,10 +5,19 @@ import WindowModal from './WindowModal';
 import StaffRegistration from './StaffRegistration';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
 import { db } from '../firebase';
-import { doc, setDoc, deleteDoc, writeBatch, collection, getDocs } from 'firebase/firestore';
+import { doc, collection, writeBatch } from 'firebase/firestore';
+import { getDoc, getDocs, setDoc, deleteDoc } from '../auth/tenantFirestore';
 import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
 import StaffAccountLinkModal from './common/StaffAccountLinkModal';
+import HelpTooltip from './common/HelpTooltip';
 import { callAuth } from '../auth/client';
+import {
+  normalizeStaffWithRepresentative,
+  isInitialSignupRepresentative,
+  isCompanyAdminIdentity,
+  mergeSafeCurrentUserAfterStaffEdit,
+  FULL_TENANT_ADMIN_PERMISSIONS
+} from '../utils/tenantAdminUtils';
 import './Staff.css';
 
 const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [], currentUser, setCurrentUser, staffZones, setStaffZones, staffJobTitles, setStaffJobTitles, logOperation }) => {
@@ -19,8 +28,100 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
   const [connectionRequests, setConnectionRequests] = useState([]);
   const [linkModal, setLinkModal] = useState({ open: false, mode: 'invite', targetStaff: null });
   const [pendingLinkingApplicant, setPendingLinkingApplicant] = useState(null);
+  const [companyInfo, setCompanyInfo] = useState(() => {
+    const canInferSelfRep = Boolean(
+      currentUser &&
+      currentUser.authRole !== 'tenant_staff' &&
+      currentUser.role !== 'partner' &&
+      currentUser.authRole !== 'platform_admin' &&
+      !currentUser.isPlatformAdmin &&
+      (
+        currentUser.isRepresentative === true ||
+        currentUser.authRole === 'tenant_admin' ||
+        currentUser.isTenantAdmin === true ||
+        currentUser.isCompanyAdmin === true ||
+        currentUser.role === 'admin'
+      )
+    );
+    return {
+      companyId: currentUser?.companyId || '',
+      ownerUid: canInferSelfRep ? (currentUser?.authUid || currentUser?.uid || '') : '',
+      representativeEmail: currentUser?.representativeEmail || (canInferSelfRep ? (currentUser?.email || '') : ''),
+      ceo: canInferSelfRep ? (currentUser?.name || '') : ''
+    };
+  });
 
   const getStaffKey = (s) => s?._docId || (s?.userId ? `uid_${s.userId}` : (s?.id ? `id_${s.id}` : `name_${s?.name}`));
+
+  const fetchSeatSummary = useCallback(async () => {
+    const cid = currentUser?.companyId;
+    if (!cid || cid === 'linker_x_hq') return;
+    try {
+      const res = await callAuth('getCompanySeatSummary', { companyId: cid });
+      const fetchedCompanyInfo = res?.companyInfo || companyInfo;
+      if (res?.companyInfo) {
+        setCompanyInfo(res.companyInfo);
+      }
+      if (Array.isArray(res?.staffStatuses) && typeof setStaffList === 'function') {
+        setStaffList(prev => {
+          if (!Array.isArray(prev)) return prev;
+          const mapped = prev.map(item => {
+            const match = res.staffStatuses.find(st =>
+              (item?._docId && String(item._docId) === String(st._docId)) ||
+              (item?.id && String(item.id) === String(st.id)) ||
+              (item?.userId && String(item.userId) === String(st.userId))
+            );
+            if (!match) return item;
+            const nextIsRep = Boolean(match.isRepresentative || item?.isRepresentative);
+            const nextIsAdmin = Boolean(match.isCompanyAdmin || item?.isCompanyAdmin || nextIsRep);
+            return {
+              ...item,
+              email: item?.email || match.email || '',
+              linkedUid: match.linkedUid ?? item?.linkedUid ?? null,
+              linkedEmail: match.linkedEmail ?? item?.linkedEmail ?? null,
+              accountStatus: match.accountStatus ?? item?.accountStatus,
+              membershipStatus: match.membershipStatus ?? item?.membershipStatus,
+              resigned: match.resigned === true,
+              role: match.role || item?.role,
+              authRole: match.authRole || item?.authRole,
+              isRepresentative: nextIsRep,
+              isCompanyAdmin: nextIsAdmin,
+              isMasterAdmin: Boolean(match.isMasterAdmin || item?.isMasterAdmin || nextIsRep),
+              jobTitle: nextIsRep ? (match.jobTitle || item?.jobTitle || '대표') : (item?.jobTitle || match.jobTitle)
+            };
+          });
+          const { list: normalized } = normalizeStaffWithRepresentative(mapped, fetchedCompanyInfo, currentUser);
+          if (JSON.stringify(normalized) === JSON.stringify(prev)) return prev;
+          return normalized;
+        });
+      }
+    } catch (err) {
+      console.warn('Mobile seat/companyInfo fetch fallback:', err?.message || err);
+      let resolvedCompanyInfo = companyInfo;
+      try {
+        const compSnap = await getDoc(doc(db, 'companies', cid));
+        if (compSnap?.exists?.()) {
+          const cd = compSnap.data() || {};
+          resolvedCompanyInfo = {
+            companyId: cid,
+            name: cd.name || cd.companyName || '',
+            ceo: cd.ceo || companyInfo?.ceo || '',
+            ownerUid: cd.ownerUid || companyInfo?.ownerUid || '',
+            representativeEmail: cd.representativeEmail || cd.email || companyInfo?.representativeEmail || '',
+            email: cd.email || companyInfo?.email || ''
+          };
+          setCompanyInfo(resolvedCompanyInfo);
+        }
+      } catch {}
+      if (typeof setStaffList === 'function') {
+        setStaffList(prev => {
+          const { list: normalized } = normalizeStaffWithRepresentative(prev || [], resolvedCompanyInfo, currentUser);
+          if (JSON.stringify(normalized) === JSON.stringify(prev)) return prev;
+          return normalized;
+        });
+      }
+    }
+  }, [currentUser, setStaffList]);
 
   const fetchConnectionRequests = useCallback(async () => {
     try {
@@ -37,7 +138,8 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
 
   useEffect(() => {
     fetchConnectionRequests();
-  }, [fetchConnectionRequests]);
+    fetchSeatSummary();
+  }, [fetchConnectionRequests, fetchSeatSummary]);
 
   const handleOpenInviteModal = (staff) => {
     setLinkModal({ open: true, mode: 'invite', targetStaff: staff });
@@ -62,6 +164,10 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
   const handleRevokeStaff = async (staff) => {
     if (!hasWritePermission()) {
       alert('마스터 데이터의 수정/삭제 권한이 없습니다.');
+      return;
+    }
+    if (isInitialSignupRepresentative(staff, companyInfo)) {
+      alert('최초 가입 대표 관리자 계정은 퇴사 처리(접근 해제)할 수 없습니다.');
       return;
     }
     if (!window.confirm(`정말 [${staff.name}] 직원의 계정 연결을 해제하고 퇴사 처리하시겠습니까?\n\n※ 해당 계정의 로그인 접근 권한은 즉시 차단되며, 기존 상차·전표 등 업무 기록은 보존됩니다.`)) {
@@ -182,45 +288,31 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
           });
 
           const mergedList = filterBundleListForCompany(companyId, 'staffList', Array.from(mergedMap.values()));
-          if (mergedList.length !== (staffList || []).length || JSON.stringify(mergedList) !== JSON.stringify(staffList)) {
-            if (setStaffList) setStaffList(withoutSecrets(mergedList));
-            await saveBundle(companyId, 'staffList', mergedList);
-            localStorage.setItem(`staffList_${companyId}`, JSON.stringify(mergedList));
+          const { list: normalizedList } = normalizeStaffWithRepresentative(mergedList, companyInfo, currentUser);
+          if (normalizedList.length !== (staffList || []).length || JSON.stringify(normalizedList) !== JSON.stringify(staffList)) {
+            if (setStaffList) setStaffList(withoutSecrets(normalizedList));
+            await saveBundle(companyId, 'staffList', normalizedList);
+            localStorage.setItem(`staffList_${companyId}`, JSON.stringify(normalizedList));
           }
-        } else if (snap.empty && isMounted && currentScopedList.length === 0 && companyId && companyId !== 'linker_x_hq') {
-          // 회원사 최초 생성 시 대표 계정 자동 생성
-          const repUserId = (currentUser?.email && currentUser.email.includes('@'))
-            ? currentUser.email.split('@')[0]
-            : (currentUser?.userId || 'admin');
-          const repStaff = {
-            id: currentUser?.authUid || currentUser?.uid || `${companyId}_admin`,
-            userId: repUserId,
-            name: currentUser?.name || '대표자',
-            phone: currentUser?.phone || '',
-            email: currentUser?.email || '',
-            role: 'admin',
-            jobTitle: '대표',
-            department: '경영진',
-            zone: '본사',
-            warehouse: '기본 창고',
-            isCompanyAdmin: true,
-            isMasterAdmin: true,
-            accountStatus: 'linked',
-            linkedUid: currentUser?.authUid || currentUser?.uid || '',
-            linkedEmail: currentUser?.email || '',
-            linkedAt: new Date().toISOString(),
-            sequence: 1,
-            permissions: { ALL: true, orders: true, loading: true, delivery: true, invoices: true, inventory: true, catalog: true, reports: true },
-            companyId,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
-          };
-          if (setStaffList) setStaffList([repStaff]);
-          await saveBundle(companyId, 'staffList', [repStaff]);
-          localStorage.setItem(`staffList_${companyId}`, JSON.stringify([repStaff]));
-          try {
-            await setDoc(doc(db, 'companies', companyId, 'staffList', String(repStaff.id)), repStaff, { merge: true });
-          } catch {}
+        } else if (snap.empty && isMounted && companyId && companyId !== 'linker_x_hq') {
+          const { list: normalizedScoped, changed: scopedChanged } = normalizeStaffWithRepresentative(
+            currentScopedList,
+            companyInfo,
+            currentUser
+          );
+          if (normalizedScoped.length > 0) {
+            if (scopedChanged || normalizedScoped.length !== (staffList || []).length || JSON.stringify(normalizedScoped) !== JSON.stringify(staffList)) {
+              if (setStaffList) setStaffList(withoutSecrets(normalizedScoped));
+              await saveBundle(companyId, 'staffList', normalizedScoped);
+              localStorage.setItem(`staffList_${companyId}`, JSON.stringify(normalizedScoped));
+            }
+            const repItem = normalizedScoped.find(s => s.isRepresentative);
+            if (repItem) {
+              try {
+                await setDoc(doc(db, 'companies', companyId, 'staffList', String(repItem._docId || repItem.id)), withoutSecrets(repItem), { merge: true });
+              } catch {}
+            }
+          }
         }
       } catch (err) {
         console.warn('Auto sync staff failed:', err);
@@ -367,14 +459,35 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
       localStorage.setItem(`staffList_${companyId}`, JSON.stringify(nextStaffList));
 
       if (currentUser && (
+        (finalData.linkedUid && currentUser.authUid && finalData.linkedUid === currentUser.authUid) ||
         (trimmedUserId && currentUser.userId === trimmedUserId) ||
         (finalData.name && currentUser.name === finalData.name) ||
         (editingStaff?.id && String(currentUser.id) === String(editingStaff.id)) ||
         (finalData.id && String(currentUser.id) === String(finalData.id))
       )) {
-        const updatedUser = { ...currentUser, ...finalData };
+        const updatedUser = mergeSafeCurrentUserAfterStaffEdit(currentUser, finalData, companyInfo);
         if (setCurrentUser) setCurrentUser(updatedUser);
         localStorage.setItem('currentUser', JSON.stringify(updatedUser));
+      }
+
+      if (!isNewStaff && finalData.linkedUid && finalData.linkedUid !== currentUser?.authUid) {
+        const wasAdmin = isCompanyAdminIdentity(editingStaff, companyInfo);
+        const nowAdmin = isCompanyAdminIdentity(finalData, companyInfo);
+        if (wasAdmin !== nowAdmin) {
+          try {
+            await callAuth('updateMembership', {
+              companyId,
+              uid: finalData.linkedUid,
+              status: 'active',
+              targetRole: nowAdmin ? 'tenant_admin' : 'tenant_staff',
+              permissions: finalData.permissions || {}
+            });
+            fetchSeatSummary();
+          } catch (memErr) {
+            console.warn('Mobile membership role sync warning:', memErr);
+            alert('직원 카드는 저장되었으나 서버 권한 동기화에 실패했습니다: ' + (memErr?.message || ''));
+          }
+        }
       }
 
       if (logOperation) {
@@ -434,6 +547,12 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
         return;
       }
       const staff = typeof staffOrId === 'object' ? staffOrId : staffList.find(s => String(s.id) === String(staffOrId));
+      if (isInitialSignupRepresentative(staff, companyInfo)) {
+        if (!skipConfirm) {
+          alert('최초 가입 대표 관리자 계정은 삭제할 수 없습니다.');
+        }
+        return false;
+      }
 
       const docIdsToDelete = new Set();
       if (staff?._docId) docIdsToDelete.add(staff._docId);
@@ -531,7 +650,8 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
   const sortStaffList = (list) => {
     const cid = currentUser?.companyId;
     const baseList = cid ? filterBundleListForCompany(cid, 'staffList', list || []) : (list || []);
-    return [...baseList].sort((a, b) => {
+    const { list: enrichedList } = normalizeStaffWithRepresentative(baseList, companyInfo, currentUser);
+    return [...enrichedList].sort((a, b) => {
       const seqA = a.sequence !== undefined && a.sequence !== null && String(a.sequence).trim() !== '' ? a.sequence : null;
       const seqB = b.sequence !== undefined && b.sequence !== null && String(b.sequence).trim() !== '' ? b.sequence : null;
 
@@ -675,17 +795,17 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
       <WindowModal title="직원관리" onClose={onClose} width="100%">
         <div style={{ padding: '10px' }}>
           {/* Header */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'nowrap', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+              <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <UserPlus color="#3b82f6" size={18} strokeWidth={2.2} />
               </div>
-              <div>
-                <h2 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#1e293b', margin: 0 }}>직원 관리</h2>
-                <p style={{ fontSize: '0.72rem', color: '#64748b', margin: 0 }}>
-                  직원 정보 및 담당 창고 관리
-                  <span style={{ marginLeft: '6px', color: '#2563eb', fontWeight: 700 }}>(💡 드래그나 ▲▼ 버튼으로 순서 변경)</span>
-                </p>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                <h2 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#1e293b', margin: 0, whiteSpace: 'nowrap' }}>직원 관리</h2>
+                <HelpTooltip
+                  title="직원 관리 안내"
+                  text="직원 정보 및 담당 창고를 관리합니다. 드래그나 ▲▼ 버튼으로 직원 순서를 변경할 수 있습니다."
+                />
               </div>
             </div>
             
@@ -917,9 +1037,18 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
                       <span style={{ fontWeight: 800, fontSize: '0.98rem', color: '#1e293b', marginLeft: '4px' }}>
                         {staff.name}
                       </span>
-                      <span style={{ fontSize: '0.7rem', backgroundColor: '#f1f5f9', color: '#475569', padding: '2px 7px', borderRadius: '4px', fontWeight: 700 }}>
+                      <span style={{ fontSize: '0.7rem', backgroundColor: isInitialSignupRepresentative(staff, companyInfo) ? '#dbeafe' : '#f1f5f9', color: isInitialSignupRepresentative(staff, companyInfo) ? '#1d4ed8' : '#475569', padding: '2px 7px', borderRadius: '4px', fontWeight: 700 }}>
                         {staff.jobTitle || '사원'}
                       </span>
+                      {isInitialSignupRepresentative(staff, companyInfo) ? (
+                        <span style={{ fontSize: '0.66rem', fontWeight: 800, padding: '2px 6px', borderRadius: '999px', background: '#eff6ff', color: '#1d4ed8', border: '1px solid #93c5fd' }}>
+                          👑 대표 · 관리자 ID
+                        </span>
+                      ) : isCompanyAdminIdentity(staff, companyInfo) ? (
+                        <span style={{ fontSize: '0.66rem', fontWeight: 800, padding: '2px 6px', borderRadius: '999px', background: '#f0fdf4', color: '#15803d', border: '1px solid #86efac' }}>
+                          🛡️ 관리자 ID
+                        </span>
+                      ) : null}
                       {staff.accountStatus === 'linked' ? (
                         <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', background: '#ecfdf5', color: '#059669', border: '1px solid #a7f3d0', display: 'inline-flex', alignItems: 'center', gap: '3px' }} title={staff.linkedEmail || '연결됨'}>
                           <UserCheck size={11} /> 연결 완료
@@ -1009,6 +1138,7 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
           staffJobTitles={staffJobTitles}
           setStaffJobTitles={setStaffJobTitles}
           currentUser={currentUser}
+          companyInfo={companyInfo}
         />
       )}
 

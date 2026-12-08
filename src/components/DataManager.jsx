@@ -7,6 +7,7 @@ import {
   Activity, BarChart3, CheckCircle2, ArrowRight
 } from 'lucide-react';
 import WindowModal from './WindowModal';
+import HelpTooltip from './common/HelpTooltip';
 import { db } from '../firebase';
 import { collection, getDocs, writeBatch, doc, deleteDoc } from 'firebase/firestore';
 import { saveBundle } from '../utils/bundleSyncManager';
@@ -650,126 +651,127 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
 
   return (
     <>
-      <WindowModal title="데이터 전체 저장/불러오기/삭제 및 서버 백업 관리" onClose={onClose} width="1120px">
+      <WindowModal title="데이터 저장 · 불러오기 · 서버 백업" onClose={onClose} width="1120px">
         <div className="data-header">
           <div className="data-title-section">
-            <div className="data-icon-bg"><Database size={24} color="#2563eb" /></div>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <h2 className="data-title">데이터 전체 저장/불러오기/삭제 & 서버 백업 관리</h2>
-                {isAdmin ? (
-                  <span style={{ 
-                    fontSize: '0.72rem', 
-                    padding: '2px 8px', 
-                    borderRadius: '12px', 
-                    backgroundColor: '#dcfce7', 
-                    color: '#15803d', 
-                    fontWeight: 700 
-                  }}>
-                    관리자 인증됨
-                  </span>
-                ) : (
-                  <span style={{ 
-                    fontSize: '0.72rem', 
-                    padding: '2px 8px', 
-                    borderRadius: '12px', 
-                    backgroundColor: '#fee2e2', 
-                    color: '#b91c1c', 
-                    fontWeight: 700 
-                  }}>
-                    일반 직원 모드
-                  </span>
-                )}
-              </div>
-              <p className="data-desc">시스템의 전체 데이터를 클라우드 서버 또는 로컬 파일로 백업/복원하고, 주기적 백업 관리 및 초기화(영구삭제)를 수행합니다.</p>
+            <div className="data-icon-bg"><Database size={22} color="#2563eb" /></div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap', minWidth: 0 }}>
+              <h2 className="data-title" style={{ whiteSpace: 'nowrap' }}>데이터 백업 · 복원 · 삭제</h2>
+              <HelpTooltip
+                title="데이터 관리 및 복원 방식 안내"
+                items={[
+                  '서버 백업: 파일 다운로드 없이 클라우드 서버에 전체 데이터를 보관합니다.',
+                  'PC 파일 백업: 전체 데이터를 단일 JSON 파일로 내려받습니다.',
+                  '불러오기(복원): 백업 파일에 포함된 각 항목이 현재 데이터 위에 덮어씌워집니다(로그인 대표 계정은 보존).',
+                  '개별 삭제: 원하는 영역만 선택 삭제하며, 전표 삭제 시 현재 재고는 보존됩니다.'
+                ]}
+              />
+              {isAdmin ? (
+                <span style={{
+                  fontSize: '0.72rem',
+                  padding: '2px 8px',
+                  borderRadius: '12px',
+                  backgroundColor: '#dcfce7',
+                  color: '#15803d',
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0
+                }}>
+                  관리자
+                </span>
+              ) : (
+                <span style={{
+                  fontSize: '0.72rem',
+                  padding: '2px 8px',
+                  borderRadius: '12px',
+                  backgroundColor: '#fee2e2',
+                  color: '#b91c1c',
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0
+                }}>
+                  일반직원
+                </span>
+              )}
             </div>
           </div>
         </div>
 
         {/* --- 1. 상단 4개 주요 기능 카드 그리드 --- */}
-        <div className="data-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
+        <div className="data-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
           
-          {/* Card 1: 서버에 즉시 백업 저장 (신규) */}
-          <div className="data-card" style={{ borderColor: '#bfdbfe', background: '#f8fafc' }}>
-            <div className="card-icon blue"><CloudUpload size={32} /></div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <h3 className="card-title">서버 백업 저장</h3>
-              <span style={{ fontSize: '0.68rem', background: '#eff6ff', color: '#1d4ed8', padding: '1px 6px', borderRadius: '4px', fontWeight: 700 }}>추천</span>
+          {/* Card 1: 서버 백업 저장 */}
+          <div className="data-card compact" style={{ borderColor: '#bfdbfe', background: '#f8fafc' }}>
+            <div className="card-icon blue"><CloudUpload size={26} /></div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginBottom: '12px' }}>
+              <h3 className="card-title" style={{ margin: 0 }}>서버 백업</h3>
+              <span style={{ fontSize: '0.68rem', background: '#eff6ff', color: '#1d4ed8', padding: '1px 6px', borderRadius: '4px', fontWeight: 700, whiteSpace: 'nowrap' }}>추천</span>
+              <HelpTooltip text="파일 저장 없이 파이어베이스 클라우드 서버에 전체 데이터를 즉시 백업합니다." size={14} />
             </div>
-            <p className="card-desc">
-              별도 파일 다운로드 없이 파이어베이스 클라우드 서버에 현재 시스템 전체 데이터를 안전하게 즉시 백업 저장합니다.
-            </p>
-            <button 
-              className="btn-data blue" 
+            <button
+              className="btn-data blue"
               onClick={handleSaveToServer}
               disabled={isSavingServer || isDeleting}
+              style={{ whiteSpace: 'nowrap' }}
             >
-              {isSavingServer ? <RefreshCw size={18} className="animate-spin" /> : <CloudUpload size={18} />} 
-              {isSavingServer ? '서버 저장 중...' : '전체 데이터 백업 서버에 저장하기'}
+              {isSavingServer ? <RefreshCw size={16} className="animate-spin" /> : <CloudUpload size={16} />}
+              <span>{isSavingServer ? '저장 중...' : '서버 백업 저장'}</span>
             </button>
           </div>
 
-          {/* Card 2: 로컬 파일로 다운로드 (PC 백업) */}
-          <div className="data-card">
-            <div className="card-icon" style={{ backgroundColor: '#f1f5f9', color: '#475569' }}><Download size={32} /></div>
-            <h3 className="card-title">PC 파일 백업 (.json)</h3>
-            <p className="card-desc">
-              회원사 전체 데이터를 사용자의 PC 컴퓨터에 단일 JSON 파일 형태로 즉시 내려받아 영구 보관합니다.
-            </p>
-            <button className="btn-data" style={{ backgroundColor: '#475569', color: '#fff' }} onClick={handleDownload}>
-              <Download size={18} /> PC에 파일 다운로드
-            </button>
-          </div>
-
-          {/* Card 3: 로컬 파일에서 복구 */}
-          <div className="data-card">
-            <div className="card-icon green"><Upload size={32} /></div>
-            <h3 className="card-title">PC 백업 파일 복원</h3>
-            <p className="card-desc">
-              PC에 보관 중인 백업 JSON 파일을 업로드하여 시스템의 모든 상태를 손쉽게 완벽 복원합니다.
-            </p>
-            <div className="warning-box yellow" style={{ marginBottom: '12px' }}>
-              <AlertTriangle size={14} />
-              <span>주의: 복원 시 현재 데이터가 파일 데이터로 덮어씌워집니다.</span>
+          {/* Card 2: PC 파일 백업 */}
+          <div className="data-card compact">
+            <div className="card-icon" style={{ backgroundColor: '#f1f5f9', color: '#475569' }}><Download size={26} /></div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginBottom: '12px' }}>
+              <h3 className="card-title" style={{ margin: 0 }}>PC 백업</h3>
+              <HelpTooltip text="전체 데이터를 JSON 파일 형태로 내려받아 보관합니다." size={14} />
             </div>
-            <button className="btn-data-outline" onClick={() => fileInputRef.current.click()}>
-              <Upload size={18} /> PC 파일 선택 후 복원
+            <button className="btn-data" style={{ backgroundColor: '#475569', color: '#fff', whiteSpace: 'nowrap' }} onClick={handleDownload}>
+              <Download size={16} /> <span>파일 다운로드</span>
+            </button>
+          </div>
+
+          {/* Card 3: PC 백업 파일 복원 */}
+          <div className="data-card compact">
+            <div className="card-icon green"><Upload size={26} /></div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginBottom: '6px' }}>
+              <h3 className="card-title" style={{ margin: 0 }}>파일 복원</h3>
+              <HelpTooltip text="JSON 백업 파일을 불러옵니다. 복원 시 현재 데이터는 파일 데이터로 덮어씌워집니다." size={14} />
+            </div>
+            <div className="warning-box yellow compact-warn">
+              <AlertTriangle size={13} style={{ flexShrink: 0 }} />
+              <span>기존 데이터 덮어씀</span>
+            </div>
+            <button className="btn-data-outline" onClick={() => fileInputRef.current.click()} style={{ whiteSpace: 'nowrap' }}>
+              <Upload size={16} /> <span>파일 선택 복원</span>
             </button>
             <input type="file" ref={fileInputRef} style={{ display: 'none' }} accept=".json" onChange={handleFileChange} />
           </div>
 
-          {/* Card 4: 모든 데이터 삭제 (전체 초기화) */}
-          <div className="data-card" style={{ borderColor: '#fecaca' }}>
-            <div className="card-icon red"><Trash2 size={32} /></div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-              <h3 className="card-title" style={{ margin: 0 }}>모든 데이터 삭제</h3>
-              <span style={{ 
-                fontSize: '0.7rem', 
-                fontWeight: 700, 
-                color: '#ef4444', 
-                backgroundColor: '#fee2e2', 
-                padding: '2px 6px', 
-                borderRadius: '4px' 
-              }}>
-                관리자 전용
+          {/* Card 4: 전체 초기화 */}
+          <div className="data-card compact" style={{ borderColor: '#fecaca' }}>
+            <div className="card-icon red"><Trash2 size={26} /></div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginBottom: '6px' }}>
+              <h3 className="card-title" style={{ margin: 0 }}>전체 삭제</h3>
+              <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#ef4444', backgroundColor: '#fee2e2', padding: '1px 6px', borderRadius: '4px', whiteSpace: 'nowrap' }}>
+                관리자
               </span>
+              <HelpTooltip text="거래처, 품목, 전표, 재고이동 등 DB의 모든 데이터를 영구 삭제합니다." size={14} />
             </div>
-            <p className="card-desc" style={{ marginTop: '8px' }}>
-              거래처, 상품, 매출/매입, 발주/수주, 주문서, 재고이동, 최근현황 등 파이어베이스에 저장된 모든 데이터를 실제로 영구 삭제합니다.
-            </p>
-            <div className="warning-box red" style={{ marginBottom: '12px' }}>
-              <AlertTriangle size={14} />
-              <span>경고: 파이어베이스 DB 문서 및 번들이 완전히 영구 삭제됩니다.</span>
+            <div className="warning-box red compact-warn">
+              <AlertTriangle size={13} style={{ flexShrink: 0 }} />
+              <span>복구 불가 · 영구 삭제</span>
             </div>
-            <button 
-              className="btn-data red" 
+            <button
+              className="btn-data red"
               onClick={handleClickDelete}
               style={{
                 opacity: isAdmin ? 1 : 0.65,
-                cursor: isAdmin ? 'pointer' : 'not-allowed'
+                cursor: isAdmin ? 'pointer' : 'not-allowed',
+                whiteSpace: 'nowrap'
               }}
             >
-              <Trash2 size={18} /> 전체 데이터 초기화
+              <Trash2 size={16} /> <span>전체 초기화</span>
             </button>
           </div>
 
@@ -777,84 +779,83 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
 
         {/* --- 2. 날짜별 서버 백업 파일 보관함 & 자동 백업 주기 설정 섹션 --- */}
         <div style={{
-          margin: '0 32px 24px 32px',
-          padding: '22px',
+          margin: '0 16px 18px 16px',
+          padding: '16px',
           background: '#ffffff',
-          borderRadius: '16px',
+          borderRadius: '14px',
           border: '1.5px solid #bfdbfe',
           boxShadow: '0 4px 12px rgba(37,99,235,0.06)'
         }}>
           {/* Header & Controls */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '14px', borderBottom: '1px solid #e2e8f0', paddingBottom: '16px', marginBottom: '16px' }}>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Cloud size={22} color="#2563eb" />
-                <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#1e3a8a' }}>
-                  ☁️ 날짜별 서버 백업 보관함 & 자동 백업 관리
-                </h3>
-                <span style={{ fontSize: '0.75rem', background: '#dbeafe', color: '#1e40af', padding: '2px 8px', borderRadius: '12px', fontWeight: 700 }}>
-                  총 {serverBackups.length}개 보관 중
-                </span>
-              </div>
-              <p style={{ margin: '4px 0 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-                파이어베이스 서버에 안전하게 보관된 날짜별 백업본을 언제든지 확인하고, 클릭 한 번으로 서버에서 즉시 불러와 복원할 수 있습니다.
-              </p>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', borderBottom: '1px solid #e2e8f0', paddingBottom: '12px', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+              <Cloud size={20} color="#2563eb" style={{ flexShrink: 0 }} />
+              <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: '#1e3a8a', whiteSpace: 'nowrap' }}>
+                서버 백업 보관함
+              </h3>
+              <span style={{ fontSize: '0.75rem', background: '#dbeafe', color: '#1e40af', padding: '2px 8px', borderRadius: '12px', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                {serverBackups.length}개
+              </span>
+              <HelpTooltip
+                title="서버 백업 보관함 안내"
+                text="클라우드에 저장된 백업본을 원클릭으로 복원하거나 다운로드할 수 있습니다."
+                size={14}
+              />
             </div>
 
             {/* Actions: 백업 주기 선택 + 로컬 파일 업로드 버튼 */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              
-              {/* 백업 주기 선택 드롭다운 */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#f8fafc', padding: '6px 12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
-                <Clock size={16} color="#64748b" />
-                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155' }}>백업 주기:</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'nowrap', overflowX: 'auto', maxWidth: '100%' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', background: '#f8fafc', padding: '5px 8px', borderRadius: '8px', border: '1px solid #cbd5e1', flexShrink: 0 }}>
+                <Clock size={14} color="#64748b" />
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#334155', whiteSpace: 'nowrap' }}>주기</span>
                 <select
                   value={backupSettings.autoBackupCycle || 'daily'}
                   onChange={handleCycleChange}
                   disabled={isSavingCycle || !isAdmin}
                   style={{
-                    padding: '4px 8px',
+                    padding: '3px 6px',
                     borderRadius: '6px',
                     border: '1px solid #94a3b8',
-                    fontSize: '0.8rem',
+                    fontSize: '0.76rem',
                     fontWeight: 700,
                     color: '#1e293b',
                     background: '#fff',
                     cursor: 'pointer'
                   }}
                 >
-                  <option value="daily">매일 1회 자동 백업 (권장)</option>
-                  <option value="weekly">매주 1회 자동 백업 (월요일)</option>
-                  <option value="monthly">매월 1회 자동 백업 (1일)</option>
-                  <option value="manual">수동 백업만 사용</option>
+                  <option value="daily">매일 자동</option>
+                  <option value="weekly">매주 (월)</option>
+                  <option value="monthly">매월 (1일)</option>
+                  <option value="manual">수동만</option>
                 </select>
                 {cycleSaveSuccess && (
-                  <span style={{ fontSize: '0.72rem', color: '#059669', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '2px' }}>
-                    <Check size={13} /> 저장됨
+                  <span style={{ fontSize: '0.7rem', color: '#059669', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '2px', whiteSpace: 'nowrap' }}>
+                    <Check size={12} /> 저장
                   </span>
                 )}
               </div>
 
-              {/* PC 백업 파일 업로드하여 서버에 보관하기 버튼 */}
               <button
                 type="button"
                 onClick={() => serverUploadFileInputRef.current && serverUploadFileInputRef.current.click()}
                 disabled={isSavingServer || !isAdmin}
                 style={{
-                  display: 'flex',
+                  display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  padding: '8px 14px',
+                  gap: '5px',
+                  padding: '7px 10px',
                   borderRadius: '8px',
                   border: '1px solid #93c5fd',
                   background: '#eff6ff',
                   color: '#1d4ed8',
-                  fontSize: '0.82rem',
+                  fontSize: '0.76rem',
                   fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
                   cursor: isAdmin ? 'pointer' : 'not-allowed'
                 }}
               >
-                <FolderUp size={16} /> PC 파일 업로드하여 서버에 보관
+                <FolderUp size={14} /> 파일 올리기
               </button>
               <input
                 type="file"
@@ -864,7 +865,6 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
                 onChange={handleUploadFileToServer}
               />
 
-              {/* 새로고침 */}
               <button
                 type="button"
                 onClick={loadBackupsAndSettings}
@@ -873,35 +873,40 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
                   background: '#f1f5f9',
                   border: '1px solid #cbd5e1',
                   borderRadius: '8px',
-                  padding: '8px 10px',
+                  padding: '7px 9px',
                   cursor: 'pointer',
-                  color: '#475569'
+                  color: '#475569',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  flexShrink: 0
                 }}
                 title="새로고침"
               >
-                <RefreshCw size={15} className={isLoadingBackups ? 'animate-spin' : ''} />
+                <RefreshCw size={14} className={isLoadingBackups ? 'animate-spin' : ''} />
               </button>
             </div>
           </div>
 
           {/* Filters & Search */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
-            <div style={{ display: 'flex', gap: '4px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', gap: '4px', flexWrap: 'nowrap', overflowX: 'auto' }}>
               {[
-                { id: 'all', label: '전체 백업' },
+                { id: 'all', label: '전체' },
                 { id: 'today', label: '오늘' },
-                { id: 'week', label: '최근 7일' },
+                { id: 'week', label: '7일' },
                 { id: 'month', label: '이번 달' }
               ].map(f => (
                 <button
                   key={f.id}
                   onClick={() => setBackupDateFilter(f.id)}
                   style={{
-                    padding: '5px 12px',
+                    padding: '5px 10px',
                     borderRadius: '6px',
-                    fontSize: '0.78rem',
+                    fontSize: '0.75rem',
                     fontWeight: 700,
                     cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
                     border: backupDateFilter === f.id ? '1px solid #2563eb' : '1px solid #e2e8f0',
                     background: backupDateFilter === f.id ? '#2563eb' : '#fff',
                     color: backupDateFilter === f.id ? '#fff' : '#64748b'
@@ -912,11 +917,11 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
               ))}
             </div>
 
-            <div style={{ position: 'relative', width: '260px' }}>
+            <div style={{ position: 'relative', width: '210px', maxWidth: '100%' }}>
               <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
               <input
                 type="text"
-                placeholder="백업 명칭, 생성자, 날짜 검색..."
+                placeholder="백업명·날짜 검색"
                 value={backupSearchQuery}
                 onChange={(e) => setBackupSearchQuery(e.target.value)}
                 style={{
@@ -924,7 +929,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
                   padding: '6px 10px 6px 30px',
                   borderRadius: '6px',
                   border: '1px solid #cbd5e1',
-                  fontSize: '0.8rem',
+                  fontSize: '0.78rem',
                   outline: 'none',
                   boxSizing: 'border-box'
                 }}
@@ -948,10 +953,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
               color: '#64748b'
             }}>
               <Cloud size={32} color="#94a3b8" style={{ margin: '0 auto 8px' }} />
-              <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#334155' }}>저장된 서버 백업 파일이 없습니다.</div>
-              <div style={{ fontSize: '0.8rem', marginTop: '4px' }}>
-                위의 <strong>'전체 데이터 백업 서버에 저장하기'</strong> 버튼을 클릭하여 첫 번째 백업을 생성해 보세요!
-              </div>
+              <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#334155' }}>저장된 서버 백업이 없습니다.</div>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '420px', overflowY: 'auto' }}>
@@ -1012,29 +1014,31 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
                   </div>
 
                   {/* Actions for this backup */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                    {/* 서버에서 바로 불러오기 (원클릭 복원) */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0, flexWrap: 'nowrap' }}>
+                    {/* 서버에서 바로 불러오기 */}
                     <button
                       type="button"
                       onClick={() => handleRestoreFromServer(bk)}
                       disabled={isRestoringServer || !isAdmin}
                       style={{
-                        display: 'flex',
+                        display: 'inline-flex',
                         alignItems: 'center',
                         gap: '4px',
                         background: '#2563eb',
                         color: '#ffffff',
                         border: 'none',
                         borderRadius: '6px',
-                        padding: '7px 12px',
-                        fontSize: '0.8rem',
+                        padding: '6px 10px',
+                        fontSize: '0.76rem',
                         fontWeight: 800,
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
                         cursor: isAdmin ? 'pointer' : 'not-allowed',
                         boxShadow: '0 1px 3px rgba(37,99,235,0.3)'
                       }}
-                      title="서버에서 바로 파일 불러와서 시스템 복원"
+                      title="서버에서 바로 불러와 복원"
                     >
-                      <Sparkles size={14} /> 서버에서 바로 불러오기
+                      <Sparkles size={13} /> 서버 복원
                     </button>
 
                     {/* PC 다운로드 */}
@@ -1042,21 +1046,23 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
                       type="button"
                       onClick={() => handleDownloadServerBackup(bk)}
                       style={{
-                        display: 'flex',
+                        display: 'inline-flex',
                         alignItems: 'center',
                         gap: '4px',
                         background: '#f8fafc',
                         color: '#475569',
                         border: '1px solid #cbd5e1',
                         borderRadius: '6px',
-                        padding: '7px 10px',
-                        fontSize: '0.78rem',
+                        padding: '6px 9px',
+                        fontSize: '0.75rem',
                         fontWeight: 700,
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
                         cursor: 'pointer'
                       }}
-                      title="PC로 파일 다운로드"
+                      title="PC로 다운로드"
                     >
-                      <Download size={14} /> 다운로드
+                      <Download size={13} /> 저장
                     </button>
 
                     {/* 삭제 */}
@@ -1065,21 +1071,23 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
                       onClick={() => handleDeleteServerBackup(bk)}
                       disabled={!isAdmin}
                       style={{
-                        display: 'flex',
+                        display: 'inline-flex',
                         alignItems: 'center',
                         gap: '2px',
                         background: '#fff',
                         color: '#dc2626',
                         border: '1px solid #fecaca',
                         borderRadius: '6px',
-                        padding: '7px 9px',
-                        fontSize: '0.78rem',
+                        padding: '6px 8px',
+                        fontSize: '0.75rem',
                         fontWeight: 700,
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
                         cursor: isAdmin ? 'pointer' : 'not-allowed'
                       }}
                       title="서버 백업 삭제"
                     >
-                      <Trash2 size={14} />
+                      <Trash2 size={13} />
                     </button>
                   </div>
                 </div>
@@ -1090,25 +1098,24 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
 
         {/* --- 3. 데이터별 개별 삭제 섹션 --- */}
         <div style={{
-          margin: '0 32px 24px 32px',
-          padding: '20px',
+          margin: '0 16px 20px 16px',
+          padding: '16px',
           background: '#fff',
-          borderRadius: '16px',
+          borderRadius: '14px',
           border: '1px solid #fee2e2',
           boxShadow: '0 1px 3px rgba(0,0,0,0.05)'
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', gap: '8px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Trash2 size={20} color="#dc2626" />
-              <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: '#991b1b' }}>데이터별 개별 삭제 (카테고리별)</h3>
+              <Trash2 size={18} color="#dc2626" />
+              <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#991b1b', whiteSpace: 'nowrap' }}>항목별 선택 삭제</h3>
+              <HelpTooltip
+                title="항목별 선택 삭제 안내"
+                text="원하는 항목만 선택해 영구 삭제합니다. 전표 삭제 시 현재 재고(현재고)는 변동 없이 보존되며, 작업 전 상단에서 백업을 권장합니다."
+                size={14}
+              />
             </div>
-            <span style={{ fontSize: '0.75rem', color: '#b91c1c', background: '#fef2f2', padding: '2px 8px', borderRadius: '4px', fontWeight: 600 }}>
-              전체 초기화 없이 원하는 데이터만 안전하게 선별 삭제
-            </span>
           </div>
-          <p style={{ fontSize: '0.84rem', color: '#64748b', margin: '0 0 14px 0' }}>
-            전체 초기화 대신 특정 영역의 데이터만 영구 삭제하고 초기 상태로 되돌립니다. 삭제 전 반드시 위에서 백업(서버 저장 또는 파일 저장)을 진행해 주세요.
-          </p>
 
           {/* 기간 선택 컨트롤 */}
           <div style={{
@@ -1116,183 +1123,97 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
             flexWrap: 'wrap',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '12px',
+            gap: '8px',
             backgroundColor: '#fff',
             border: '1px solid #fecaca',
             borderRadius: '10px',
-            padding: '12px 16px',
-            marginBottom: '16px'
+            padding: '10px 12px',
+            marginBottom: '12px'
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-              <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#334155' }}>삭제 대상 기간:</span>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.84rem', cursor: 'pointer', fontWeight: deleteMode === 'all' ? 700 : 500, color: deleteMode === 'all' ? '#dc2626' : '#64748b' }}>
-                <input 
-                  type="radio" 
-                  name="dataManagerDeleteMode" 
-                  checked={deleteMode === 'all'} 
-                  onChange={() => setDeleteMode('all')} 
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'nowrap' }}>
+              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#334155', whiteSpace: 'nowrap' }}>기간</span>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.8rem', cursor: 'pointer', fontWeight: deleteMode === 'all' ? 700 : 500, color: deleteMode === 'all' ? '#dc2626' : '#64748b', whiteSpace: 'nowrap' }}>
+                <input
+                  type="radio"
+                  name="dataManagerDeleteMode"
+                  checked={deleteMode === 'all'}
+                  onChange={() => setDeleteMode('all')}
                 />
-                전체 기간
+                전체
               </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.84rem', cursor: 'pointer', fontWeight: deleteMode === 'period' ? 700 : 500, color: deleteMode === 'period' ? '#dc2626' : '#64748b' }}>
-                <input 
-                  type="radio" 
-                  name="dataManagerDeleteMode" 
-                  checked={deleteMode === 'period'} 
-                  onChange={() => setDeleteMode('period')} 
+              <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.8rem', cursor: 'pointer', fontWeight: deleteMode === 'period' ? 700 : 500, color: deleteMode === 'period' ? '#dc2626' : '#64748b', whiteSpace: 'nowrap' }}>
+                <input
+                  type="radio"
+                  name="dataManagerDeleteMode"
+                  checked={deleteMode === 'period'}
+                  onChange={() => setDeleteMode('period')}
                 />
-                기간 지정 삭제
+                기간 지정
               </label>
             </div>
 
             {deleteMode === 'period' && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Calendar size={16} color="#64748b" />
-                <input 
-                  type="date" 
-                  value={deleteStartDate} 
-                  onChange={(e) => setDeleteStartDate(e.target.value)} 
-                  style={{ padding: '5px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.82rem', outline: 'none' }}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Calendar size={14} color="#64748b" />
+                <input
+                  type="date"
+                  value={deleteStartDate}
+                  onChange={(e) => setDeleteStartDate(e.target.value)}
+                  style={{ padding: '4px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.78rem', outline: 'none' }}
                 />
-                <span style={{ fontSize: '0.82rem', color: '#64748b' }}>~</span>
-                <input 
-                  type="date" 
-                  value={deleteEndDate} 
-                  onChange={(e) => setDeleteEndDate(e.target.value)} 
-                  style={{ padding: '5px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.82rem', outline: 'none' }}
+                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>~</span>
+                <input
+                  type="date"
+                  value={deleteEndDate}
+                  onChange={(e) => setDeleteEndDate(e.target.value)}
+                  style={{ padding: '4px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.78rem', outline: 'none' }}
                 />
               </div>
             )}
 
-            <div style={{ fontSize: '0.78rem', color: '#059669', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <span>🛡️ 전표 삭제 시 실시간 최종재고(현재고)는 변동되지 않고 안전하게 보존됩니다.</span>
+            <div style={{ fontSize: '0.74rem', color: '#059669', fontWeight: 700, whiteSpace: 'nowrap' }}>
+              현재고 보존
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
-            <button 
-              type="button"
-              disabled={isDeleting}
-              onClick={() => handleDeleteCategory('partner', '거래처')}
-              style={{
-                padding: '10px 14px', borderRadius: '8px', border: '1px solid #fecaca', background: '#fff5f5',
-                color: '#dc2626', fontWeight: 600, fontSize: '0.82rem', cursor: 'pointer', display: 'flex',
-                alignItems: 'center', justifyContent: 'center', gap: '6px'
-              }}
-            >
-              <Trash2 size={14} /> 거래처 데이터 삭제
-            </button>
-            <button 
-              type="button"
-              disabled={isDeleting}
-              onClick={() => handleDeleteCategory('product', '품목')}
-              style={{
-                padding: '10px 14px', borderRadius: '8px', border: '1px solid #fecaca', background: '#fff5f5',
-                color: '#dc2626', fontWeight: 600, fontSize: '0.82rem', cursor: 'pointer', display: 'flex',
-                alignItems: 'center', justifyContent: 'center', gap: '6px'
-              }}
-            >
-              <Trash2 size={14} /> 품목 데이터 삭제
-            </button>
-            <button 
-              type="button"
-              disabled={isDeleting}
-              onClick={() => handleDeleteCategory('salesLedger', '매출처원장')}
-              style={{
-                padding: '10px 14px', borderRadius: '8px', border: '1px solid #fecaca', background: '#fff5f5',
-                color: '#dc2626', fontWeight: 600, fontSize: '0.82rem', cursor: 'pointer', display: 'flex',
-                alignItems: 'center', justifyContent: 'center', gap: '6px'
-              }}
-            >
-              <Trash2 size={14} /> 매출원장/전표 삭제
-            </button>
-            <button 
-              type="button"
-              disabled={isDeleting}
-              onClick={() => handleDeleteCategory('purchaseLedger', '매입처원장')}
-              style={{
-                padding: '10px 14px', borderRadius: '8px', border: '1px solid #fecaca', background: '#fff5f5',
-                color: '#dc2626', fontWeight: 600, fontSize: '0.82rem', cursor: 'pointer', display: 'flex',
-                alignItems: 'center', justifyContent: 'center', gap: '6px'
-              }}
-            >
-              <Trash2 size={14} /> 매입원장/전표 삭제
-            </button>
-            <button 
-              type="button"
-              disabled={isDeleting}
-              onClick={() => handleDeleteCategory('orders', '수주 및 발주')}
-              style={{
-                padding: '10px 14px', borderRadius: '8px', border: '1px solid #fecaca', background: '#fff5f5',
-                color: '#dc2626', fontWeight: 600, fontSize: '0.82rem', cursor: 'pointer', display: 'flex',
-                alignItems: 'center', justifyContent: 'center', gap: '6px'
-              }}
-            >
-              <Trash2 size={14} /> 수주/발주 데이터 삭제
-            </button>
-            <button 
-              type="button"
-              disabled={isDeleting}
-              onClick={() => handleDeleteCategory('quotations', '주문서/견적서')}
-              style={{
-                padding: '10px 14px', borderRadius: '8px', border: '1px solid #fecaca', background: '#fff5f5',
-                color: '#dc2626', fontWeight: 600, fontSize: '0.82rem', cursor: 'pointer', display: 'flex',
-                alignItems: 'center', justifyContent: 'center', gap: '6px'
-              }}
-            >
-              <Trash2 size={14} /> 주문서/견적서 삭제
-            </button>
-            <button 
-              type="button"
-              disabled={isDeleting}
-              onClick={() => handleDeleteCategory('inventoryTransfer', '재고이동내역')}
-              style={{
-                padding: '10px 14px', borderRadius: '8px', border: '1px solid #fecaca', background: '#fff5f5',
-                color: '#dc2626', fontWeight: 600, fontSize: '0.82rem', cursor: 'pointer', display: 'flex',
-                alignItems: 'center', justifyContent: 'center', gap: '6px'
-              }}
-            >
-              <Trash2 size={14} /> 재고이동내역 삭제
-            </button>
-            <button 
-              type="button"
-              disabled={isDeleting}
-              onClick={() => handleDeleteCategory('actionLogs', '최근처리현황')}
-              style={{
-                padding: '10px 14px', borderRadius: '8px', border: '1px solid #fecaca', background: '#fff5f5',
-                color: '#dc2626', fontWeight: 600, fontSize: '0.82rem', cursor: 'pointer', display: 'flex',
-                alignItems: 'center', justifyContent: 'center', gap: '6px'
-              }}
-            >
-              <Trash2 size={14} /> 최근처리현황 로그 삭제
-            </button>
-            <button 
-              type="button"
-              disabled={isDeleting}
-              onClick={() => handleDeleteCategory('schedules', '일정 및 로그')}
-              style={{
-                padding: '10px 14px', borderRadius: '8px', border: '1px solid #fecaca', background: '#fff5f5',
-                color: '#dc2626', fontWeight: 600, fontSize: '0.82rem', cursor: 'pointer', display: 'flex',
-                alignItems: 'center', justifyContent: 'center', gap: '6px'
-              }}
-            >
-              <Trash2 size={14} /> 일정/로그 데이터 삭제
-            </button>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(128px, 1fr))', gap: '8px' }}>
+            {[
+              { key: 'partner', catLabel: '거래처', label: '거래처 삭제' },
+              { key: 'product', catLabel: '품목', label: '품목 삭제' },
+              { key: 'salesLedger', catLabel: '매출원장', label: '매출·원장 삭제' },
+              { key: 'purchaseLedger', catLabel: '매입원장', label: '매입·원장 삭제' },
+              { key: 'orders', catLabel: '수주발주', label: '수주·발주 삭제' },
+              { key: 'quotations', catLabel: '주문서', label: '주문·견적 삭제' },
+              { key: 'inventoryTransfer', catLabel: '재고이동', label: '재고이동 삭제' },
+              { key: 'actionLogs', catLabel: '처리현황', label: '처리현황 삭제' },
+              { key: 'schedules', catLabel: '일정', label: '일정 삭제' }
+            ].map(item => (
+              <button
+                key={item.key}
+                type="button"
+                disabled={isDeleting}
+                onClick={() => handleDeleteCategory(item.key, item.catLabel)}
+                style={{
+                  padding: '9px 8px',
+                  borderRadius: '8px',
+                  border: '1px solid #fecaca',
+                  background: '#fff5f5',
+                  color: '#dc2626',
+                  fontWeight: 700,
+                  fontSize: '0.78rem',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '4px',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0
+                }}
+              >
+                <Trash2 size={13} /> {item.label}
+              </button>
+            ))}
           </div>
-        </div>
-
-        {/* Footer Notice */}
-        <div className="data-guide-footer">
-          <div className="guide-title">
-            <ShieldAlert size={20} color="#3b82f6" />
-            <span>안전한 클라우드 백업 및 데이터 관리 가이드</span>
-          </div>
-          <ul className="guide-list">
-            <li><strong>클라우드 서버 백업:</strong> 파이어베이스 클라우드 서버에 전체 데이터를 실시간으로 보관하여 PC 기기 변경이나 분실 시에도 즉시 복원할 수 있습니다.</li>
-            <li><strong>자동 백업 주기:</strong> '매일 1회' 설정 시 관리자가 로그인할 때 하루 1회 자동으로 백업본을 클라우드 서버에 생성합니다.</li>
-            <li><strong>원클릭 서버 복원:</strong> 백업 목록에서 '서버에서 바로 불러오기' 버튼을 누르면 다운로드나 파일 업로드 없이 클라우드에서 즉시 1초 만에 복원됩니다.</li>
-            <li><strong>전체 데이터 삭제:</strong> 파이어베이스에 저장된 모든 데이터(거래처, 품목, 매출/매입, 입금/출금, 수주/발주, 주문서, 재고이동, 최근현황, 번들)를 영구 삭제합니다.</li>
-          </ul>
         </div>
       </WindowModal>
 

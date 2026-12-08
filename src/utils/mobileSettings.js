@@ -8,7 +8,7 @@ export const DEFAULT_MOBILE_SETTINGS = {
   soundVolume: 0.15,             // 효과음 볼륨 (0.05 ~ 0.5)
   soundTone: 'pop',             // 효과음 종류: 'pop' (깔끔한 팝), 'click' (타건음), 'chime' (맑은 벨), 'soft' (부드러운 탭)
   enableHaptic: true,           // 모바일 터치 진동(햅틱) 피드백 (기본 ON)
-  enableMissRing: true,         // 모바일 미스링 AI 비서 활성화
+  enableMissRing: true,         // 모바일 기기별 미스링 표시 허용 (슈퍼관리자 기본 비활성화 시 숨김 유지)
   fontScale: 100,               // 모바일 글자 가독성 배율 (%: 95, 100, 105, 110, 115)
   showMenuIcons: true,          // 드로어 및 퀵메뉴 아이콘(이모지) 표시
   enableCompactMode: false,     // 모바일 고밀도 간편 모드

@@ -215,11 +215,23 @@ export const MENU_ID_TO_PERM = {
  */
 export const hasMenuPermission = (currentUser, permName) => {
   if (!currentUser) return false;
+  if (currentUser.role === 'partner' || currentUser.authRole === 'partner') return false;
 
-  // 최고관리자, admin, 대표자, ALL 권한은 모든 메뉴 프리패스
-  if (
+  // 플랫폼 관리자(지원 모드 제외) 분리 및 서버 tenant_staff 권한 경계 유지
+  if (currentUser.authRole === 'platform_admin' || currentUser.role === 'super_admin' || currentUser.isPlatformAdmin === true) {
+    return Boolean(currentUser.isPlatformSupportMode);
+  }
+  if (currentUser.authRole === 'tenant_staff') {
+    const p = currentUser.permissions || {};
+    if (p[permName] !== undefined) return Boolean(p[permName]);
+    // Fall through to canonical mobile/desktop mapping checks below
+  } else if (
+    currentUser.authRole === 'tenant_admin' ||
+    currentUser.role === 'tenant_admin' ||
+    currentUser.isTenantAdmin === true ||
+    currentUser.isRepresentative === true ||
+    currentUser.isAdmin === true ||
     currentUser.role === 'admin' ||
-    currentUser.role === 'super_admin' ||
     currentUser.role === 'company' ||
     currentUser.role === 'owner' ||
     currentUser.role === 'representative' ||

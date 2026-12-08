@@ -5,6 +5,7 @@ import PartnerSearchInput from './PartnerSearchInput';
 import { matchesInitialSound, convertEnToKo } from '../utils/koreanUtils';
 import './PurchaseInvoice.css';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
+import HelpTooltip from './common/HelpTooltip';
 
 const PurchaseInvoice = ({ onClose, products, partners, staffList, onSave, purchaseInvoices = [], editingInvoice = null, onOpenLedger, onDeleteInvoice, selectedDate, themeColor: propThemeColor, warehouses = [], currentUser }) => {
   const themeColor = propThemeColor || '#3b82f6';
@@ -508,8 +509,9 @@ const PurchaseInvoice = ({ onClose, products, partners, staffList, onSave, purch
         {/* Product Add Card */}
         <div style={{ backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
           <div style={{ position: 'relative' }} ref={productSearchRef}>
-            <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: '#475569', marginBottom: '3px' }}>
-              품목 검색 <span style={{ fontSize: '0.68rem', color: '#94a3b8', fontWeight: 400 }}>초성 가능</span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.72rem', fontWeight: 700, color: '#475569', marginBottom: '3px' }}>
+              <span>품목 검색</span>
+              <HelpTooltip title="품목·초성 검색" text="품목명 또는 초성(예: ㅋㄹ)으로 검색합니다." size={12} />
             </label>
             <div style={{ position: 'relative' }}>
               <Search size={14} style={{ position: 'absolute', left: '8px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
@@ -518,7 +520,7 @@ const PurchaseInvoice = ({ onClose, products, partners, staffList, onSave, purch
                 type="text" 
                 lang="ko"
                 autoComplete="off"
-                placeholder="품목명 검색 (예: ㅋㄹ)" 
+                placeholder="품목명·초성 검색" 
                 value={searchItem}
                 onChange={(e) => {
                   setSearchItem(e.target.value);

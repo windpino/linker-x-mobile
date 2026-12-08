@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import WindowModal from './WindowModal';
 import PartnerSearchInput from './PartnerSearchInput';
+import HelpTooltip from './common/HelpTooltip';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 import { db } from '../firebase';
@@ -624,21 +625,23 @@ const Quotation = ({
                     type="text" 
                     value={quotationData.validUntil} 
                     onChange={(e) => setQuotationData({...quotationData, validUntil: e.target.value})}
-                    placeholder="예: 견적일로부터 15일간"
+                    placeholder="유효기간 (예: 15일간)"
                     style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.85rem' }}
                   />
                 </div>
               </div>
 
               <div className="qo-card" style={{ background: '#fff', borderRadius: '10px', padding: '12px', border: '1px solid #e2e8f0' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#334155' }}>견적 품목 빠른 입력</span>
-                  <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>예: 사과10 배5</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#334155', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                    견적 품목 빠른 입력
+                    <HelpTooltip title="견적 빠른 입력" text="품목 약칭과 수량을 공백으로 구분해 입력합니다. (예: 사과10 배5)" size={13} />
+                  </span>
                 </div>
                 <div style={{ position: 'relative' }} ref={searchRef}>
                   <textarea
                     ref={itemInputRef}
-                    placeholder="품목 약칭과 수량을 입력하세요. (예: 신라면10)"
+                    placeholder="약칭+수량 입력 (예: 사과10)"
                     value={quotationData.itemsText}
                     onChange={(e) => {
                       setQuotationData({ ...quotationData, itemsText: e.target.value });

@@ -121,7 +121,7 @@ const ExpenseRegistration = ({ onClose, staffList = [], expenses = [], onSave })
             <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: '#475569', marginBottom: '3px' }}>상세 내역</label>
             <input 
               type="text" 
-              placeholder="지출 내역을 입력하세요 (예: 거래처 미팅 식대)" 
+              placeholder="지출 내역 입력" 
               value={expenseData.description} 
               onChange={e => setExpenseData({...expenseData, description: e.target.value})} 
               style={{ width: '100%', height: '34px', padding: '0 8px', border: '1px solid #cbd5e1', borderRadius: '6px', fontSize: '0.82rem', outline: 'none', boxSizing: 'border-box' }}

@@ -3,22 +3,27 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 24px;
+  gap: 10px;
+  flex-wrap: nowrap;
+  margin-bottom: 18px;
 }
 
 .wh-title-section {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  flex-shrink: 0;
+  min-width: 0;
 }
 
 .wh-title {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 1.5rem;
+  font-size: 1.35rem;
   font-weight: 700;
   color: #1e293b;
+  white-space: nowrap;
 }
 
 .wh-desc {
@@ -28,13 +33,21 @@
 
 .wh-actions {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .wh-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+  word-break: keep-all;
+  flex-shrink: 0;
 }
 
 .warehouse-table-container {
@@ -240,17 +253,17 @@
   pointer-events: none;
 }
 
-/* Mobile Specific Optimizations */
-@media (max-width: 480px) {
+/* Mobile Specific Optimizations (only stack header cleanly below very narrow width) */
+@media (max-width: 380px) {
   .warehouse-header {
     flex-direction: column;
     align-items: flex-start;
-    gap: 10px;
+    gap: 8px;
     margin-bottom: 12px;
   }
 
   .wh-title {
-    font-size: 1.15rem;
+    font-size: 1.1rem;
   }
 
   .wh-desc {
@@ -260,13 +273,16 @@
   .wh-actions {
     width: 100%;
     display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
     gap: 6px;
   }
 
   .wh-actions button {
-    flex: 1;
-    padding: 8px 6px;
+    flex: 0 0 auto;
+    padding: 6px 10px;
     font-size: 0.75rem;
+    white-space: nowrap;
     justify-content: center;
   }
 

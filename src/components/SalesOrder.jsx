@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { ShoppingCart, Save, Package, RefreshCw, FileText, List, Check, AlertTriangle, Info, Trash2, ArrowLeft, ArrowRight, UserCheck, Calendar, X, ChevronDown, ChevronUp } from 'lucide-react';
 import WindowModal from './WindowModal';
 import PartnerSearchInput from './PartnerSearchInput';
+import HelpTooltip from './common/HelpTooltip';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { getStaffWarehouse, isMainWarehouse } from '../utils/warehouseUtils';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
@@ -469,7 +470,7 @@ const SalesOrder = ({
               partners={partners} 
               currentUser={currentUser}
               value={orderData.partner} 
-              placeholder="거래처명 또는 초성 입력 (예: 링, ㄹㅋ)"
+              placeholder="거래처명·초성 검색"
               onChange={(val) => setOrderData(prev => ({ ...prev, partner: val }))} 
               onSelect={(partner) => {
                 setOrderData(prev => ({
@@ -723,16 +724,14 @@ const SalesOrder = ({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
               <span style={{ fontSize: '0.84rem', fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '5px' }}>
                 <Package size={15} color={themeColor} /> 간편 주문 입력창
-              </span>
-              <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                예: 사과10 배5
+                <HelpTooltip title="간편 주문 입력" text="품목 약칭과 수량을 연속 입력합니다. (예: 사과10 배5)" size={13} />
               </span>
             </div>
 
             <div style={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column' }}>
               <textarea
                 ref={itemInputRef}
-                placeholder="품목 약칭과 수량을 연속으로 입력하세요.&#10;예시: 사과10 배5 귤20"
+                placeholder="약칭+수량 입력 (예: 사과10)"
                 value={orderData.itemsText}
                 onChange={(e) => {
                   setOrderData({ ...orderData, itemsText: e.target.value });
@@ -848,7 +847,7 @@ const SalesOrder = ({
             </span>
             <input
               type="text"
-              placeholder="배송 메모나 전달사항을 입력하세요..."
+              placeholder="배송 메모 입력"
               value={orderData.memo}
               onChange={(e) => setOrderData({ ...orderData, memo: e.target.value })}
               style={{

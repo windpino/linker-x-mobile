@@ -13,6 +13,7 @@ import { matchesInitialSound } from '../utils/koreanUtils';
 import { db } from '../firebase';
 import { doc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { saveBundle, deduplicatePartners } from '../utils/bundleSyncManager';
+import HelpTooltip from './common/HelpTooltip';
 import './Partner.css';
 
 const PartnerManagement = ({
@@ -656,7 +657,13 @@ const PartnerManagement = ({
             {/* 1. 담당별 거래처 카테고리 탭 바 */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflowX: 'auto', paddingBottom: '2px', WebkitOverflowScrolling: 'touch' }}>
               <span style={{ fontSize: '0.73rem', fontWeight: 800, color: '#475569', display: 'inline-flex', alignItems: 'center', gap: '3px', flexShrink: 0, marginRight: '2px' }}>
-                <Users size={13} color="#2563eb" /> 담당별:
+                <Users size={13} color="#2563eb" /> 담당별
+                <HelpTooltip
+                  title="거래처 관리 안내"
+                  text="담당자별 필터·초성 검색과 열쇠 버튼으로 거래처 순번을 드래그해 변경할 수 있습니다."
+                  size={12}
+                />
+                :
               </span>
               {managerCategories.map(cat => {
                 const isActive = filterManager === cat.id && filterType !== 'hidden';
@@ -779,6 +786,7 @@ const PartnerManagement = ({
                   alignItems: 'center',
                   gap: '4px',
                   cursor: 'pointer',
+                  whiteSpace: 'nowrap',
                   flexShrink: 0,
                   boxShadow: isReorderUnlocked ? '0 2px 8px rgba(245, 158, 11, 0.25)' : 'none',
                   transition: 'all 0.15s ease'
@@ -806,6 +814,7 @@ const PartnerManagement = ({
                   alignItems: 'center',
                   gap: '4px',
                   cursor: 'pointer',
+                  whiteSpace: 'nowrap',
                   flexShrink: 0,
                   position: 'relative'
                 }}

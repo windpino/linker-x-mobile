@@ -50,6 +50,7 @@ export function purgeTenantLocalCaches(keepCompanyId = null, revokedCompanyId = 
       !keepCompanyId &&
       !key.startsWith('firebase:') &&
       !key.startsWith('dev_') &&
+      !key.startsWith('lx_dash_layout_') &&
       !PRESERVED_GLOBAL_KEYS.has(key)
     ) {
       localStorage.removeItem(key);
@@ -120,6 +121,7 @@ export async function prepareSessionScope(session) {
         if (
           !key.startsWith('firebase:') &&
           !key.startsWith('dev_') &&
+          !key.startsWith('lx_dash_layout_') &&
           !PRESERVED_GLOBAL_KEYS.has(key) &&
           !key.endsWith(`_${session.companyId}`)
         ) {

@@ -1,7 +1,8 @@
 import { withoutSecrets } from '../auth/sanitize';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { auth, db } from '../firebase';
 import { callAuth, linkGoogleAccount, cleanLocalCompanyData } from '../auth/client';
+import { normalizePlatformCompaniesList } from '../utils/platformCompanyUtils';
 import MembershipAdmin from '../auth/MembershipAdmin';
 import { collection, onSnapshot, doc, updateDoc, setDoc, deleteDoc, getDocs, query, where, writeBatch, getDoc, orderBy } from 'firebase/firestore';
 import { 
@@ -27,9 +28,28 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
   const [companies, setCompanies] = useState([]);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
 
+  const loadPlatformCompanies = useCallback(async () => {
+    try {
+      const res = await callAuth('listPlatformCompanies', {});
+      if (Array.isArray(res?.companies)) {
+        setCompanies(normalizePlatformCompaniesList(res.companies));
+        return;
+      }
+    } catch (err) {
+      console.warn('[SuperAdmin Mobile] listPlatformCompanies fallback to Firestore:', err?.message || err);
+    }
+    try {
+      const snap = await getDocs(collection(db, 'companies'));
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      setCompanies(normalizePlatformCompaniesList(list));
+    } catch (fsErr) {
+      console.warn('[SuperAdmin Mobile] Firestore companies read unavailable:', fsErr?.message || fsErr);
+    }
+  }, []);
+
   const fetchPendingCount = async () => {
     try {
-      const list = await callAuth('listMembershipRequests', { companyId: 'linker_x_hq' });
+      const list = await callAuth('listMembershipRequests', { companyId: 'all' });
       if (Array.isArray(list)) {
         const pending = list.filter(r => r.status === 'pending');
         setPendingApprovalsCount(pending.length);
@@ -46,9 +66,10 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
 
   useEffect(() => {
     fetchPendingCount();
+    loadPlatformCompanies();
     const timer = setInterval(fetchPendingCount, 15000);
     return () => clearInterval(timer);
-  }, []);
+  }, [loadPlatformCompanies]);
   const [csHistory, setCsHistory] = useState([]);
   const [notices, setNotices] = useState([]);
   const [masterSchedules, setMasterSchedules] = useState([]);
@@ -90,22 +111,38 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
   const [roleUpdating, setRoleUpdating] = useState(false);
   const [delegatedInviteCompany, setDelegatedInviteCompany] = useState(null);
 
+  const loadPlatformStaffList = useCallback(async () => {
+    try {
+      const res = await callAuth('listPlatformStaff', {});
+      if (Array.isArray(res?.staff)) {
+        setPlatformStaff(res.staff);
+        return;
+      }
+    } catch {}
+    try {
+      const snap = await getDocs(collection(db, 'platformStaff'));
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      if (list.length > 0) {
+        setPlatformStaff(list);
+        return;
+      }
+    } catch {}
+    try {
+      const localList = JSON.parse(localStorage.getItem('dev_platform_staff') || '[]');
+      if (Array.isArray(localList)) setPlatformStaff(localList);
+    } catch {}
+  }, []);
+
   useEffect(() => {
+    loadPlatformStaffList();
     const unsub = onSnapshot(collection(db, 'platformStaff'), (snap) => {
       const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       if (list.length > 0) {
         setPlatformStaff(list);
-      } else {
-        const localList = JSON.parse(localStorage.getItem('dev_platform_staff') || '[]');
-        if (localList.length > 0) setPlatformStaff(localList);
       }
-    }, (err) => {
-      console.warn('Platform staff listener error, loading from local dev store:', err);
-      const localList = JSON.parse(localStorage.getItem('dev_platform_staff') || '[]');
-      setPlatformStaff(localList);
-    });
+    }, () => {});
     return () => unsub();
-  }, []);
+  }, [loadPlatformStaffList]);
 
   const handleSendPlatformStaffInvite = async () => {
     if (!inviteModalStaff) return;
@@ -257,19 +294,30 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
       const saved = localStorage.getItem('systemConfig_useMissRing');
       const savedDev = localStorage.getItem('systemConfig_useMissRingDevMode');
       return { 
-        useMissRing: saved !== 'false',
+        useMissRing: saved === 'true',
         useMissRingDevMode: savedDev === 'true'
       };
     } catch {
-      return { useMissRing: true, useMissRingDevMode: false };
+      return { useMissRing: false, useMissRingDevMode: false };
     }
   });
 
   const handleToggleMissRing = async (enabled) => {
+    const nextVal = Boolean(enabled);
     try {
-      setSystemConfig(prev => ({ ...prev, useMissRing: enabled }));
-      localStorage.setItem('systemConfig_useMissRing', String(enabled));
-      await setDoc(doc(db, 'settings', 'system_config'), withoutSecrets({ useMissRing: enabled }), { merge: true });
+      setSystemConfig(prev => ({ ...prev, useMissRing: nextVal }));
+      localStorage.setItem('systemConfig_useMissRing', String(nextVal));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('systemConfigChanged', { detail: { useMissRing: nextVal } }));
+      }
+      try {
+        await callAuth('updateSystemConfig', { useMissRing: nextVal });
+      } catch (callErr) {
+        console.warn('[SuperAdmin Mobile] updateSystemConfig fallback:', callErr?.message || callErr);
+        try {
+          await setDoc(doc(db, 'settings', 'system_config'), withoutSecrets({ useMissRing: nextVal }), { merge: true });
+        } catch {}
+      }
     } catch (err) {
       console.error('환경설정 저장 오류:', err);
       alert('설정 저장 중 오류가 발생했습니다: ' + err.message);
@@ -277,10 +325,21 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
   };
 
   const handleToggleMissRingDevMode = async (enabled) => {
+    const nextVal = Boolean(enabled);
     try {
-      setSystemConfig(prev => ({ ...prev, useMissRingDevMode: enabled }));
-      localStorage.setItem('systemConfig_useMissRingDevMode', String(enabled));
-      await setDoc(doc(db, 'settings', 'system_config'), withoutSecrets({ useMissRingDevMode: enabled }), { merge: true });
+      setSystemConfig(prev => ({ ...prev, useMissRingDevMode: nextVal }));
+      localStorage.setItem('systemConfig_useMissRingDevMode', String(nextVal));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('systemConfigChanged', { detail: { useMissRingDevMode: nextVal } }));
+      }
+      try {
+        await callAuth('updateSystemConfig', { useMissRingDevMode: nextVal });
+      } catch (callErr) {
+        console.warn('[SuperAdmin Mobile] updateSystemConfig devMode fallback:', callErr?.message || callErr);
+        try {
+          await setDoc(doc(db, 'settings', 'system_config'), withoutSecrets({ useMissRingDevMode: nextVal }), { merge: true });
+        } catch {}
+      }
     } catch (err) {
       console.error('개발자 모드 환경설정 저장 오류:', err);
       alert('설정 저장 중 오류가 발생했습니다: ' + err.message);
@@ -288,29 +347,27 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
   };
 
   useEffect(() => {
-    const loadLocalCompaniesFallback = () => {
+    let isSubscribed = true;
+    const unsubCompanies = onSnapshot(collection(db, 'companies'), (snapshot) => {
+      if (isSubscribed && !snapshot.empty) {
+        setCompanies(normalizePlatformCompaniesList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))));
+      }
+    }, () => {});
+    const loadServerSystemConfig = async () => {
       try {
-        if (localStorage.getItem('system_clean_initialized') === 'true') return [];
-        const deletedCompanies = JSON.parse(localStorage.getItem('deleted_company_ids') || '[]');
-        const stored = JSON.parse(localStorage.getItem('dev_companies') || '[]');
-        if (Array.isArray(stored) && stored.length > 0) {
-          return stored.filter(c => !deletedCompanies.includes(c.id));
+        const res = await callAuth('getSystemConfig', {});
+        if (isSubscribed && res?.config) {
+          setSystemConfig(prev => ({
+            ...prev,
+            useMissRing: res.config.useMissRing === true,
+            useMissRingDevMode: res.config.useMissRingDevMode === true
+          }));
+          localStorage.setItem('systemConfig_useMissRing', String(res.config.useMissRing === true));
+          localStorage.setItem('systemConfig_useMissRingDevMode', String(res.config.useMissRingDevMode === true));
         }
       } catch {}
-      return [];
     };
-
-    const unsubCompanies = onSnapshot(collection(db, 'companies'), (snapshot) => {
-      const deletedCompanies = JSON.parse(localStorage.getItem('deleted_company_ids') || '[]');
-      if (!snapshot.empty) {
-        setCompanies(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })).filter(c => !deletedCompanies.includes(c.id)));
-      } else {
-        setCompanies(loadLocalCompaniesFallback());
-      }
-    }, (err) => {
-      console.warn('[SuperAdmin Mobile] 회원사 오프라인/권한 오류, 로컬 저장소 대체 로드:', err?.message || err);
-      setCompanies(loadLocalCompaniesFallback());
-    });
+    loadServerSystemConfig();
     const unsubCs = onSnapshot(query(collection(db, 'cs_history'), orderBy('createdAt', 'desc')), (snapshot) => {
       setCsHistory(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     }, (err) => console.warn('[SuperAdmin Mobile] cs_history listener warning:', err?.message || err));
@@ -330,12 +387,15 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
     const unsubSystemConfig = onSnapshot(doc(db, 'settings', 'system_config'), (docSnap) => {
       if (docSnap.exists()) {
         const data = docSnap.data();
-        setSystemConfig(prev => ({ ...prev, ...data }));
-        if (data.useMissRing !== undefined) {
-          localStorage.setItem('systemConfig_useMissRing', String(data.useMissRing));
-        }
+        const nextMissRing = data.useMissRing === true;
+        setSystemConfig(prev => ({
+          ...prev,
+          useMissRing: nextMissRing,
+          useMissRingDevMode: data.useMissRingDevMode === true
+        }));
+        localStorage.setItem('systemConfig_useMissRing', String(nextMissRing));
       }
-    });
+    }, () => {});
     const unsubMasterTypes = onSnapshot(collection(db, 'master_schedule_types'), async (snapshot) => {
       let typesList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       if (typesList.length === 0) {
@@ -376,6 +436,7 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
     });
 
     return () => {
+      isSubscribed = false;
       unsubCompanies();
       unsubCs();
       unsubNotices();
@@ -426,14 +487,30 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
 
   const handleUpdateStatus = async (companyId, newStatus) => {
     try {
-      await updateDoc(doc(db, 'companies', companyId), withoutSecrets({ status: newStatus }));
-    } catch (err) { alert('상태 변경 실패: ' + err.message); }
+      await callAuth('updatePlatformCompany', { companyId, status: newStatus });
+      await loadPlatformCompanies();
+    } catch (callErr) {
+      try {
+        await updateDoc(doc(db, 'companies', companyId), withoutSecrets({ status: newStatus }));
+        await loadPlatformCompanies();
+      } catch (err) {
+        alert('상태 변경 실패: ' + (callErr?.message || err.message));
+      }
+    }
   };
 
   const handleUpdateExpiryDate = async (companyId, newDate) => {
     try {
-      await updateDoc(doc(db, 'companies', companyId), withoutSecrets({ expiryDate: newDate }));
-    } catch (err) { alert('만료일 변경 실패: ' + err.message); }
+      await callAuth('updatePlatformCompany', { companyId, expiryDate: newDate });
+      await loadPlatformCompanies();
+    } catch (callErr) {
+      try {
+        await updateDoc(doc(db, 'companies', companyId), withoutSecrets({ expiryDate: newDate }));
+        await loadPlatformCompanies();
+      } catch (err) {
+        alert('만료일 변경 실패: ' + (callErr?.message || err.message));
+      }
+    }
   };
 
   const handleDeleteCompany = async () => {
@@ -487,7 +564,7 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
       }
       console.log('--- DELETION COMPLETE FOR COMPANY ---', companyId, result?.deleted);
       alert(`[${companyName}] 회원사와 연결된 데이터가 완전히 삭제되었습니다.`);
-      setCompanies(prev => prev.filter(c => c.id !== companyId));
+      await loadPlatformCompanies();
       setDeletingAgency(null);
       setDeleteConfirmIdInput('');
     } catch (err) {
@@ -504,7 +581,56 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
 
   // --- Agency Management ---
   const handleSaveAgency = async () => {
-    if (!agencyForm.id || !agencyForm.name || !agencyForm.password) return alert('필수 항목을 입력하세요.');
+    if (!String(agencyForm.name || '').trim()) return alert('회원사명을 입력하세요.');
+    if (originalAgencyId) {
+      if (agencyForm.id !== originalAgencyId) return alert('기존 회원사 ID는 바꿀 수 없습니다.');
+      const contact = String(agencyForm.managerContact || agencyForm.contact || '').trim();
+      const name = String(agencyForm.name || '').trim();
+      const bizEmail = String(agencyForm.businessContactEmail ?? agencyForm.email ?? '').trim();
+      const updatePayload = {
+        companyId: originalAgencyId,
+        name,
+        companyName: name,
+        ceo: String(agencyForm.ceo || '').trim(),
+        businessContactEmail: bizEmail,
+        email: String(agencyForm.email || bizEmail || '').trim(),
+        contact,
+        managerContact: contact,
+        category: agencyForm.category || '회원사',
+        expiryDate: agencyForm.expiryDate || undefined,
+        plan: agencyForm.plan || undefined,
+        monthlyFee: typeof agencyForm.monthlyFee === 'number' && Number.isFinite(agencyForm.monthlyFee) ? agencyForm.monthlyFee : undefined
+      };
+      try {
+        try {
+          await callAuth('updatePlatformCompany', updatePayload);
+        } catch (callErr) {
+          console.warn('[SuperAdmin Mobile] updatePlatformCompany fallback:', callErr?.message || callErr);
+          await setDoc(doc(db, 'companies', originalAgencyId), withoutSecrets({
+            name,
+            companyName: name,
+            ceo: updatePayload.ceo,
+            businessContactEmail: bizEmail,
+            email: updatePayload.email,
+            contact,
+            managerContact: contact,
+            category: updatePayload.category,
+            ...(agencyForm.expiryDate ? { expiryDate: agencyForm.expiryDate } : {}),
+            updatedAt: new Date().toISOString()
+          }), { merge: true });
+        }
+        await loadPlatformCompanies();
+        alert('회원사 정보가 수정되었습니다.');
+        setIsAgencyModalOpen(false);
+        setAgencyForm({ id: '', name: '', ceo: '', email: '', password: '', expiryDate: '', status: 'active', managerContact: '', category: '' });
+        setOriginalAgencyId(null);
+      } catch (err) {
+        console.error('Company profile save failed:', err);
+        alert('회원사 정보 저장 실패: ' + err.message);
+      }
+      return;
+    }
+    if (!agencyForm.id || !agencyForm.password) return alert('필수 항목을 입력하세요.');
     try {
       const companyId = agencyForm.id.trim();
       const nowIso = new Date().toISOString();
@@ -512,6 +638,30 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
       const defaultExpiry = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
       const expiryDate = agencyForm.expiryDate || defaultExpiry;
       const adminUserId = (agencyForm.email || companyId || 'admin').trim().toLowerCase();
+      try {
+        await callAuth('createPlatformCompany', {
+          companyId,
+          name: agencyForm.name.trim(),
+          ceo: agencyForm.ceo || '',
+          email: agencyForm.email || '',
+          businessContactEmail: agencyForm.businessContactEmail || agencyForm.email || '',
+          managerContact: agencyForm.managerContact || agencyForm.contact || '',
+          category: agencyForm.category || '회원사',
+          status: agencyForm.status || 'active',
+          plan: agencyForm.plan || '무료 체험판 (2개월)',
+          monthlyFee: Number(agencyForm.monthlyFee || 0),
+          trialStartDate,
+          expiryDate
+        });
+        await loadPlatformCompanies();
+        alert('신규 회원사가 등록되었습니다.');
+        setIsAgencyModalOpen(false);
+        setAgencyForm({ id: '', name: '', ceo: '', email: '', password: '', expiryDate: '', status: 'active', managerContact: '', category: '' });
+        setOriginalAgencyId(null);
+        return;
+      } catch (createCallErr) {
+        console.warn('[SuperAdmin Mobile] createPlatformCompany fallback:', createCallErr?.message || createCallErr);
+      }
 
       // Check for duplicate ID if it's a NEW agency
       if (!originalAgencyId) {
@@ -638,6 +788,7 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
         await setDoc(doc(db, 'companies', companyId, 'settings', 'physicalInventory'), withoutSecrets({ value: {} }));
       }
       
+      await loadPlatformCompanies();
       alert(originalAgencyId ? '회원사 정보가 수정되었습니다.' : '신규 회원사가 등록되었습니다.');
       setIsAgencyModalOpen(false);
       setAgencyForm({ id: '', name: '', ceo: '', email: '', password: '', expiryDate: '', status: 'active', managerContact: '', category: '' });
@@ -1641,6 +1792,7 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
                 onBack={() => {
                   setActiveTab('agencies');
                   fetchPendingCount();
+                  loadPlatformCompanies();
                 }} 
               />
             </div>
@@ -2919,17 +3071,17 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
                       borderRadius: '20px',
                       fontSize: '0.82rem',
                       fontWeight: 800,
-                      backgroundColor: (systemConfig.useMissRing !== false) ? '#dcfce7' : '#fee2e2',
-                      color: (systemConfig.useMissRing !== false) ? '#166534' : '#991b1b',
+                      backgroundColor: (systemConfig.useMissRing === true) ? '#dcfce7' : '#fee2e2',
+                      color: (systemConfig.useMissRing === true) ? '#166534' : '#991b1b',
                       display: 'flex',
                       alignItems: 'center',
                       gap: '6px'
                     }}>
                       <span style={{
                         width: '8px', height: '8px', borderRadius: '50%',
-                        backgroundColor: (systemConfig.useMissRing !== false) ? '#22c55e' : '#ef4444'
+                        backgroundColor: (systemConfig.useMissRing === true) ? '#22c55e' : '#ef4444'
                       }}></span>
-                      {(systemConfig.useMissRing !== false) ? '어시스턴트 활성화 (ON)' : '어시스턴트 비활성화 (OFF)'}
+                      {(systemConfig.useMissRing === true) ? '어시스턴트 활성화 (ON)' : '어시스턴트 비활성화 (OFF)'}
                     </span>
                   </div>
 
@@ -2944,7 +3096,7 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
                     <label style={{ display: 'flex', alignItems: 'flex-start', gap: '14px', cursor: 'pointer' }}>
                       <input 
                         type="checkbox"
-                        checked={systemConfig.useMissRing !== false}
+                        checked={systemConfig.useMissRing === true}
                         onChange={(e) => handleToggleMissRing(e.target.checked)}
                         style={{
                           width: '22px',
@@ -3025,16 +3177,24 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                <div>
-                  <label style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '4px', display: 'block' }}>비밀번호</label>
-                  <input type="password" placeholder="비밀번호" value={agencyForm.password} onChange={e => setAgencyForm({...agencyForm, password: e.target.value})} style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+              {!originalAgencyId && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <div>
+                    <label style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '4px', display: 'block' }}>비밀번호</label>
+                    <input type="password" placeholder="비밀번호" value={agencyForm.password} onChange={e => setAgencyForm({...agencyForm, password: e.target.value})} style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '4px', display: 'block' }}>담당자 연락처</label>
+                    <input type="text" placeholder="연락처" value={agencyForm.managerContact} onChange={e => setAgencyForm({...agencyForm, managerContact: e.target.value})} style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                  </div>
                 </div>
+              )}
+              {originalAgencyId && (
                 <div>
                   <label style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '4px', display: 'block' }}>담당자 연락처</label>
                   <input type="text" placeholder="연락처" value={agencyForm.managerContact} onChange={e => setAgencyForm({...agencyForm, managerContact: e.target.value})} style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
                 </div>
-              </div>
+              )}
 
               <div>
                 <label style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '4px', display: 'block' }}>서비스 만료일</label>
@@ -3664,7 +3824,7 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
           to { opacity: 1; transform: translateY(0); }
         }
       `}</style>
-      {systemConfig.useMissRing !== false && <ChatAssistant context={getSuperAdminContext()} />}
+      {systemConfig.useMissRing === true && <ChatAssistant context={getSuperAdminContext()} />}
       <PwaInstallPrompt />
     </div>
   );

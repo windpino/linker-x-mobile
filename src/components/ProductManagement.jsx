@@ -8,6 +8,7 @@ import { exportToExcel } from '../utils/excelUtils';
 import { db } from '../firebase';
 import { doc, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { saveBundle } from '../utils/bundleSyncManager';
+import HelpTooltip from './common/HelpTooltip';
 import './Product.css';
 
 const DEFAULT_COLUMNS = {
@@ -400,14 +401,21 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
           <div style={{ padding: '12px 14px', borderBottom: '1px solid #e2e8f0', backgroundColor: '#fff', display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {/* Top Bar: Title & Main Action */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <div style={{ width: '32px', height: '32px', borderRadius: '8px', backgroundColor: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                <div style={{ width: '32px', height: '32px', borderRadius: '8px', backgroundColor: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                   <Package color="#3b82f6" size={18} strokeWidth={2.5} />
                 </div>
-                <div>
-                  <h2 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#1e293b', margin: 0, lineHeight: 1.2 }}>
-                    품목 등록/관리
-                  </h2>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <h2 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#1e293b', margin: 0, lineHeight: 1.2, whiteSpace: 'nowrap' }}>
+                      품목 등록/관리
+                    </h2>
+                    <HelpTooltip
+                      title="품목 등록 및 재고 관리"
+                      text="상품 정보·단가를 등록하고 대/중/소분류 및 검색으로 빠르게 조회·수정합니다."
+                      size={14}
+                    />
+                  </div>
                   <p style={{ fontSize: '0.72rem', color: '#64748b', margin: 0 }}>
                     총 <strong style={{ color: '#3b82f6' }}>{filteredProducts.length}</strong>개 품목
                   </p>
