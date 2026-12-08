@@ -655,44 +655,47 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
         <div className="data-header">
           <div className="data-title-section">
             <div className="data-icon-bg"><Database size={22} color="#2563eb" /></div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap', minWidth: 0 }}>
-              <h2 className="data-title" style={{ whiteSpace: 'nowrap' }}>데이터 백업 · 복원 · 삭제</h2>
-              <HelpTooltip
-                title="데이터 관리 및 복원 방식 안내"
-                items={[
-                  '서버 백업: 파일 다운로드 없이 클라우드 서버에 전체 데이터를 보관합니다.',
-                  'PC 파일 백업: 전체 데이터를 단일 JSON 파일로 내려받습니다.',
-                  '불러오기(복원): 백업 파일에 포함된 각 항목이 현재 데이터 위에 덮어씌워집니다(로그인 대표 계정은 보존).',
-                  '개별 삭제: 원하는 영역만 선택 삭제하며, 전표 삭제 시 현재 재고는 보존됩니다.'
-                ]}
-              />
-              {isAdmin ? (
-                <span style={{
-                  fontSize: '0.72rem',
-                  padding: '2px 8px',
-                  borderRadius: '12px',
-                  backgroundColor: '#dcfce7',
-                  color: '#15803d',
-                  fontWeight: 700,
-                  whiteSpace: 'nowrap',
-                  flexShrink: 0
-                }}>
-                  관리자
-                </span>
-              ) : (
-                <span style={{
-                  fontSize: '0.72rem',
-                  padding: '2px 8px',
-                  borderRadius: '12px',
-                  backgroundColor: '#fee2e2',
-                  color: '#b91c1c',
-                  fontWeight: 700,
-                  whiteSpace: 'nowrap',
-                  flexShrink: 0
-                }}>
-                  일반직원
-                </span>
-              )}
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap', minWidth: 0 }}>
+                <h2 className="data-title" style={{ whiteSpace: 'nowrap' }}>데이터 백업 · 복원 · 삭제</h2>
+                <HelpTooltip
+                  title="데이터 관리 및 복원 방식 안내"
+                  items={[
+                    '서버 백업: 파일 다운로드 없이 클라우드 서버에 전체 데이터를 보관합니다.',
+                    'PC 파일 백업: 전체 데이터를 단일 JSON 파일로 내려받습니다.',
+                    '불러오기(복원): 백업 파일에 포함된 각 항목이 현재 데이터 위에 덮어씌워집니다(로그인 대표 계정은 보존).',
+                    '개별 삭제: 원하는 영역만 선택 삭제하며, 전표 삭제 시 현재 재고는 보존됩니다.'
+                  ]}
+                />
+                {isAdmin ? (
+                  <span style={{
+                    fontSize: '0.72rem',
+                    padding: '2px 8px',
+                    borderRadius: '12px',
+                    backgroundColor: '#dcfce7',
+                    color: '#15803d',
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0
+                  }}>
+                    관리자
+                  </span>
+                ) : (
+                  <span style={{
+                    fontSize: '0.72rem',
+                    padding: '2px 8px',
+                    borderRadius: '12px',
+                    backgroundColor: '#fee2e2',
+                    color: '#b91c1c',
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0
+                  }}>
+                    일반직원
+                  </span>
+                )}
+              </div>
+              <p className="data-desc">전체 데이터를 서버·파일로 백업하거나 복원·삭제할 수 있습니다.</p>
             </div>
           </div>
         </div>
@@ -703,11 +706,12 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
           {/* Card 1: 서버 백업 저장 */}
           <div className="data-card compact" style={{ borderColor: '#bfdbfe', background: '#f8fafc' }}>
             <div className="card-icon blue"><CloudUpload size={26} /></div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginBottom: '6px' }}>
               <h3 className="card-title" style={{ margin: 0 }}>서버 백업</h3>
               <span style={{ fontSize: '0.68rem', background: '#eff6ff', color: '#1d4ed8', padding: '1px 6px', borderRadius: '4px', fontWeight: 700, whiteSpace: 'nowrap' }}>추천</span>
               <HelpTooltip text="파일 저장 없이 파이어베이스 클라우드 서버에 전체 데이터를 즉시 백업합니다." size={14} />
             </div>
+            <p className="card-desc compact-desc">클라우드 서버에 안전하게 즉시 보관</p>
             <button
               className="btn-data blue"
               onClick={handleSaveToServer}
@@ -722,10 +726,11 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
           {/* Card 2: PC 파일 백업 */}
           <div className="data-card compact">
             <div className="card-icon" style={{ backgroundColor: '#f1f5f9', color: '#475569' }}><Download size={26} /></div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginBottom: '6px' }}>
               <h3 className="card-title" style={{ margin: 0 }}>PC 백업</h3>
               <HelpTooltip text="전체 데이터를 JSON 파일 형태로 내려받아 보관합니다." size={14} />
             </div>
+            <p className="card-desc compact-desc">전체 데이터를 JSON 파일로 저장</p>
             <button className="btn-data" style={{ backgroundColor: '#475569', color: '#fff', whiteSpace: 'nowrap' }} onClick={handleDownload}>
               <Download size={16} /> <span>파일 다운로드</span>
             </button>
@@ -738,6 +743,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
               <h3 className="card-title" style={{ margin: 0 }}>파일 복원</h3>
               <HelpTooltip text="JSON 백업 파일을 불러옵니다. 복원 시 현재 데이터는 파일 데이터로 덮어씌워집니다." size={14} />
             </div>
+            <p className="card-desc compact-desc">저장한 백업 파일을 불러와 복구</p>
             <div className="warning-box yellow compact-warn">
               <AlertTriangle size={13} style={{ flexShrink: 0 }} />
               <span>기존 데이터 덮어씀</span>
@@ -758,6 +764,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
               </span>
               <HelpTooltip text="거래처, 품목, 전표, 재고이동 등 DB의 모든 데이터를 영구 삭제합니다." size={14} />
             </div>
+            <p className="card-desc compact-desc">등록된 모든 업무 데이터를 영구 삭제</p>
             <div className="warning-box red compact-warn">
               <AlertTriangle size={13} style={{ flexShrink: 0 }} />
               <span>복구 불가 · 영구 삭제</span>
@@ -788,19 +795,22 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
         }}>
           {/* Header & Controls */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', borderBottom: '1px solid #e2e8f0', paddingBottom: '12px', marginBottom: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-              <Cloud size={20} color="#2563eb" style={{ flexShrink: 0 }} />
-              <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: '#1e3a8a', whiteSpace: 'nowrap' }}>
-                서버 백업 보관함
-              </h3>
-              <span style={{ fontSize: '0.75rem', background: '#dbeafe', color: '#1e40af', padding: '2px 8px', borderRadius: '12px', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
-                {serverBackups.length}개
-              </span>
-              <HelpTooltip
-                title="서버 백업 보관함 안내"
-                text="클라우드에 저장된 백업본을 원클릭으로 복원하거나 다운로드할 수 있습니다."
-                size={14}
-              />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                <Cloud size={20} color="#2563eb" style={{ flexShrink: 0 }} />
+                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: '#1e3a8a', whiteSpace: 'nowrap' }}>
+                  서버 백업 보관함
+                </h3>
+                <span style={{ fontSize: '0.75rem', background: '#dbeafe', color: '#1e40af', padding: '2px 8px', borderRadius: '12px', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                  {serverBackups.length}개
+                </span>
+                <HelpTooltip
+                  title="서버 백업 보관함 안내"
+                  text="클라우드에 저장된 백업본을 원클릭으로 복원하거나 다운로드할 수 있습니다."
+                  size={14}
+                />
+              </div>
+              <p style={{ margin: '3px 0 0 0', fontSize: '0.76rem', color: '#64748b' }}>날짜별 서버 백업을 원클릭으로 복원하거나 내려받습니다.</p>
             </div>
 
             {/* Actions: 백업 주기 선택 + 로컬 파일 업로드 버튼 */}
@@ -954,6 +964,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
             }}>
               <Cloud size={32} color="#94a3b8" style={{ margin: '0 auto 8px' }} />
               <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#334155' }}>저장된 서버 백업이 없습니다.</div>
+              <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: '4px' }}>상단 [서버 백업 저장]이나 자동 백업을 실행하면 이곳에 보관됩니다.</div>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '420px', overflowY: 'auto' }}>
@@ -1105,7 +1116,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
           border: '1px solid #fee2e2',
           boxShadow: '0 1px 3px rgba(0,0,0,0.05)'
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px', gap: '8px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Trash2 size={18} color="#dc2626" />
               <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#991b1b', whiteSpace: 'nowrap' }}>항목별 선택 삭제</h3>
@@ -1116,6 +1127,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
               />
             </div>
           </div>
+          <p style={{ margin: '0 0 10px 0', fontSize: '0.76rem', color: '#64748b' }}>원하는 항목만 골라 삭제합니다. (전표 삭제 시 현재고는 유지)</p>
 
           {/* 기간 선택 컨트롤 */}
           <div style={{

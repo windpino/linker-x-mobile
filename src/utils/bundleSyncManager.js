@@ -430,7 +430,9 @@ export const saveBundle = async (companyId, colName, list) => {
 
     const cleanList = filterBundleListForCompany(targetId, colName, stamped).map(item => {
       const clean = { ...item, companyId: targetId };
-      delete clean._docId;
+      if (colName !== 'staffList') {
+        delete clean._docId;
+      }
       return withoutSecrets(clean);
     });
 

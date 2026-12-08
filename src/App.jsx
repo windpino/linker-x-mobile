@@ -2,7 +2,7 @@ import { getDocs, getDoc } from './auth/tenantFirestore';
 import { clearSessionScope, prepareSessionScope } from './auth/sessionScope';
 import { signOut } from 'firebase/auth';
 import { reauthenticate, callAuth } from './auth/client';
-import { FULL_TENANT_ADMIN_PERMISSIONS, isCompanyAdminIdentity } from './utils/tenantAdminUtils';
+import { FULL_TENANT_ADMIN_PERMISSIONS, isCompanyAdminIdentity, mergeSafeCurrentUserAfterStaffEdit } from './utils/tenantAdminUtils';
 import { canUserViewSchedule, shouldNotifyUserForSchedule } from './utils/scheduleVisibility';
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
@@ -281,6 +281,8 @@ function App({ authSession }) {
 
   const [selectedDate, setSelectedDate] = useState(new Date()); 
   const [currentUser, setCurrentUser] = useState(authSession);
+  const currentUserRef = React.useRef(currentUser);
+  currentUserRef.current = currentUser;
   const [staffList, setStaffList] = useState(() => getInitialStateFromCache('staffList', []));
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -1412,73 +1414,6 @@ function App({ authSession }) {
       console.warn('Failed to hydrate recentActivity settings in mobile:', e);
     }
 
-    // 회원사 최초 생성 시 대표 계정 및 기본 창고 자동 보장
-    if (currentUser && companyId && companyId !== 'linker_x_hq') {
-      try {
-        const cachedWH = localStorage.getItem(`warehouses_${companyId}`);
-        const parsedWH = cachedWH ? JSON.parse(cachedWH) : null;
-        if (!Array.isArray(parsedWH) || parsedWH.length === 0) {
-          const defaultWH = {
-            id: 'wh_default',
-            _docId: `${companyId}_wh_default`,
-            name: '기본 창고',
-            code: 'WH01',
-            isMain: true,
-            companyId,
-            manager: currentUser.name || '대표자',
-            phone: currentUser.phone || '',
-            location: '본사',
-            order: 1,
-            sequence: 1,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
-          };
-          setWarehouses([defaultWH]);
-          localStorage.setItem(`warehouses_${companyId}`, JSON.stringify([defaultWH]));
-          saveBundle(companyId, 'warehouses', [defaultWH]).catch(() => {});
-        }
-
-        const cachedStaff = localStorage.getItem(`staffList_${companyId}`);
-        const parsedStaff = cachedStaff ? JSON.parse(cachedStaff) : null;
-        if ((!Array.isArray(parsedStaff) || parsedStaff.length === 0) && currentUser.authRole !== 'tenant_staff' && currentUser.role !== 'partner' && isCompanyAdminIdentity(currentUser)) {
-          const repEmail = currentUser.representativeEmail || currentUser.email || '';
-          const repUserId = (repEmail && repEmail.includes('@'))
-            ? repEmail.split('@')[0]
-            : (currentUser.userId || 'admin');
-          const repStaff = {
-            id: currentUser.authUid || currentUser.uid || `${companyId}_admin`,
-            userId: repUserId,
-            name: currentUser.name || '대표자',
-            phone: currentUser.phone || '',
-            email: repEmail,
-            role: 'admin',
-            authRole: 'tenant_admin',
-            jobTitle: '대표',
-            department: '경영진',
-            zone: '본사',
-            warehouse: '기본 창고',
-            isRepresentative: true,
-            isCompanyAdmin: true,
-            isMasterAdmin: true,
-            accountStatus: 'linked',
-            linkedUid: currentUser.authUid || currentUser.uid || '',
-            linkedEmail: repEmail,
-            linkedAt: new Date().toISOString(),
-            sequence: 1,
-            permissions: { ...FULL_TENANT_ADMIN_PERMISSIONS },
-            companyId,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
-          };
-          setStaffList([repStaff]);
-          localStorage.setItem(`staffList_${companyId}`, JSON.stringify([repStaff]));
-          saveBundle(companyId, 'staffList', [repStaff]).catch(() => {});
-        }
-      } catch (initErr) {
-        console.warn('Auto ensure rep staff & default warehouse error in mobile:', initErr);
-      }
-    }
-
     hydratedCompanyRef.current = companyId;
   }, [currentUser?.companyId, currentView]);
 
@@ -1609,6 +1544,7 @@ function App({ authSession }) {
         actionLogs: setActionLogs
       };
 
+      const syncedBundleResults = {};
       await syncBundlesOnce(companyId, (colName, data) => {
         if (window.__isResettingData) return;
         const setter = setterMap[colName];
@@ -1629,7 +1565,40 @@ function App({ authSession }) {
             });
             processedData = Array.from(prodMap.values());
           }
+          syncedBundleResults[colName] = processedData;
           setter(processedData);
+          if (colName === 'staffList') {
+            const activeUser = currentUserRef.current;
+            if (activeUser && activeUser.companyId === companyId) {
+              const matchedStaff = processedData.find(s =>
+                s && (
+                  (activeUser.authUid && (s.linkedUid === activeUser.authUid || s.id === activeUser.authUid || s._docId === activeUser.authUid)) ||
+                  (activeUser.legacyId && (String(s.id) === String(activeUser.legacyId) || String(s._docId) === String(activeUser.legacyId))) ||
+                  (activeUser.userId && s.userId && String(s.userId) === String(activeUser.userId)) ||
+                  (activeUser.email && s.email && String(s.email).toLowerCase() === String(activeUser.email).toLowerCase())
+                )
+              );
+              if (matchedStaff) {
+                const updatedUser = mergeSafeCurrentUserAfterStaffEdit(activeUser, matchedStaff);
+                if (
+                  updatedUser && (
+                    updatedUser.name !== activeUser.name ||
+                    updatedUser.phone !== activeUser.phone ||
+                    updatedUser.jobTitle !== activeUser.jobTitle ||
+                    updatedUser.department !== activeUser.department ||
+                    updatedUser.zone !== activeUser.zone ||
+                    updatedUser.warehouse !== activeUser.warehouse
+                  )
+                ) {
+                  currentUserRef.current = updatedUser;
+                  setCurrentUser(updatedUser);
+                  try {
+                    localStorage.setItem('currentUser', JSON.stringify(updatedUser));
+                  } catch (e) {}
+                }
+              }
+            }
+          }
 
           // Server session remains authoritative; directory rows cannot replace role/permissions.
           if (colName === 'salesInvoices' || (Array.isArray(processedData) && processedData.length >= 1000)) {
@@ -1644,6 +1613,87 @@ function App({ authSession }) {
           setSyncedCollections(prev => ({ ...prev, [colName]: true }));
         }
       }, undefined, onlyIfOutdated);
+
+      // 원격 번들 동기화 이후에만 회원사 기본 창고 및 대표 계정 자동 보장 (로그아웃 후 재로그인 시 기존 서버 데이터 덮어쓰기 방지)
+      const activeUserAfterSync = currentUserRef.current;
+      if (!onlyIfOutdated && !window.__isResettingData && activeUserAfterSync && companyId && companyId !== 'linker_x_hq') {
+        try {
+          const resolveSyncedOrCachedList = (colName) => {
+            if (Object.prototype.hasOwnProperty.call(syncedBundleResults, colName)) {
+              return syncedBundleResults[colName];
+            }
+            try {
+              const cached = localStorage.getItem(`${colName}_${companyId}`);
+              const parsed = cached ? JSON.parse(cached) : null;
+              return Array.isArray(parsed) ? parsed : null;
+            } catch (e) {
+              return null;
+            }
+          };
+
+          const resolvedWH = resolveSyncedOrCachedList('warehouses');
+          if (!Array.isArray(resolvedWH) || resolvedWH.length === 0) {
+            const defaultWH = {
+              id: 'wh_default',
+              _docId: `${companyId}_wh_default`,
+              name: '기본 창고',
+              code: 'WH01',
+              isMain: true,
+              companyId,
+              manager: activeUserAfterSync.name || '대표자',
+              phone: activeUserAfterSync.phone || '',
+              location: '본사',
+              order: 1,
+              sequence: 1,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString()
+            };
+            setWarehouses([defaultWH]);
+            localStorage.setItem(`warehouses_${companyId}`, JSON.stringify([defaultWH]));
+            saveBundle(companyId, 'warehouses', [defaultWH]).catch(() => {});
+          }
+
+          const resolvedStaff = resolveSyncedOrCachedList('staffList');
+          if ((!Array.isArray(resolvedStaff) || resolvedStaff.length === 0) && activeUserAfterSync.authRole !== 'tenant_staff' && activeUserAfterSync.role !== 'partner' && isCompanyAdminIdentity(activeUserAfterSync)) {
+            const repEmail = activeUserAfterSync.representativeEmail || activeUserAfterSync.email || '';
+            const repUserId = (repEmail && repEmail.includes('@'))
+              ? repEmail.split('@')[0]
+              : (activeUserAfterSync.userId || 'admin');
+            const repStaff = {
+              id: activeUserAfterSync.authUid || activeUserAfterSync.uid || `${companyId}_admin`,
+              _docId: activeUserAfterSync.authUid || activeUserAfterSync.uid || `${companyId}_admin`,
+              userId: repUserId,
+              name: activeUserAfterSync.name || '대표자',
+              phone: activeUserAfterSync.phone || '',
+              email: repEmail,
+              role: 'admin',
+              authRole: 'tenant_admin',
+              jobTitle: '대표',
+              department: '경영진',
+              zone: '본사',
+              warehouse: '기본 창고',
+              isRepresentative: true,
+              isCompanyAdmin: true,
+              isMasterAdmin: true,
+              _isSynthesizedRep: true,
+              accountStatus: 'linked',
+              linkedUid: activeUserAfterSync.authUid || activeUserAfterSync.uid || '',
+              linkedEmail: repEmail,
+              linkedAt: new Date().toISOString(),
+              sequence: 1,
+              permissions: { ...FULL_TENANT_ADMIN_PERMISSIONS },
+              companyId,
+              createdAt: '',
+              updatedAt: ''
+            };
+            setStaffList([repStaff]);
+            localStorage.setItem(`staffList_${companyId}`, JSON.stringify([repStaff]));
+            saveBundle(companyId, 'staffList', [repStaff]).catch(() => {});
+          }
+        } catch (initErr) {
+          console.warn('Post-sync ensure rep staff & default warehouse error in mobile:', initErr);
+        }
+      }
 
       // 3. Single docs within company sub-collection (parallel fetch)
       const singleDocs = onlyIfOutdated

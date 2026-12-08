@@ -342,8 +342,9 @@ export function normalizeStaffWithRepresentative(staffList = [], companyInfo = n
         sequence: 1,
         permissions: { ...FULL_TENANT_ADMIN_PERMISSIONS },
         companyId: cid,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        _isSynthesizedRep: true,
+        createdAt: '',
+        updatedAt: ''
       });
     }
   }

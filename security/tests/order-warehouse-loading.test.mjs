@@ -18,6 +18,7 @@ const {
   shouldTransferStockOnLoad,
   isOwnWarehouseSelected,
   applyOrderWarehouseChange,
+  applyOrderInWarehouseChange,
   getWarehouseSelectOptions
 } = await import('../../src/utils/orderWarehouseUtils.js');
 
@@ -101,14 +102,39 @@ test('6. Regression check: Mobile OrderList, SalesOrder, SalesInvoice and App im
   const mobileApp = fs.readFileSync(path.join(repoRoot, 'src/App.jsx'), 'utf8');
 
   assert.match(mobileOrderList, /handleOrderWarehouseChange/, 'Mobile OrderList must handle header warehouse change');
+  assert.match(mobileOrderList, /handleWarehouseChange/, 'Mobile OrderList must handle per-item outWarehouse change');
+  assert.match(mobileOrderList, /handleItemInWarehouseChange/, 'Mobile OrderList must handle per-item inWarehouse change');
+  assert.match(mobileOrderList, /창고 수정/, 'Mobile OrderList must expose loading warehouse edit table');
   assert.match(mobileOrderList, /shouldTransferStockOnLoad/, 'Mobile OrderList must guard transfer via shouldTransferStockOnLoad');
   assert.match(mobileOrderList, /skipAutoTransfer/, 'Mobile OrderList must pass skipAutoTransfer to invoice');
   assert.match(mobileOrderList, /e\.stopPropagation\(\)/, 'Mobile OrderList header select stops collapse propagation');
 
   assert.match(mobileSalesOrder, /defaultOutWH\s*=\s*mainWH/, 'Mobile SalesOrder must default outWarehouse to mainWH');
+  assert.doesNotMatch(mobileSalesOrder, /출고할 창고를 선택하세요/, 'Mobile SalesOrder must not render outgoing warehouse selector');
   assert.match(mobileSalesOrder, /skipAutoTransfer/, 'Mobile SalesOrder passes skipAutoTransfer when own WH selected');
 
   assert.match(mobileSalesInvoice, /if \(isMainWarehouse\(initialWH,\s*warehouses\)\)/, 'Mobile SalesInvoice preserves explicit non-main editingInvoice.warehouse');
   assert.match(mobileApp, /if \(!from \|\| !to \|\| String\(from\)\.trim\(\) === String\(to\)\.trim\(\)\) return;/, 'Mobile App guards from === to stock moves');
   assert.match(mobileApp, /!invData\.skipAutoTransfer/, 'Mobile App honors skipAutoTransfer on invoice save');
+});
+
+test('7. applyOrderInWarehouseChange and item-level inWarehouse override work cleanly', () => {
+  const order = {
+    id: 2001,
+    partner: '대상거래처',
+    inWarehouse: '[차량] 김기사',
+    items: [
+      { id: 1, name: '품목1', qty: 2, loaded: true, inWarehouse: '[차량] 김기사' },
+      { id: 2, name: '품목2', qty: 4, loaded: false, inWarehouse: '[차량] 김기사' }
+    ]
+  };
+  const updated = applyOrderInWarehouseChange(order, '[차량] 박기사', [], sampleWarehouses);
+  assert.equal(updated.inWarehouse, '[차량] 박기사');
+  assert.equal(updated.items[0].inWarehouse, '[차량] 김기사', 'loaded item retains original target WH');
+  assert.equal(updated.items[1].inWarehouse, '[차량] 박기사', 'unloaded item switches to new target WH');
+
+  assert.equal(
+    resolveOrderTargetWarehouse({ order: { inWarehouse: '[차량] 김기사' }, item: { inWarehouse: '제2창고' }, warehouses: sampleWarehouses }),
+    '제2창고'
+  );
 });

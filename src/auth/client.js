@@ -905,26 +905,74 @@ export async function callAuth(name, data) {
         const storedCompanies = JSON.parse(localStorage.getItem('dev_companies') || '[]');
         const comp = storedCompanies.find(c => c.id === cid);
         const repName = comp?.ceo || comp?.representative || comp?.name || (cid === 'no1dmkr' ? '김동영' : '대표자');
+        let matchedStaffProfile = null;
+        if (mem.role !== 'partner') {
+          try {
+            const staffBundleRes = await executeTenantFirestoreRead({
+              currentUser,
+              companyId: cid,
+              path: `companies/${cid}/bundles/staffList`,
+              membership: mem
+            }).catch(() => null);
+            const bundleRaw = staffBundleRes?.exists ? staffBundleRes.data : null;
+            const bundleStaff = Array.isArray(bundleRaw?.list)
+              ? bundleRaw.list
+              : (Array.isArray(bundleRaw?.data) ? bundleRaw.data : []);
+            const uidStr = String(currentUser.uid || '').trim();
+            const legacyIdStr = String(mem.legacyId || '').trim();
+            const memUserIdStr = String(mem.userId || '').trim();
+            const emailLow = String(currentUser.email || '').trim().toLowerCase();
+            matchedStaffProfile = bundleStaff.find(s => s && !s._isSynthesizedRep && (
+              (uidStr && (s.linkedUid === uidStr || s.id === uidStr || s._docId === uidStr)) ||
+              (legacyIdStr && (String(s.id) === legacyIdStr || String(s._docId) === legacyIdStr)) ||
+              (memUserIdStr && s.userId && String(s.userId).trim() === memUserIdStr) ||
+              (emailLow && s.email && String(s.email).trim().toLowerCase() === emailLow)
+            )) || null;
+            if (!matchedStaffProfile && (legacyIdStr || uidStr)) {
+              const directIds = Array.from(new Set([legacyIdStr, uidStr].filter(Boolean)));
+              for (const sid of directIds) {
+                const sRes = await executeTenantFirestoreRead({
+                  currentUser,
+                  companyId: cid,
+                  path: `companies/${cid}/staffList/${sid}`,
+                  membership: mem
+                }).catch(() => null);
+                if (sRes?.exists && sRes.data && !sRes.data._isSynthesizedRep) {
+                  matchedStaffProfile = { _docId: sRes.id, id: sRes.id, ...sRes.data };
+                  break;
+                }
+              }
+            }
+          } catch (profileErr) {
+            console.warn('[authSession fallback] staff profile lookup warning:', profileErr?.message || profileErr);
+          }
+        }
+        const resolvedStaffName = matchedStaffProfile?.name && String(matchedStaffProfile.name).trim()
+          ? String(matchedStaffProfile.name).trim()
+          : '';
         return {
           authUid: currentUser.uid,
           id: currentUser.uid,
-          userId: mem.userId || mem.legacyId || currentUser.uid,
+          userId: matchedStaffProfile?.userId || mem.userId || mem.legacyId || currentUser.uid,
           companyId: cid,
           companyName: comp?.name || mem.companyName || (cid === 'no1dmkr' ? '동명크릴' : cid),
           businessNo: comp?.businessNo || comp?.bizNum || '',
           bizNum: comp?.businessNo || comp?.bizNum || '',
-          phone: comp?.phone || comp?.managerContact || comp?.tel || '',
-          tel: comp?.phone || comp?.managerContact || comp?.tel || '',
-          ceo: comp?.ceo || repName,
-          jobTitle: isTenantAdmin ? '대표' : (mem.jobTitle || '직원'),
+          phone: matchedStaffProfile?.phone || comp?.phone || comp?.managerContact || comp?.tel || '',
+          tel: matchedStaffProfile?.phone || comp?.phone || comp?.managerContact || comp?.tel || '',
+          ceo: comp?.ceo || resolvedStaffName || repName,
+          jobTitle: matchedStaffProfile?.jobTitle || (isTenantAdmin ? '대표' : (mem.jobTitle || '직원')),
+          department: matchedStaffProfile?.department || '',
+          zone: matchedStaffProfile?.zone || '',
+          warehouse: matchedStaffProfile?.warehouse || '',
           isCompanyAdmin: isTenantAdmin,
           isMasterAdmin: isTenantAdmin,
-          legacyId: mem.legacyId || mem.userId,
+          legacyId: mem.legacyId || mem.userId || matchedStaffProfile?.id,
           role: isTenantAdmin ? 'admin' : mem.role === 'partner' ? 'partner' : 'staff',
           authRole: isTenantAdmin ? 'tenant_admin' : mem.role,
           isTenantAdmin: isTenantAdmin,
           status: 'active',
-          name: currentUser.displayName || (isTenantAdmin ? repName : '사용자'),
+          name: resolvedStaffName || currentUser.displayName || (isTenantAdmin ? repName : '사용자'),
           email: currentUser.email,
           permissions: mem.permissions || { ALL: true }
         };

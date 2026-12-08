@@ -13,6 +13,7 @@ import {
   shouldTransferStockOnLoad,
   isOwnWarehouseSelected,
   applyOrderWarehouseChange,
+  applyOrderInWarehouseChange,
   getWarehouseSelectOptions
 } from '../utils/orderWarehouseUtils';
 
@@ -49,6 +50,52 @@ const OrderList = ({
     return resolveUserOwnWarehouse({ currentUser, staffList, warehouses });
   }, [currentUser, staffList, warehouses]);
 
+  const getProductStockInWarehouse = React.useCallback((productName, whName) => {
+    const prod = products.find(p => p.name === productName || p.abbreviation === productName);
+    const base = inventory[whName]?.[productName] || 0;
+    const initial = (prod?.warehouse === whName || (!prod?.warehouse && whName === '본사창고')) ? (Number(prod?.initialStock) || 0) : 0;
+    return initial + base;
+  }, [inventory, products]);
+
+  const getWarehousesForProduct = React.useCallback((productName) => {
+    const prod = products.find(p => p.name === productName || p.abbreviation === productName);
+    const designated = prod?.warehouse || mainWH || '본사창고';
+
+    const list = (warehouses || []).map(w => {
+      const whName = typeof w === 'string' ? w : w.name;
+      const stock = getProductStockInWarehouse(productName, whName);
+      return {
+        name: whName,
+        stock,
+        isDesignated: whName === designated,
+        isVehicle: typeof w === 'object' ? !!w.isVehicle : whName.startsWith('[차량]')
+      };
+    });
+
+    list.sort((a, b) => {
+      const aHasStock = !a.isVehicle && a.stock > 0;
+      const bHasStock = !b.isVehicle && b.stock > 0;
+      if (aHasStock && !bHasStock) return -1;
+      if (!aHasStock && bHasStock) return 1;
+      if (aHasStock && bHasStock) {
+        if (a.isDesignated && !b.isDesignated) return -1;
+        if (!a.isDesignated && b.isDesignated) return 1;
+        return (b.stock || 0) - (a.stock || 0);
+      }
+      if (!a.isVehicle && b.isVehicle) return -1;
+      if (a.isVehicle && !b.isVehicle) return 1;
+      if (a.isDesignated && !b.isDesignated) return -1;
+      if (!a.isDesignated && b.isDesignated) return 1;
+      return (b.stock || 0) - (a.stock || 0);
+    });
+
+    const withStock = list.filter(w => !w.isVehicle && w.stock > 0);
+    const designatedStock = getProductStockInWarehouse(productName, designated);
+    const recommended = (designatedStock > 0 || withStock.length === 0) ? designated : withStock[0].name;
+
+    return { allWarehouses: list, warehousesWithStock: withStock, designated, recommended, designatedStock };
+  }, [warehouses, getProductStockInWarehouse, products, mainWH]);
+
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin' || currentUser?.userId === 'admin';
   const canSelectOtherStaff = isAdmin || currentUser?.viewOtherWarehouseOrders === true;
   const [selectedStaff, setSelectedStaff] = useState(() => {
@@ -71,6 +118,7 @@ const OrderList = ({
   const [stockFeedback, setStockFeedback] = useState({}); // { "orderId-itemIdx": "재고: 123" }
   const stockOverrides = React.useRef({}); // 창고별 품목 재고 연속 클릭 오차 방지용 세션 캐시
   const [activeTab, setActiveTab] = useState(initialTab || 'list');
+  const [desktopViewMode, setDesktopViewMode] = useState('cards'); // 'cards' | 'warehouseTable'
   const [printConfig, setPrintConfig] = useState(null); // { order, copies: 1 }
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter || 'all'); // 'all', 'waiting', 'completed'
 
@@ -385,6 +433,66 @@ const OrderList = ({
     }
   };
 
+  const handleWarehouseChange = (order, itemIdx, newWarehouse) => {
+    if (isOrderCompleted(order)) {
+      alert('이미 납품 완료된 수주입니다.');
+      return;
+    }
+    const currentItems = (order.items && Array.isArray(order.items) && order.items.length > 0)
+      ? [...order.items]
+      : parseOrderItems(order.itemsText, order.outWarehouse || mainWH);
+    if (!currentItems[itemIdx]) return;
+    const key = `${order.id}-${itemIdx}`;
+    const isProcessed = key in processedItems ? Boolean(processedItems[key]) : Boolean(currentItems[itemIdx].loaded);
+    if (isProcessed) {
+      alert('이미 상차 완료된 품목입니다. 출고창고를 변경하려면 먼저 상차를 취소해주세요.');
+      return;
+    }
+    currentItems[itemIdx] = {
+      ...currentItems[itemIdx],
+      outWarehouse: newWarehouse
+    };
+    if (onUpdateOrder) {
+      onUpdateOrder(order.id, { items: currentItems });
+    }
+  };
+
+  const handleOrderInWarehouseChange = (order, newInWarehouse) => {
+    if (isOrderCompleted(order)) {
+      alert('이미 납품 완료된 수주입니다.');
+      return;
+    }
+    const parsedFallback = parseOrderItems(order.itemsText, order.outWarehouse || mainWH);
+    const { inWarehouse, items } = applyOrderInWarehouseChange(order, newInWarehouse, parsedFallback, warehouses);
+    if (onUpdateOrder) {
+      onUpdateOrder(order.id, { inWarehouse, items });
+    }
+  };
+
+  const handleItemInWarehouseChange = (order, itemIdx, newInWarehouse) => {
+    if (isOrderCompleted(order)) {
+      alert('이미 납품 완료된 수주입니다.');
+      return;
+    }
+    const currentItems = (order.items && Array.isArray(order.items) && order.items.length > 0)
+      ? [...order.items]
+      : parseOrderItems(order.itemsText, order.outWarehouse || mainWH);
+    if (!currentItems[itemIdx]) return;
+    const key = `${order.id}-${itemIdx}`;
+    const isProcessed = key in processedItems ? Boolean(processedItems[key]) : Boolean(currentItems[itemIdx].loaded);
+    if (isProcessed) {
+      alert('이미 상차 완료된 품목입니다. 상차창고를 변경하려면 먼저 상차를 취소해주세요.');
+      return;
+    }
+    currentItems[itemIdx] = {
+      ...currentItems[itemIdx],
+      inWarehouse: newInWarehouse
+    };
+    if (onUpdateOrder) {
+      onUpdateOrder(order.id, { items: currentItems });
+    }
+  };
+
   // 품목 합계 창에서 품목 클릭 시 해당 품목 전체 일괄 상차/상차풀기 핸들러
   const handleBatchToggleProduct = (targetCategory, targetItemName) => {
     const matchingItems = [];
@@ -640,6 +748,7 @@ const OrderList = ({
       const itemSupplyValue = isTaxFree ? itemTotal : Math.floor(itemTotal / 1.1);
       const itemTax = isTaxFree ? 0 : itemTotal - itemSupplyValue;
       const itemOutWh = resolveOrderItemOutWarehouse({ order, item, warehouses });
+      const itemInWh = resolveOrderTargetWarehouse({ order, item, currentUser, staffList, warehouses });
 
       return {
         id: Date.now() + idx,
@@ -652,8 +761,8 @@ const OrderList = ({
         supplyValue: itemSupplyValue,
         tax: itemTax,
         total: itemTotal,
-        outWarehouse: isOwnWhMode ? inWH : itemOutWh,
-        inWarehouse: inWH
+        outWarehouse: !shouldTransferStockOnLoad(itemOutWh, itemInWh, warehouses) ? itemInWh : itemOutWh,
+        inWarehouse: itemInWh
       };
     });
 
@@ -738,7 +847,7 @@ const OrderList = ({
 
   return (
     <WindowModal 
-      title={isMobileView ? (activeTab === 'list' ? '배송순서' : '상차') : '수주 목록 및 현황'} 
+      title={isMobileView ? (activeTab === 'list' ? '배송순서' : activeTab === 'warehouseTable' ? '창고 수정' : '상차') : '수주 목록 및 현황'} 
       onClose={onClose} 
       width="1150px"
       contentPadding={isMobileView ? "0" : undefined}
@@ -949,8 +1058,8 @@ const OrderList = ({
               onClick={() => setActiveTab('summary')}
               style={{
                 flex: 1,
-                padding: '9px 0',
-                fontSize: '0.88rem',
+                padding: '8px 4px',
+                fontSize: '0.8rem',
                 fontWeight: 700,
                 color: activeTab === 'summary' ? '#ffffff' : '#64748b',
                 backgroundColor: activeTab === 'summary' ? '#2563eb' : 'transparent',
@@ -961,18 +1070,19 @@ const OrderList = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: '6px'
+                gap: '4px',
+                whiteSpace: 'nowrap'
               }}
             >
-              <List size={15} />
+              <List size={14} />
               상차품목합계
             </button>
             <button 
               onClick={() => setActiveTab('list')}
               style={{
                 flex: 1,
-                padding: '9px 0',
-                fontSize: '0.88rem',
+                padding: '8px 4px',
+                fontSize: '0.8rem',
                 fontWeight: 700,
                 color: activeTab === 'list' ? '#ffffff' : '#64748b',
                 backgroundColor: activeTab === 'list' ? '#2563eb' : 'transparent',
@@ -983,11 +1093,35 @@ const OrderList = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: '6px'
+                gap: '4px',
+                whiteSpace: 'nowrap'
               }}
             >
-              <ShoppingCart size={15} />
+              <ShoppingCart size={14} />
               배송순서 ({filteredOrders.length})
+            </button>
+            <button 
+              onClick={() => setActiveTab('warehouseTable')}
+              style={{
+                flex: 1,
+                padding: '8px 4px',
+                fontSize: '0.8rem',
+                fontWeight: 700,
+                color: activeTab === 'warehouseTable' ? '#ffffff' : '#64748b',
+                backgroundColor: activeTab === 'warehouseTable' ? '#2563eb' : 'transparent',
+                border: 'none',
+                borderRadius: '8px',
+                cursor: 'pointer',
+                transition: 'all 0.2s',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '4px',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              <Edit3 size={14} />
+              창고 수정
             </button>
           </div>
         )}
@@ -1225,7 +1359,7 @@ const OrderList = ({
         )}
 
         {/* Right Column - Orders List (Hidden on Mobile when summary tab is active) */}
-        {(!isMobileView || activeTab === 'list') && (
+        {(!isMobileView || activeTab === 'list' || activeTab === 'warehouseTable') && (
           <div style={{ 
             display: 'flex', 
             flexDirection: 'column', 
@@ -1237,9 +1371,47 @@ const OrderList = ({
           }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', flexShrink: 0 }}>
               {!isMobileView && (
-                <div style={{ fontSize: '1.05rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px', color: isMobileView ? '#1e293b' : 'inherit' }}>
-                  <ShoppingCart size={18} color="#3b82f6" />
-                  {selectedStaff === 'all' ? '전체 수주 목록' : `${selectedStaff}님의 수주 목록`}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px', color: 'inherit' }}>
+                    <ShoppingCart size={18} color="#3b82f6" />
+                    {selectedStaff === 'all' ? '전체 수주 목록' : `${selectedStaff}님의 수주 목록`}
+                  </div>
+                  <div style={{ display: 'inline-flex', backgroundColor: '#f1f5f9', padding: '3px', borderRadius: '8px', border: '1px solid #e2e8f0', gap: '2px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setDesktopViewMode('cards')}
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                        borderRadius: '6px',
+                        border: 'none',
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                        backgroundColor: desktopViewMode === 'cards' ? '#2563eb' : 'transparent',
+                        color: desktopViewMode === 'cards' ? '#ffffff' : '#475569'
+                      }}
+                    >
+                      배송순서 카드
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDesktopViewMode('warehouseTable')}
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                        borderRadius: '6px',
+                        border: 'none',
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                        backgroundColor: desktopViewMode === 'warehouseTable' ? '#2563eb' : 'transparent',
+                        color: desktopViewMode === 'warehouseTable' ? '#ffffff' : '#475569'
+                      }}
+                    >
+                      창고 수정 테이블
+                    </button>
+                  </div>
                 </div>
               )}
               
@@ -1321,6 +1493,195 @@ const OrderList = ({
               </div>
             </div>
 
+            {(isMobileView ? activeTab === 'warehouseTable' : desktopViewMode === 'warehouseTable') ? (
+              <div style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+                flex: isMobileView ? '1 1 0%' : undefined,
+                minHeight: isMobileView ? 0 : undefined,
+                maxHeight: isMobileView ? undefined : '650px',
+                overflow: 'hidden'
+              }}>
+                <div style={{
+                  fontSize: '0.76rem',
+                  fontWeight: 600,
+                  color: '#475569',
+                  backgroundColor: '#ffffff',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '8px',
+                  padding: '8px 10px',
+                  flexShrink: 0
+                }}>
+                  품목별 <strong>출고창고</strong>와 <strong>상차창고</strong>를 확인하고 상차 전 바로 수정하세요. (완료 품목은 상차 취소 후 변경)
+                </div>
+                {filteredOrders.length > 0 ? (
+                  <div style={{
+                    flex: 1,
+                    minHeight: 0,
+                    overflow: 'auto',
+                    WebkitOverflowScrolling: 'touch',
+                    borderRadius: '12px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#ffffff',
+                    paddingBottom: isMobileView ? '70px' : '0'
+                  }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '640px', fontSize: '0.8rem' }}>
+                      <thead>
+                        <tr style={{
+                          position: 'sticky',
+                          top: 0,
+                          zIndex: 2,
+                          backgroundColor: '#f8fafc',
+                          color: '#334155',
+                          borderBottom: '1.5px solid #cbd5e1',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          <th style={{ padding: '9px 6px', textAlign: 'center', width: '44px' }}>체크</th>
+                          <th style={{ padding: '9px 8px', textAlign: 'left', width: '110px' }}>거래처</th>
+                          <th style={{ padding: '9px 8px', textAlign: 'left' }}>품목 / 수량</th>
+                          <th style={{ padding: '9px 8px', textAlign: 'left', width: '185px' }}>출고창고 (재고)</th>
+                          <th style={{ padding: '9px 8px', textAlign: 'left', width: '155px' }}>상차창고</th>
+                          <th style={{ padding: '9px 6px', textAlign: 'center', width: '74px' }}>상차</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredOrders.flatMap((order) => {
+                          const parsed = parseOrderItems(order.itemsText, order.outWarehouse || mainWH);
+                          const displayItems = (order.items && order.items.length > 0) ? order.items : parsed;
+                          const partnerObj = (partners || []).find(p => p.name === order.partner || String(p.id) === String(order.partnerId));
+                          const isCompleted = isOrderCompleted(order);
+                          const orderDefaultInWh = resolveOrderTargetWarehouse({ order, currentUser, staffList, warehouses });
+                          return displayItems.map((item, iIdx) => {
+                            const key = `${order.id}-${iIdx}`;
+                            const isProcessed = key in processedItems ? Boolean(processedItems[key]) : Boolean(item.loaded);
+                            const whInfo = getWarehousesForProduct(item.name);
+                            const outWh = resolveOrderItemOutWarehouse({ order, item, warehouses });
+                            const itemInWh = resolveOrderTargetWarehouse({ order, item, currentUser, staffList, warehouses });
+                            const inWhOptions = getWarehouseSelectOptions({ warehouses, ownWarehouse: orderDefaultInWh, currentValue: itemInWh });
+                            const isRecommendedOther = whInfo.recommended && whInfo.recommended !== outWh && getProductStockInWarehouse(item.name, outWh) <= 0 && whInfo.warehousesWithStock.length > 0;
+                            const isOwnDirect = isOwnWarehouseSelected({ outWarehouse: outWh, ownWarehouse: itemInWh, warehouses });
+                            const lockWhEdit = isCompleted || isProcessed;
+                            const itemCat = item.category || '기타';
+                            const feedback = stockFeedback[key];
+                            return (
+                              <tr
+                                key={`${order.id}-${iIdx}`}
+                                style={{
+                                  borderBottom: '1px solid #f1f5f9',
+                                  backgroundColor: isProcessed ? '#f0fdf4' : '#ffffff',
+                                  color: '#0f172a'
+                                }}
+                              >
+                                <td style={{ padding: '8px 6px', textAlign: 'center' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={!!isProcessed}
+                                    onChange={() => handleItemMove(order, item, iIdx)}
+                                    style={{ cursor: 'pointer', width: '16px', height: '16px', accentColor: '#16a34a' }}
+                                  />
+                                </td>
+                                <td style={{ padding: '8px', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                  {partnerObj?.sequence && partnerObj.sequence !== '-' && (
+                                    <span style={{ fontSize: '0.68rem', padding: '1px 5px', borderRadius: '4px', marginRight: '4px', backgroundColor: '#eff6ff', color: '#2563eb' }}>
+                                      {partnerObj.sequence}
+                                    </span>
+                                  )}
+                                  <span>{order.partner}</span>
+                                </td>
+                                <td style={{ padding: '8px' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                                    <span style={{ fontSize: '0.68rem', color: getCategoryColor(itemCat), fontWeight: 700 }}>[{itemCat}]</span>
+                                    <span style={{ fontWeight: 700, textDecoration: isProcessed ? 'line-through' : 'none', opacity: isProcessed ? 0.7 : 1 }}>{item.name}</span>
+                                    <span style={{ fontWeight: 800, color: '#2563eb', whiteSpace: 'nowrap' }}>{(Number(item.qty) || 0).toLocaleString()}개</span>
+                                  </div>
+                                  {feedback && (
+                                    <div style={{ fontSize: '0.7rem', color: '#0284c7', fontWeight: 700, marginTop: '2px' }}>{feedback}</div>
+                                  )}
+                                </td>
+                                <td style={{ padding: '8px' }}>
+                                  <select
+                                    value={outWh}
+                                    disabled={lockWhEdit}
+                                    onChange={(e) => handleWarehouseChange(order, iIdx, e.target.value)}
+                                    title={lockWhEdit ? '상차 완료/납품 완료된 품목은 상차 취소 후 변경할 수 있습니다.' : '출고창고 선택'}
+                                    style={{
+                                      width: '100%',
+                                      padding: '5px 6px',
+                                      fontSize: '0.74rem',
+                                      fontWeight: 700,
+                                      borderRadius: '6px',
+                                      cursor: lockWhEdit ? 'not-allowed' : 'pointer',
+                                      opacity: lockWhEdit ? 0.65 : 1,
+                                      border: isOwnDirect ? '1.5px solid #10b981' : (isRecommendedOther ? '1.5px solid #f43f5e' : '1px solid #cbd5e1'),
+                                      backgroundColor: isOwnDirect ? '#ecfdf5' : '#ffffff',
+                                      color: isOwnDirect ? '#047857' : '#0f172a'
+                                    }}
+                                  >
+                                    {whInfo.allWarehouses.map(w => {
+                                      const isRec = w.name === whInfo.recommended && whInfo.recommended !== whInfo.designated && whInfo.designatedStock <= 0;
+                                      return (
+                                        <option key={w.name} value={w.name}>
+                                          {w.name} (재고: {w.stock}){w.isDesignated ? ' ★지정' : ''}{isRec ? ' [재고추천]' : ''}
+                                        </option>
+                                      );
+                                    })}
+                                  </select>
+                                </td>
+                                <td style={{ padding: '8px' }}>
+                                  <select
+                                    value={itemInWh}
+                                    disabled={lockWhEdit}
+                                    onChange={(e) => handleItemInWarehouseChange(order, iIdx, e.target.value)}
+                                    title={lockWhEdit ? '상차 완료/납품 완료된 품목은 상차 취소 후 변경할 수 있습니다.' : '상차(입고)창고 선택'}
+                                    style={{
+                                      width: '100%',
+                                      padding: '5px 6px',
+                                      fontSize: '0.74rem',
+                                      fontWeight: 700,
+                                      borderRadius: '6px',
+                                      cursor: lockWhEdit ? 'not-allowed' : 'pointer',
+                                      opacity: lockWhEdit ? 0.65 : 1,
+                                      border: '1px solid #cbd5e1',
+                                      backgroundColor: '#ffffff',
+                                      color: '#0f172a'
+                                    }}
+                                  >
+                                    {inWhOptions.map(opt => (
+                                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td style={{ padding: '8px 6px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleItemMove(order, item, iIdx)}
+                                    style={{
+                                      padding: '4px 8px',
+                                      fontSize: '0.74rem',
+                                      fontWeight: 800,
+                                      borderRadius: '6px',
+                                      cursor: 'pointer',
+                                      border: isProcessed ? '1px solid #16a34a' : '1.5px solid #3b82f6',
+                                      backgroundColor: isProcessed ? '#16a34a' : '#eff6ff',
+                                      color: isProcessed ? '#ffffff' : '#2563eb'
+                                    }}
+                                  >
+                                    {isProcessed ? '완료' : '상차'}
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          });
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div style={{ textAlign: 'center', padding: '80px 0', color: '#94a3b8', border: '2px dashed #e2e8f0', borderRadius: '16px' }}>수주 내역이 없습니다.</div>
+                )}
+              </div>
+            ) : (
             <div style={{ 
               display: 'flex', 
               flexDirection: 'column', 
@@ -2333,6 +2694,7 @@ const OrderList = ({
                 <div style={{ textAlign: 'center', padding: '100px 0', color: '#64748b', border: isMobileView ? '2px dashed #cbd5e1' : '2px dashed #f1f5f9', borderRadius: '16px', backgroundColor: isMobileView ? '#ffffff' : 'transparent' }}>수주 내역이 없습니다.</div>
               )}
             </div>
+            )}
           </div>
         )}
       </div>

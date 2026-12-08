@@ -275,9 +275,11 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
             const key = getStaffKey(s);
             const existing = mergedMap.get(key);
             if (existing) {
-              const isExistingNewer = (existing.updatedAt && s.updatedAt)
-                ? existing.updatedAt >= s.updatedAt
-                : Boolean(existing.updatedAt);
+              const isExistingNewer = !existing._isSynthesizedRep && (
+                (existing.updatedAt && s.updatedAt)
+                  ? existing.updatedAt >= s.updatedAt
+                  : Boolean(existing.updatedAt)
+              );
               mergedMap.set(key, isExistingNewer ? { ...s, ...existing, _docId: s._docId, companyId } : { ...existing, ...s, companyId });
             } else {
               mergedMap.set(key, { ...s, companyId });
@@ -355,13 +357,18 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
       );
 
       // 1. Direct Firestore subcollection document write (for login lookup)
+      let staffDocSaved = false;
+      let remoteSyncErrMsg = '';
       try {
         const staffDocRef = doc(db, 'companies', companyId, 'staffList', targetDocId);
         await Promise.race([
-          setDoc(staffDocRef, withoutSecrets(finalData), { merge: true }),
-          new Promise(r => setTimeout(r, 1500))
+          setDoc(staffDocRef, withoutSecrets(finalData), { merge: true }).then(() => {
+            staffDocSaved = true;
+          }),
+          new Promise(r => setTimeout(r, 8000))
         ]);
       } catch (staffDocErr) {
+        remoteSyncErrMsg = staffDocErr?.message || String(staffDocErr || '');
         console.warn('Firestore staffList individual doc write warning:', staffDocErr);
       }
 
@@ -429,7 +436,7 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
       const curEmailLow = currentUser?.email ? String(currentUser.email).toLowerCase().trim() : '';
       const editEmailLow = editingStaff?.email ? String(editingStaff.email).toLowerCase().trim() : '';
       const finalEmailLow = finalData.email ? String(finalData.email).toLowerCase().trim() : '';
-      if (currentUser && (
+      const isEditingSelf = Boolean(currentUser && (
         (finalData.linkedUid && currentUser.authUid && finalData.linkedUid === currentUser.authUid) ||
         (editingStaff?.userId && currentUser.userId === String(editingStaff.userId).trim()) ||
         (trimmedUserId && currentUser.userId === trimmedUserId) ||
@@ -437,18 +444,50 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
         (editingStaff?.name && currentUser.name === editingStaff.name) ||
         (finalData.name && currentUser.name === finalData.name) ||
         (editingStaff?.id && String(currentUser.id) === String(editingStaff.id)) ||
-        (finalData.id && String(currentUser.id) === String(finalData.id))
-      )) {
+        (finalData.id && String(currentUser.id) === String(finalData.id)) ||
+        (editingStaff && isInitialSignupRepresentative(editingStaff, companyInfo) && isCompanyAdminIdentity(currentUser, companyInfo))
+      ));
+      if (isEditingSelf) {
+        if (currentUser?.legacyId && String(currentUser.legacyId).trim() && String(currentUser.legacyId).trim() !== String(targetDocId)) {
+          try {
+            const legacyStaffRef = doc(db, 'companies', companyId, 'staffList', String(currentUser.legacyId).trim());
+            await setDoc(legacyStaffRef, withoutSecrets(finalData), { merge: true });
+            staffDocSaved = true;
+          } catch (legacyErr) {
+            console.warn('Legacy staffList doc sync warning:', legacyErr);
+          }
+        }
         const updatedUser = mergeSafeCurrentUserAfterStaffEdit(currentUser, finalData, companyInfo);
         if (setCurrentUser) setCurrentUser(updatedUser);
         localStorage.setItem('currentUser', JSON.stringify(updatedUser));
         prepareSessionScope(updatedUser).catch(() => {});
       }
 
+      if (isInitialSignupRepresentative(finalData, companyInfo) && finalData.name) {
+        try {
+          setCompanyInfo(prev => (prev ? { ...prev, ceo: finalData.name, representative: finalData.name } : prev));
+          await setDoc(doc(db, 'companies', companyId), { ceo: finalData.name, updatedAt: finalData.updatedAt }, { merge: true });
+        } catch (compErr) {
+          console.warn('Company CEO sync warning:', compErr);
+        }
+        try {
+          const storedCompanies = JSON.parse(localStorage.getItem('dev_companies') || '[]');
+          if (Array.isArray(storedCompanies)) {
+            const updatedCompanies = storedCompanies.map(c =>
+              c && c.id === companyId ? { ...c, ceo: finalData.name, representative: finalData.name } : c
+            );
+            localStorage.setItem('dev_companies', JSON.stringify(updatedCompanies));
+          }
+        } catch (e) {}
+      }
+
+      let bundleSaved = false;
       try {
         await saveBundle(companyId, 'staffList', safeNextStaffList);
+        bundleSaved = true;
       } catch (bundleErr) {
         if (isStaffSyncFallbackAllowedError(bundleErr)) {
+          remoteSyncErrMsg = bundleErr?.message || remoteSyncErrMsg || '원격 서버 동기화 실패';
           console.warn('[StaffManagement] Remote staffList bundle sync deferred (local saved):', bundleErr?.message || bundleErr);
         } else {
           throw bundleErr;
@@ -510,6 +549,8 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
           console.warn('Auto connect staff account warning:', linkErr);
           alert('직원 저장은 완료되었으나 계정 연결 중 오류가 발생했습니다: ' + (linkErr.message || ''));
         }
+      } else if (!staffDocSaved && !bundleSaved) {
+        alert('현재 화면에는 반영되었으나 서버 동기화에 실패했습니다: ' + (remoteSyncErrMsg || '네트워크 또는 권한을 확인해 주세요.') + '\n재로그인 시 복원되므로 연결을 확인한 뒤 다시 저장해 주세요.');
       } else {
         alert(isNewStaff ? '신규 직원이 성공적으로 등록되었습니다.' : '직원 정보 수정이 완료되었습니다.');
       }

@@ -121,11 +121,11 @@ export function resolveOrderTargetWarehouse({ order = null, item = null, current
   const list = Array.isArray(warehouses) ? warehouses : [];
   const staffs = Array.isArray(staffList) ? staffList : [];
 
-  if (isValidRawWarehouse(order?.inWarehouse)) {
-    return normalizeWarehouseName(order.inWarehouse, list);
-  }
   if (isValidRawWarehouse(item?.inWarehouse)) {
     return normalizeWarehouseName(item.inWarehouse, list);
+  }
+  if (isValidRawWarehouse(order?.inWarehouse)) {
+    return normalizeWarehouseName(order.inWarehouse, list);
   }
   const orderMgr = String(order?.manager || '').trim();
   if (orderMgr && orderMgr !== '알 수 없음' && orderMgr !== '선택안함') {
@@ -187,6 +187,29 @@ export function applyOrderWarehouseChange(order, newWarehouse, parsedFallbackIte
 
   return {
     outWarehouse: normalizedNewWh,
+    items: updatedItems
+  };
+}
+
+export function applyOrderInWarehouseChange(order, newInWarehouse, parsedFallbackItems = [], warehouses = []) {
+  const normalizedNewWh = normalizeWarehouseName(newInWarehouse, warehouses) || String(newInWarehouse || '').trim() || getMainWarehouseName(warehouses);
+  const baseItems = (order?.items && Array.isArray(order.items) && order.items.length > 0)
+    ? order.items
+    : (Array.isArray(parsedFallbackItems) ? parsedFallbackItems : []);
+
+  const updatedItems = baseItems.map(item => {
+    if (!item || typeof item !== 'object') return item;
+    if (item.loaded) {
+      return item;
+    }
+    return {
+      ...item,
+      inWarehouse: normalizedNewWh
+    };
+  });
+
+  return {
+    inWarehouse: normalizedNewWh,
     items: updatedItems
   };
 }

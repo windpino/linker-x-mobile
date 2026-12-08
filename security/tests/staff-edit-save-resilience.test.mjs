@@ -1,5 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const repoRoot = path.resolve(__dirname, '..', '..');
 
 const store = new Map();
 function MockStorage() {}
@@ -104,7 +111,8 @@ const { publicBusiness, canReadCollection, canWriteCollection } = await import('
 const {
   resolveStaffTargetDocId,
   buildSanitizedStaffSavePayload,
-  isStaffSyncFallbackAllowedError
+  isStaffSyncFallbackAllowedError,
+  normalizeStaffWithRepresentative
 } = await import('../../src/utils/tenantAdminUtils.js');
 const { callAuth, isCompanyAccessRevocationError } = await import('../../src/auth/client.js');
 const { prepareSessionScope, clearSessionScope } = await import('../../src/auth/sessionScope.js');
@@ -384,4 +392,113 @@ test('7. isStaffSyncFallbackAllowedError allows transport/rules fallback while b
   assert.equal(isStaffSyncFallbackAllowedError({ code: 'functions/permission-denied', message: '승인 상태가 변경됐습니다.' }), false);
   assert.equal(isStaffSyncFallbackAllowedError({ code: 'functions/permission-denied', message: '승인된 회사 구성원만 접근할 수 있습니다.' }), false);
   assert.equal(isStaffSyncFallbackAllowedError(new Error('해당 회사 데이터에 접근할 권한이 없습니다.')), false);
+});
+
+test('8. saveBundle preserves _docId only for staffList and fallback rep has empty updatedAt + _isSynthesizedRep', async () => {
+  store.clear();
+  clearSessionScope();
+  const strictFirestore = createStrictFirestoreAdapter();
+  globalThis.window.__testFirestoreAdapter = strictFirestore;
+  globalThis.window.__mockFirebaseUser = {
+    uid: 'uid_docid_owner',
+    email: 'docid@test.co.kr',
+    emailVerified: true,
+    displayName: '초기대표'
+  };
+
+  const reg = await callAuth('registerNewTenantDirect', {
+    companyName: '문서ID테스트',
+    name: '초기대표'
+  });
+  const cid = reg.companyId;
+  const session = await callAuth('authSession', { companyId: cid });
+  await prepareSessionScope(session);
+
+  try {
+    await saveBundle(cid, 'staffList', [
+      { id: 'uid_docid_owner', _docId: 'legacy_staff_doc_1', userId: 'owner', name: '수정대표', companyId: cid }
+    ]);
+    const staffBundle = await callAuth('tenantRead', { companyId: cid, path: `companies/${cid}/bundles/staffList` });
+    assert.equal(staffBundle.data.list[0]._docId, 'legacy_staff_doc_1');
+
+    await saveBundle(cid, 'partners', [
+      { id: 'p_1', _docId: 'partner_doc_strip', name: '거래처1', companyId: cid }
+    ]);
+    const partnerBundle = await callAuth('tenantRead', { companyId: cid, path: `companies/${cid}/bundles/partners` });
+    assert.equal('_docId' in partnerBundle.data.list[0], false);
+
+    const { list: synthesized } = normalizeStaffWithRepresentative(
+      [],
+      { companyId: cid, ownerUid: 'uid_docid_owner', ceo: '초기대표', representativeEmail: 'docid@test.co.kr' },
+      { companyId: cid, authUid: 'uid_docid_owner', email: 'docid@test.co.kr', userId: 'docid@test.co.kr', name: '초기대표', role: 'admin', authRole: 'tenant_admin', isTenantAdmin: true, isRepresentative: true }
+    );
+    assert.equal(synthesized.length, 1);
+    assert.equal(synthesized[0]._isSynthesizedRep, true);
+    assert.equal(synthesized[0].updatedAt, '');
+  } finally {
+    clearSessionScope();
+  }
+});
+
+test('9. Edited representative name persists across full logout (purgeCache) and re-login authSession/tenantRead', async () => {
+  store.clear();
+  clearSessionScope();
+  const strictFirestore = createStrictFirestoreAdapter();
+  globalThis.window.__testFirestoreAdapter = strictFirestore;
+  globalThis.window.__mockFirebaseUser = {
+    uid: 'uid_persist_owner',
+    email: 'persist@test.co.kr',
+    emailVerified: true,
+    displayName: '홍길동'
+  };
+
+  const reg = await callAuth('registerNewTenantDirect', {
+    companyName: '영구저장테스트',
+    name: '홍길동'
+  });
+  const cid = reg.companyId;
+  const session1 = await callAuth('authSession', { companyId: cid });
+  await prepareSessionScope(session1);
+
+  try {
+    const edited = buildSanitizedStaffSavePayload(
+      cid,
+      { id: 'uid_persist_owner', _docId: 'uid_persist_owner', userId: 'persist', name: '홍길동', linkedUid: 'uid_persist_owner', isRepresentative: true },
+      { userId: 'persist', name: '김변경대표', phone: '010-7777-8888' },
+      false,
+      withoutSecrets
+    );
+    await strictFirestore.setDocByPath(`companies/${cid}/staffList/${edited.targetDocId}`, edited.finalData, true);
+    await saveBundle(cid, 'staffList', [edited.finalData]);
+
+    clearSessionScope({ purgeCache: true });
+    localStorage.removeItem('currentUser');
+    assert.equal(localStorage.getItem(`staffList_${cid}`), null);
+
+    const session2 = await callAuth('authSession', { companyId: cid });
+    await prepareSessionScope(session2);
+    const reloadedBundle = await callAuth('tenantRead', { companyId: cid, path: `companies/${cid}/bundles/staffList` });
+    assert.equal(reloadedBundle.data.list[0].name, '김변경대표');
+    assert.equal(session2.name, '김변경대표');
+  } finally {
+    clearSessionScope();
+  }
+});
+
+test('10. Mobile App avoids pre-sync repStaff overwrite and DataManager displays concise inline descriptions', () => {
+  const mobileAppSrc = fs.readFileSync(path.join(repoRoot, 'src/App.jsx'), 'utf8');
+  const beforeHydrateIdx = mobileAppSrc.indexOf('hydratedCompanyRef.current === companyId');
+  const hydrateEndIdx = mobileAppSrc.indexOf('hydratedCompanyRef.current = companyId;', beforeHydrateIdx);
+  const hydrateSection = mobileAppSrc.slice(beforeHydrateIdx, hydrateEndIdx);
+  assert.doesNotMatch(hydrateSection, /saveBundle\s*\(\s*companyId\s*,\s*'staffList'/, 'Mobile mount cache hydration must NOT saveBundle staffList before syncBundlesOnce');
+  assert.match(mobileAppSrc, /mergeSafeCurrentUserAfterStaffEdit\(activeUser,\s*matchedStaff\)/, 'Mobile syncCompanyDataOnce syncs currentUser from synced staffList');
+
+  const dataManagerSrc = fs.readFileSync(path.join(repoRoot, 'src/components/DataManager.jsx'), 'utf8');
+  assert.match(dataManagerSrc, /전체 데이터를 서버·파일로 백업하거나 복원·삭제할 수 있습니다\./);
+  assert.match(dataManagerSrc, /클라우드 서버에 안전하게 즉시 보관/);
+  assert.match(dataManagerSrc, /전체 데이터를 JSON 파일로 저장/);
+  assert.match(dataManagerSrc, /저장한 백업 파일을 불러와 복구/);
+  assert.match(dataManagerSrc, /등록된 모든 업무 데이터를 영구 삭제/);
+  assert.match(dataManagerSrc, /날짜별 서버 백업을 원클릭으로 복원하거나 내려받습니다\./);
+  assert.match(dataManagerSrc, /원하는 항목만 골라 삭제합니다\./);
 });
