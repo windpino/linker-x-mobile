@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { auth, db } from '../firebase';
 import { callAuth, linkGoogleAccount, cleanLocalCompanyData } from '../auth/client';
 import { normalizePlatformCompaniesList } from '../utils/platformCompanyUtils';
+import { SUPER_ADMIN_SECTIONS, getNextNavigationState, getSectionSwitchState } from '../utils/superAdminNavUtils';
 import MembershipAdmin from '../auth/MembershipAdmin';
 import { collection, onSnapshot, doc, updateDoc, setDoc, deleteDoc, getDocs, query, where, writeBatch, getDoc, orderBy } from 'firebase/firestore';
 import { 
@@ -23,6 +24,7 @@ import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 
 const SuperAdmin = ({ onClose, onEnterCompany }) => {
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [activeSection, setActiveSection] = useState(SUPER_ADMIN_SECTIONS.COMPANIES);
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => typeof window !== 'undefined' ? window.innerWidth >= 900 : false);
   const [expandedMenus, setExpandedMenus] = useState({ reports: true, agencies: false });
   const [companies, setCompanies] = useState([]);
@@ -1177,10 +1179,18 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
   };
 
   const handleSelectNav = (tabId) => {
-    setActiveTab(tabId);
+    const next = getNextNavigationState(tabId, activeSection);
+    setActiveSection(next.section);
+    setActiveTab(next.tab);
     if (typeof window !== 'undefined' && window.innerWidth < 900) {
       setIsSidebarOpen(false);
     }
+  };
+
+  const handleSwitchSection = (nextSection) => {
+    const next = getSectionSwitchState(nextSection);
+    setActiveSection(next.section);
+    setActiveTab(next.tab);
   };
 
   return (
@@ -1253,264 +1263,298 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
           </button>
         </div>
 
-        {/* Navigation Menu List */}
+        {/* 2-Section Switcher: 회원사 관리 vs 본사 관리 */}
+        <div
+          data-testid="sa-sidebar-section-tabs"
+          style={{
+            padding: '10px 12px 4px',
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: '6px'
+          }}
+        >
+          <button
+            type="button"
+            data-testid="sa-sidebar-section-companies"
+            onClick={() => handleSwitchSection(SUPER_ADMIN_SECTIONS.COMPANIES)}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '4px',
+              padding: '7px 6px',
+              borderRadius: '8px',
+              border: activeSection === SUPER_ADMIN_SECTIONS.COMPANIES ? '1px solid #3b82f6' : '1px solid rgba(255,255,255,0.08)',
+              backgroundColor: activeSection === SUPER_ADMIN_SECTIONS.COMPANIES ? '#2563eb' : 'rgba(255,255,255,0.04)',
+              color: activeSection === SUPER_ADMIN_SECTIONS.COMPANIES ? '#ffffff' : '#94a3b8',
+              fontWeight: 700,
+              fontSize: '0.75rem',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              flexShrink: 0
+            }}
+          >
+            <Building2 size={13} />
+            <span>회원사 관리</span>
+          </button>
+          <button
+            type="button"
+            data-testid="sa-sidebar-section-hq"
+            onClick={() => handleSwitchSection(SUPER_ADMIN_SECTIONS.HQ)}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '4px',
+              padding: '7px 6px',
+              borderRadius: '8px',
+              border: activeSection === SUPER_ADMIN_SECTIONS.HQ ? '1px solid #6366f1' : '1px solid rgba(255,255,255,0.08)',
+              backgroundColor: activeSection === SUPER_ADMIN_SECTIONS.HQ ? '#4f46e5' : 'rgba(255,255,255,0.04)',
+              color: activeSection === SUPER_ADMIN_SECTIONS.HQ ? '#ffffff' : '#94a3b8',
+              fontWeight: 700,
+              fontSize: '0.75rem',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              flexShrink: 0
+            }}
+          >
+            <ShieldCheck size={13} />
+            <span>본사 관리</span>
+          </button>
+        </div>
+
+        {/* Navigation Menu List (Separated by Active Section) */}
         <nav style={{
           flex: 1,
-          padding: '14px 12px',
+          padding: '10px 12px',
           overflowY: 'auto',
           display: 'flex',
           flexDirection: 'column',
           gap: '4px'
         }}>
-          {/* 1. 대시보드 */}
-          <button
-            onClick={() => handleSelectNav('dashboard')}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
-              padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
-              backgroundColor: activeTab === 'dashboard' ? '#1d4ed8' : 'transparent',
-              color: activeTab === 'dashboard' ? '#ffffff' : '#94a3b8',
-              fontWeight: activeTab === 'dashboard' ? 700 : 600, fontSize: '0.84rem'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <LayoutDashboard size={17} />
-              <span>대시보드</span>
-            </div>
-            {activeTab === 'dashboard' && <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#ffffff' }}></span>}
-          </button>
-
-          {/* 2. 회원사 관리 */}
-          <button
-            onClick={() => handleSelectNav('agencies')}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
-              padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
-              backgroundColor: activeTab === 'agencies' ? '#1d4ed8' : 'transparent',
-              color: activeTab === 'agencies' ? '#ffffff' : '#94a3b8',
-              fontWeight: activeTab === 'agencies' ? 700 : 600, fontSize: '0.84rem'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <Building2 size={17} />
-              <span>회원사 관리</span>
-            </div>
-            <ChevronDown size={14} style={{ opacity: 0.6 }} />
-          </button>
-
-
-          {/* 3. 직원 관리 */}
-          <button
-            onClick={() => alert('직원 관리 메뉴로 이동합니다.')}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
-              padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
-              backgroundColor: 'transparent', color: '#94a3b8', fontWeight: 600, fontSize: '0.84rem'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <Users size={17} />
-              <span>직원 관리</span>
-            </div>
-          </button>
-
-          {/* 4. 기초자료 관리 */}
-          <button
-            onClick={() => alert('기초자료 관리 메뉴로 이동합니다.')}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
-              padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
-              backgroundColor: 'transparent', color: '#94a3b8', fontWeight: 600, fontSize: '0.84rem'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <Database size={17} />
-              <span>기초자료 관리</span>
-            </div>
-            <ChevronDown size={14} style={{ opacity: 0.6 }} />
-          </button>
-
-          {/* 5. 일정 관리 (달력) */}
-          <button
-            onClick={() => handleSelectNav('schedules')}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
-              padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
-              backgroundColor: activeTab === 'schedules' ? '#1d4ed8' : 'transparent',
-              color: activeTab === 'schedules' ? '#ffffff' : '#94a3b8',
-              fontWeight: activeTab === 'schedules' ? 700 : 600, fontSize: '0.84rem'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <Calendar size={17} />
-              <span>일정 관리 (달력)</span>
-            </div>
-            <span style={{ fontSize: '0.68rem', backgroundColor: 'rgba(59, 130, 246, 0.25)', color: '#93c5fd', padding: '1px 6px', borderRadius: '4px', fontWeight: 700 }}>
-              {masterSchedules.length}
-            </span>
-          </button>
-
-          {/* 6. 통계 / 리포트 */}
-          <div>
-            <button
-              onClick={() => setExpandedMenus(prev => ({ ...prev, reports: !prev.reports }))}
-              style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
-                padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
-                backgroundColor: 'transparent', color: '#94a3b8', fontWeight: 600, fontSize: '0.84rem'
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <BarChart2 size={17} />
-                <span>통계 / 리포트</span>
+          {activeSection === SUPER_ADMIN_SECTIONS.COMPANIES ? (
+            <>
+              <div style={{ padding: '4px 8px 6px', fontSize: '0.66rem', fontWeight: 700, color: '#64748b' }}>
+                회원사 관리 메뉴
               </div>
-              <ChevronDown size={14} style={{ transform: expandedMenus.reports ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
-            </button>
-            {expandedMenus.reports && (
-              <div style={{ paddingLeft: '38px', display: 'flex', flexDirection: 'column', gap: '6px', margin: '4px 0 6px 0' }}>
-                {['매출 통계', '재고 통계', '회원사별 통계', '시스템 사용 현황'].map(sub => (
-                  <div 
-                    key={sub}
-                    onClick={() => handleSelectNav('dashboard')}
-                    style={{
-                      fontSize: '0.76rem',
-                      color: sub === '매출 통계' && activeTab === 'dashboard' ? '#60a5fa' : '#64748b',
-                      padding: '4px 0', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 500
-                    }}
-                  >
-                    <span style={{ width: '4px', height: '4px', borderRadius: '50%', backgroundColor: '#64748b' }}></span>
-                    {sub}
-                  </div>
-                ))}
+              <button
+                onClick={() => handleSelectNav('dashboard')}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+                  padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
+                  backgroundColor: activeTab === 'dashboard' ? '#1d4ed8' : 'transparent',
+                  color: activeTab === 'dashboard' ? '#ffffff' : '#94a3b8',
+                  fontWeight: activeTab === 'dashboard' ? 700 : 600, fontSize: '0.84rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <LayoutDashboard size={17} />
+                  <span>회원사 대시보드</span>
+                </div>
+                {activeTab === 'dashboard' && <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#ffffff' }}></span>}
+              </button>
+
+              <button
+                onClick={() => handleSelectNav('agencies')}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+                  padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
+                  backgroundColor: activeTab === 'agencies' ? '#1d4ed8' : 'transparent',
+                  color: activeTab === 'agencies' ? '#ffffff' : '#94a3b8',
+                  fontWeight: activeTab === 'agencies' ? 700 : 600, fontSize: '0.84rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <Building2 size={17} />
+                  <span>회원사 관리</span>
+                </div>
+                <span style={{ fontSize: '0.7rem', backgroundColor: activeTab === 'agencies' ? 'rgba(255,255,255,0.2)' : 'rgba(59, 130, 246, 0.2)', color: activeTab === 'agencies' ? '#ffffff' : '#93c5fd', padding: '1px 7px', borderRadius: '10px', fontWeight: 800 }}>
+                  {companies.length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => handleSelectNav('approvals')}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+                  padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
+                  backgroundColor: activeTab === 'approvals' ? '#1d4ed8' : 'transparent',
+                  color: activeTab === 'approvals' ? '#ffffff' : '#94a3b8',
+                  fontWeight: activeTab === 'approvals' ? 700 : 600, fontSize: '0.84rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <UserCheck size={17} />
+                  <span>가입 · 소속 승인</span>
+                </div>
+                {pendingApprovalsCount > 0 && (
+                  <span style={{ fontSize: '0.68rem', backgroundColor: '#f59e0b', color: '#0f172a', padding: '1px 7px', borderRadius: '10px', fontWeight: 800 }}>
+                    {pendingApprovalsCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                onClick={() => handleSelectNav('cs')}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+                  padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
+                  backgroundColor: activeTab === 'cs' ? '#1d4ed8' : 'transparent',
+                  color: activeTab === 'cs' ? '#ffffff' : '#94a3b8',
+                  fontWeight: activeTab === 'cs' ? 700 : 600, fontSize: '0.84rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <FileText size={17} />
+                  <span>고객 지원 · 상담</span>
+                </div>
+              </button>
+
+              <button
+                onClick={() => handleSelectNav('linkerx_home')}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+                  padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
+                  backgroundColor: activeTab === 'linkerx_home' ? '#1d4ed8' : 'transparent',
+                  color: activeTab === 'linkerx_home' ? '#ffffff' : '#94a3b8',
+                  fontWeight: activeTab === 'linkerx_home' ? 700 : 600, fontSize: '0.84rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <Globe size={17} />
+                  <span>홈페이지 가입·상담</span>
+                </div>
+              </button>
+
+              <button
+                onClick={() => handleSelectNav('notices')}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+                  padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
+                  backgroundColor: activeTab === 'notices' ? '#1d4ed8' : 'transparent',
+                  color: activeTab === 'notices' ? '#ffffff' : '#94a3b8',
+                  fontWeight: activeTab === 'notices' ? 700 : 600, fontSize: '0.84rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <Bell size={17} />
+                  <span>공지사항</span>
+                </div>
+              </button>
+            </>
+          ) : (
+            <>
+              <div style={{ padding: '4px 8px 6px', fontSize: '0.66rem', fontWeight: 700, color: '#818cf8' }}>
+                링크엑스 본사 관리 메뉴
               </div>
-            )}
-          </div>
+              <button
+                onClick={() => handleSelectNav('dashboard')}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+                  padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
+                  backgroundColor: activeTab === 'dashboard' ? '#4f46e5' : 'transparent',
+                  color: activeTab === 'dashboard' ? '#ffffff' : '#94a3b8',
+                  fontWeight: activeTab === 'dashboard' ? 700 : 600, fontSize: '0.84rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <LayoutDashboard size={17} />
+                  <span>본사 대시보드</span>
+                </div>
+                {activeTab === 'dashboard' && <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#ffffff' }}></span>}
+              </button>
 
-          {/* 7. 시스템 관리 */}
-          <button
-            onClick={() => handleSelectNav('settings')}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
-              padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
-              backgroundColor: activeTab === 'settings' ? '#1d4ed8' : 'transparent',
-              color: activeTab === 'settings' ? '#ffffff' : '#94a3b8',
-              fontWeight: activeTab === 'settings' ? 700 : 600, fontSize: '0.84rem'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <Server size={17} />
-              <span>시스템 관리</span>
-            </div>
-            <ChevronDown size={14} style={{ opacity: 0.6 }} />
-          </button>
+              <button
+                onClick={() => handleSelectNav('staff')}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+                  padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
+                  backgroundColor: activeTab === 'staff' ? '#4f46e5' : 'transparent',
+                  color: activeTab === 'staff' ? '#ffffff' : '#94a3b8',
+                  fontWeight: activeTab === 'staff' ? 700 : 600, fontSize: '0.84rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <Users size={17} />
+                  <span>링커엑스 직원 관리</span>
+                </div>
+                {platformStaff.length > 0 && (
+                  <span style={{ fontSize: '0.7rem', backgroundColor: activeTab === 'staff' ? 'rgba(255,255,255,0.2)' : 'rgba(56, 189, 248, 0.2)', color: activeTab === 'staff' ? '#ffffff' : '#38bdf8', padding: '1px 7px', borderRadius: '10px', fontWeight: 800 }}>
+                    {platformStaff.length}
+                  </span>
+                )}
+              </button>
 
-          {/* 7-1. 링커엑스 본사 직원 관리 */}
-          <button
-            onClick={() => handleSelectNav('staff')}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
-              padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
-              backgroundColor: activeTab === 'staff' ? '#1d4ed8' : 'transparent',
-              color: activeTab === 'staff' ? '#ffffff' : '#94a3b8',
-              fontWeight: activeTab === 'staff' ? 700 : 600, fontSize: '0.84rem'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <Users size={17} />
-              <span>링커엑스 직원 관리</span>
-            </div>
-            {platformStaff.length > 0 && (
-              <span style={{ fontSize: '0.7rem', backgroundColor: activeTab === 'staff' ? 'rgba(255,255,255,0.2)' : 'rgba(56, 189, 248, 0.2)', color: activeTab === 'staff' ? '#ffffff' : '#38bdf8', padding: '1px 7px', borderRadius: '10px', fontWeight: 800 }}>
-                {platformStaff.length}
-              </span>
-            )}
-          </button>
+              <button
+                onClick={() => handleSelectNav('schedules')}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+                  padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
+                  backgroundColor: activeTab === 'schedules' ? '#4f46e5' : 'transparent',
+                  color: activeTab === 'schedules' ? '#ffffff' : '#94a3b8',
+                  fontWeight: activeTab === 'schedules' ? 700 : 600, fontSize: '0.84rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <Calendar size={17} />
+                  <span>일정 관리 (달력)</span>
+                </div>
+                <span style={{ fontSize: '0.68rem', backgroundColor: 'rgba(59, 130, 246, 0.25)', color: '#93c5fd', padding: '1px 6px', borderRadius: '4px', fontWeight: 700 }}>
+                  {masterSchedules.length}
+                </span>
+              </button>
 
-          {/* 8. 공지사항 */}
-          <button
-            onClick={() => handleSelectNav('notices')}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
-              padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
-              backgroundColor: activeTab === 'notices' ? '#1d4ed8' : 'transparent',
-              color: activeTab === 'notices' ? '#ffffff' : '#94a3b8',
-              fontWeight: activeTab === 'notices' ? 700 : 600, fontSize: '0.84rem'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <Bell size={17} />
-              <span>공지사항</span>
-            </div>
-          </button>
+              <button
+                onClick={() => {
+                  setScheduleForm({ id: '', title: '', date: new Date().toISOString().split('T')[0], companyId: '', type: '업무', content: '', startTime: '', endTime: '', priority: '보통', category: '' });
+                  setIsScheduleModalOpen(true);
+                  if (typeof window !== 'undefined' && window.innerWidth < 900) setIsSidebarOpen(false);
+                }}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+                  padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
+                  backgroundColor: 'transparent', color: '#94a3b8', fontWeight: 600, fontSize: '0.84rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <CalendarPlus size={17} />
+                  <span>이벤트 관리</span>
+                </div>
+              </button>
 
-          {/* 9. 이벤트 관리 */}
-          <button
-            onClick={() => {
-              setScheduleForm({ id: '', title: '', date: new Date().toISOString().split('T')[0], companyId: '', type: '업무', content: '', startTime: '', endTime: '', priority: '보통', category: '' });
-              setIsScheduleModalOpen(true);
-            }}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
-              padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
-              backgroundColor: 'transparent', color: '#94a3b8', fontWeight: 600, fontSize: '0.84rem'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <CalendarPlus size={17} />
-              <span>이벤트 관리</span>
-            </div>
-          </button>
+              <button
+                onClick={() => handleSelectNav('db_cleanup')}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+                  padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
+                  backgroundColor: activeTab === 'db_cleanup' ? '#4f46e5' : 'transparent',
+                  color: activeTab === 'db_cleanup' ? '#ffffff' : '#94a3b8',
+                  fontWeight: activeTab === 'db_cleanup' ? 700 : 600, fontSize: '0.84rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <Database size={17} color={activeTab === 'db_cleanup' ? '#ffffff' : '#38bdf8'} />
+                  <span>DB 정리 · 로그 TTL</span>
+                </div>
+              </button>
 
-          {/* 10. 로그 관리 */}
-          <button
-            onClick={() => handleSelectNav('cs')}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
-              padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
-              backgroundColor: activeTab === 'cs' ? '#1d4ed8' : 'transparent',
-              color: activeTab === 'cs' ? '#ffffff' : '#94a3b8',
-              fontWeight: activeTab === 'cs' ? 700 : 600, fontSize: '0.84rem'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <FileText size={17} />
-              <span>로그 관리</span>
-            </div>
-          </button>
-
-          {/* 10-5. DB 잔여 데이터 정리 & 로그 TTL */}
-          <button
-            onClick={() => handleSelectNav('db_cleanup')}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
-              padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
-              backgroundColor: activeTab === 'db_cleanup' ? '#1d4ed8' : 'transparent',
-              color: activeTab === 'db_cleanup' ? '#ffffff' : '#94a3b8',
-              fontWeight: activeTab === 'db_cleanup' ? 700 : 600, fontSize: '0.84rem'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <Database size={17} color={activeTab === 'db_cleanup' ? '#ffffff' : '#38bdf8'} />
-              <span>DB 정리 · 로그 TTL</span>
-            </div>
-          </button>
-
-          {/* 11. 설정 */}
-          <button
-            onClick={() => handleSelectNav('settings')}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
-              padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
-              backgroundColor: activeTab === 'settings' ? '#1d4ed8' : 'transparent',
-              color: activeTab === 'settings' ? '#ffffff' : '#94a3b8',
-              fontWeight: activeTab === 'settings' ? 700 : 600, fontSize: '0.84rem'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <Settings size={17} />
-              <span>설정</span>
-            </div>
-          </button>
+              <button
+                onClick={() => handleSelectNav('settings')}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+                  padding: '10px 14px', borderRadius: '10px', border: 'none', cursor: 'pointer',
+                  backgroundColor: activeTab === 'settings' ? '#4f46e5' : 'transparent',
+                  color: activeTab === 'settings' ? '#ffffff' : '#94a3b8',
+                  fontWeight: activeTab === 'settings' ? 700 : 600, fontSize: '0.84rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <Settings size={17} />
+                  <span>시스템 환경설정</span>
+                </div>
+              </button>
+            </>
+          )}
         </nav>
 
         {/* Bottom Profile Area */}
@@ -1588,7 +1632,7 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
 
           {/* Right Header Controls */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-            <div style={{ position: 'relative', cursor: 'pointer', padding: '4px' }} onClick={() => setActiveTab('notices')}>
+            <div style={{ position: 'relative', cursor: 'pointer', padding: '4px' }} onClick={() => handleSelectNav('notices')}>
               <Bell size={18} color="#64748b" />
               <span style={{
                 position: 'absolute', top: '0px', right: '0px', backgroundColor: '#ef4444', color: 'white',
@@ -1656,6 +1700,151 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
             </button>
           </div>
         </header>
+
+        {/* Two-Tab SuperAdmin Section Switcher + Section Sub-Menu Bar */}
+        <div style={{
+          backgroundColor: '#f8fafc',
+          borderBottom: '1px solid #e2e8f0',
+          padding: '8px 14px 0',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '6px',
+          flexShrink: 0
+        }}>
+          <div data-testid="sa-workspace-tabs" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'nowrap', overflowX: 'auto' }}>
+            <button
+              type="button"
+              data-testid="sa-tab-companies"
+              onClick={() => handleSwitchSection(SUPER_ADMIN_SECTIONS.COMPANIES)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 12px',
+                borderRadius: '8px 8px 0 0',
+                border: '1px solid',
+                borderBottom: activeSection === SUPER_ADMIN_SECTIONS.COMPANIES ? '2px solid #2563eb' : '1px solid #e2e8f0',
+                borderColor: activeSection === SUPER_ADMIN_SECTIONS.COMPANIES ? '#bfdbfe #bfdbfe #2563eb' : '#e2e8f0',
+                backgroundColor: activeSection === SUPER_ADMIN_SECTIONS.COMPANIES ? '#ffffff' : '#f1f5f9',
+                color: activeSection === SUPER_ADMIN_SECTIONS.COMPANIES ? '#1d4ed8' : '#64748b',
+                fontWeight: 800,
+                fontSize: '0.8rem',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                flexShrink: 0
+              }}
+            >
+              <Building2 size={14} />
+              <span>회원사 관리</span>
+              <span style={{
+                fontSize: '0.68rem',
+                padding: '1px 6px',
+                borderRadius: '9999px',
+                backgroundColor: activeSection === SUPER_ADMIN_SECTIONS.COMPANIES ? '#eff6ff' : '#e2e8f0',
+                color: activeSection === SUPER_ADMIN_SECTIONS.COMPANIES ? '#1d4ed8' : '#475569',
+                fontWeight: 800
+              }}>
+                {companies.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="sa-tab-hq"
+              onClick={() => handleSwitchSection(SUPER_ADMIN_SECTIONS.HQ)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 12px',
+                borderRadius: '8px 8px 0 0',
+                border: '1px solid',
+                borderBottom: activeSection === SUPER_ADMIN_SECTIONS.HQ ? '2px solid #4f46e5' : '1px solid #e2e8f0',
+                borderColor: activeSection === SUPER_ADMIN_SECTIONS.HQ ? '#c7d2fe #c7d2fe #4f46e5' : '#e2e8f0',
+                backgroundColor: activeSection === SUPER_ADMIN_SECTIONS.HQ ? '#ffffff' : '#f1f5f9',
+                color: activeSection === SUPER_ADMIN_SECTIONS.HQ ? '#4338ca' : '#64748b',
+                fontWeight: 800,
+                fontSize: '0.8rem',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                flexShrink: 0
+              }}
+            >
+              <ShieldCheck size={14} />
+              <span>링크엑스 본사 관리</span>
+              <span style={{
+                fontSize: '0.68rem',
+                padding: '1px 6px',
+                borderRadius: '9999px',
+                backgroundColor: activeSection === SUPER_ADMIN_SECTIONS.HQ ? '#eef2ff' : '#e2e8f0',
+                color: activeSection === SUPER_ADMIN_SECTIONS.HQ ? '#4338ca' : '#475569',
+                fontWeight: 800
+              }}>
+                {platformStaff.length}
+              </span>
+            </button>
+          </div>
+
+          <div
+            data-testid="sa-section-submenus"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '5px',
+              paddingBottom: '8px',
+              flexWrap: 'nowrap',
+              overflowX: 'auto',
+              scrollbarWidth: 'none'
+            }}
+          >
+            {(activeSection === SUPER_ADMIN_SECTIONS.COMPANIES
+              ? [
+                  { id: 'dashboard', label: '대시보드', icon: LayoutDashboard },
+                  { id: 'agencies', label: `회원사 (${companies.length})`, icon: Building2 },
+                  { id: 'approvals', label: pendingApprovalsCount > 0 ? `가입승인 (${pendingApprovalsCount})` : '가입승인', icon: UserCheck },
+                  { id: 'cs', label: '상담·지원', icon: FileText },
+                  { id: 'linkerx_home', label: '가입·상담센터', icon: Globe },
+                  { id: 'notices', label: '공지사항', icon: Bell }
+                ]
+              : [
+                  { id: 'dashboard', label: '본사 대시보드', icon: LayoutDashboard },
+                  { id: 'staff', label: `직원관리 (${platformStaff.length})`, icon: Users },
+                  { id: 'schedules', label: `일정 (${masterSchedules.length})`, icon: Calendar },
+                  { id: 'db_cleanup', label: 'DB 정리·TTL', icon: Database },
+                  { id: 'settings', label: '시스템 설정', icon: Settings }
+                ]
+            ).map(item => {
+              const Icon = item.icon;
+              const isSelected = activeTab === item.id;
+              const activeBg = activeSection === SUPER_ADMIN_SECTIONS.HQ ? '#4f46e5' : '#2563eb';
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelectNav(item.id)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '5px 10px',
+                    borderRadius: '7px',
+                    border: isSelected ? `1px solid ${activeBg}` : '1px solid #e2e8f0',
+                    backgroundColor: isSelected ? activeBg : '#ffffff',
+                    color: isSelected ? '#ffffff' : '#475569',
+                    fontSize: '0.73rem',
+                    fontWeight: isSelected ? 700 : 600,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0
+                  }}
+                >
+                  <Icon size={12} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         {/* Tab Subheader (for tabs other than dashboard) */}
         {activeTab !== 'dashboard' && (
@@ -1759,9 +1948,15 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
         <div className="sa-view-content" style={{ flex: 1, padding: '14px', overflowY: 'auto' }}>
           {activeTab === 'dashboard' && (
             <SuperAdminDashboard 
+              activeSection={activeSection}
+              onSwitchSection={handleSwitchSection}
               companies={companies}
+              platformStaff={platformStaff}
               notices={notices}
-              onNavigateTab={(tab) => setActiveTab(tab)}
+              masterSchedules={masterSchedules}
+              pendingCount={pendingApprovalsCount}
+              csHistory={csHistory}
+              onNavigateTab={handleSelectNav}
               onOpenAgencyModal={() => { 
                 setAgencyForm({ id: '', name: '', ceo: '', email: '', password: '', expiryDate: '', status: 'active', managerContact: '', category: '' }); 
                 setOriginalAgencyId(null);
@@ -1775,6 +1970,7 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
                 setScheduleForm({ id: '', title: '', date: new Date().toISOString().split('T')[0], companyId: '', type: '업무', content: '', startTime: '', endTime: '', priority: '보통', category: '' }); 
                 setIsScheduleModalOpen(true); 
               }}
+              onOpenStaffManager={() => handleSelectNav('staff')}
             />
           )}
           {activeTab === 'approvals' && (
