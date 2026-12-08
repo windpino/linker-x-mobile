@@ -9,6 +9,8 @@ import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { db } from '../firebase';
 import { doc, setDoc, deleteDoc } from 'firebase/firestore';
+import { saveBundle } from '../utils/bundleSyncManager';
+import { withoutSecrets } from '../auth/sanitize';
 import './PartnerSpecialPrice.css';
 
 const PartnerSpecialPriceManager = ({ 
@@ -302,32 +304,25 @@ const PartnerSpecialPriceManager = ({
         designatedBy: currentUser?.name || '시스템'
       };
 
-      await setDoc(doc(db, 'companies', companyId, 'specialPrices', targetDocId), finalData);
+      const currentList = Array.isArray(specialPrices) ? specialPrices : [];
+      const filteredList = currentList.filter(sp =>
+        String(sp._docId || sp.id) !== targetDocId &&
+        !((String(sp.partnerId) === String(partnerId) || (sp.partnerName || '').trim() === partnerName.trim()) &&
+          (String(sp.productId) === String(productId) || (sp.productName || '').trim() === productName.trim()))
+      );
+      const nextList = [...filteredList, finalData];
+
+      await Promise.all([
+        saveBundle(companyId, 'specialPrices', nextList),
+        setDoc(doc(db, 'companies', companyId, 'specialPrices', targetDocId), withoutSecrets(finalData))
+      ]);
 
       if (setSpecialPrices) {
-        setSpecialPrices(prev => {
-          const filtered = prev.filter(sp => 
-            String(sp._docId || sp.id) !== targetDocId && 
-            !((String(sp.partnerId) === String(partnerId) || (sp.partnerName || '').trim() === partnerName.trim()) &&
-              (String(sp.productId) === String(productId) || (sp.productName || '').trim() === productName.trim()))
-          );
-          return [...filtered, finalData];
-        });
+        setSpecialPrices(nextList);
       }
 
       // LocalStorage 캐시 동기화
-      const prefix = `_${companyId}`;
-      const cached = JSON.parse(localStorage.getItem(`specialPrices${prefix}`)) || [];
-      const updatedCache = [
-        ...cached.filter(sp => 
-          String(sp._docId || sp.id) !== targetDocId && 
-          !((String(sp.partnerId) === String(partnerId) || (sp.partnerName || '').trim() === partnerName.trim()) &&
-            (String(sp.productId) === String(productId) || (sp.productName || '').trim() === productName.trim()))
-        ),
-        finalData
-      ];
-      localStorage.setItem(`specialPrices${prefix}`, JSON.stringify(updatedCache));
-      localStorage.setItem(`specialPrices_${companyId}`, JSON.stringify(updatedCache));
+      localStorage.setItem(`specialPrices_${companyId}`, JSON.stringify(nextList));
 
       setIsFormOpen(false);
     } catch (err) {
@@ -380,18 +375,21 @@ const PartnerSpecialPriceManager = ({
           designatedBy: currentUser?.name || '시스템'
         };
 
-        await setDoc(doc(db, 'companies', companyId, 'specialPrices', targetId), updatedData);
+        const nextList = (specialPrices || []).map(sp =>
+          String(sp._docId || sp.id) === targetId ? updatedData : sp
+        );
+
+        await Promise.all([
+          saveBundle(companyId, 'specialPrices', nextList),
+          setDoc(doc(db, 'companies', companyId, 'specialPrices', targetId), withoutSecrets(updatedData))
+        ]);
 
         if (setSpecialPrices) {
-          setSpecialPrices(prev => prev.map(sp => String(sp._docId || sp.id) === targetId ? updatedData : sp));
+          setSpecialPrices(nextList);
         }
 
         // LocalStorage 동기화
-        const prefix = `_${companyId}`;
-        const cached = JSON.parse(localStorage.getItem(`specialPrices${prefix}`)) || [];
-        const updatedCache = cached.map(sp => String(sp._docId || sp.id) === targetId ? updatedData : sp);
-        localStorage.setItem(`specialPrices${prefix}`, JSON.stringify(updatedCache));
-        localStorage.setItem(`specialPrices_${companyId}`, JSON.stringify(updatedCache));
+        localStorage.setItem(`specialPrices_${companyId}`, JSON.stringify(nextList));
 
         alert(`기존 품목 지정금액(${normalPrice.toLocaleString()}원)으로 정상 변경되었습니다.`);
         return;
@@ -406,17 +404,15 @@ const PartnerSpecialPriceManager = ({
     if (!window.confirm('현재 특별단가가 이미 기존 품목지정금액과 동일합니다.\n특별단가 관리 목록에서 완전히 삭제(제거)하시겠습니까?')) return;
 
     try {
-      await deleteDoc(doc(db, 'companies', companyId, 'specialPrices', targetId));
+      const nextList = (specialPrices || []).filter(sp => String(sp._docId || sp.id) !== targetId);
+      await saveBundle(companyId, 'specialPrices', nextList);
+      await deleteDoc(doc(db, 'companies', companyId, 'specialPrices', targetId)).catch(() => {});
       if (setSpecialPrices) {
-        setSpecialPrices(prev => prev.filter(sp => String(sp._docId || sp.id) !== targetId));
+        setSpecialPrices(nextList);
       }
 
       // LocalStorage 캐시 동기화
-      const prefix = `_${companyId}`;
-      const cached = JSON.parse(localStorage.getItem(`specialPrices${prefix}`)) || [];
-      const updatedCache = cached.filter(sp => String(sp._docId || sp.id) !== targetId);
-      localStorage.setItem(`specialPrices${prefix}`, JSON.stringify(updatedCache));
-      localStorage.setItem(`specialPrices_${companyId}`, JSON.stringify(updatedCache));
+      localStorage.setItem(`specialPrices_${companyId}`, JSON.stringify(nextList));
       alert('특별단가 설정이 완전히 삭제되었습니다.');
     } catch (err) {
       console.error('Error deleting special price:', err);

@@ -14,6 +14,9 @@ import {
 } from '../utils/orderWarehouseUtils';
 import { db } from '../firebase';
 import { doc, setDoc } from 'firebase/firestore';
+import { saveBundle } from '../utils/bundleSyncManager';
+import { withoutSecrets } from '../auth/sanitize';
+import { resolvePartnerProductPrice, upsertPartnerSpecialPrices } from '../utils/specialPriceUtils';
 import './PurchaseInvoice.css';
 import './SalesManagementCommon.css';
 
@@ -38,6 +41,8 @@ const SalesOrder = ({
 }) => {
   const mainWH = getMainWarehouseName(warehouses);
   const staffWH = resolveUserOwnWarehouse({ currentUser, staffList, warehouses });
+  const specialPricesRef = useRef(specialPrices);
+  specialPricesRef.current = specialPrices;
 
   const defaultManager = currentUser?.name || (initialPartner && initialPartner.manager && initialPartner.manager !== '-' ? initialPartner.manager : (staffList.length > 0 ? staffList[0].name : '알 수 없음'));
   const defaultOutWH = mainWH;
@@ -76,31 +81,13 @@ const SalesOrder = ({
   });
 
   const getProductDefaultPrice = (prod) => {
-    if (!prod) return 0;
-    const partnerName = (orderData?.partner || '').trim();
-    if (!partnerName) return prod.salesPriceSingle || prod.salesPrice || 0;
-    
-    const matchedPartner = (partners || []).find(p => (p.name || '').trim() === partnerName);
-    const partnerIdStr = matchedPartner ? String(matchedPartner.id) : '';
-
-    const prodIdStr = prod.id !== undefined && prod.id !== null ? String(prod.id) : '';
-    const prodNameTrimmed = (prod.name || '').trim();
-
-    const specialPriceRecord = (specialPrices || []).find(sp => {
-      const spPartnerName = (sp.partnerName || '').trim();
-      const spPartnerId = sp.partnerId !== undefined && sp.partnerId !== null ? String(sp.partnerId) : '';
-      const matchPartner = (spPartnerName && spPartnerName === partnerName) || (partnerIdStr && spPartnerId === partnerIdStr);
-      if (!matchPartner) return false;
-
-      const spProdId = sp.productId !== undefined && sp.productId !== null ? String(sp.productId) : '';
-      const spProdName = (sp.productName || '').trim();
-      return (prodIdStr && spProdId === prodIdStr) || (prodNameTrimmed && spProdName === prodNameTrimmed);
-    });
-    
-    if (specialPriceRecord && specialPriceRecord.specialPrice !== undefined && specialPriceRecord.specialPrice !== null && !isNaN(Number(specialPriceRecord.specialPrice))) {
-      return Number(specialPriceRecord.specialPrice);
-    }
-    return prod.salesPriceSingle || prod.salesPrice || 0;
+    return resolvePartnerProductPrice(
+      prod,
+      orderData?.partner,
+      specialPricesRef.current,
+      partners,
+      products
+    ).price;
   };
 
   useEffect(() => {
@@ -303,74 +290,37 @@ const SalesOrder = ({
     return items;
   }, [orderData.itemsText, orderData.outWarehouse, orderData.inWarehouse, mainWH, staffWH, products, itemPrices, specialPrices, orderData.partner, partners]);
 
-  const autoSaveSpecialPrice = async (targetPartner, targetProduct, newPrice, sourceName = '간편수주') => {
-    if (!targetPartner || !targetProduct) return;
-    const numPrice = Number(newPrice);
-    if (isNaN(numPrice) || numPrice < 0) return;
+  const persistModifiedSpecialPrices = async (entries = [], sourceName = '간편수주') => {
+    const companyId = currentUser?.companyId;
+    if (!companyId || !Array.isArray(entries) || entries.length === 0) return;
 
-    const partnerName = typeof targetPartner === 'string' ? targetPartner : (targetPartner.name || '');
-    if (!partnerName) return;
-
-    const partnerObj = typeof targetPartner === 'object' && targetPartner.id 
-      ? targetPartner 
-      : (partners || []).find(p => p.name === partnerName);
-    const partnerId = partnerObj?.id || '';
-
-    const prodObj = typeof targetProduct === 'object' && targetProduct.name 
-      ? targetProduct 
-      : (products || []).find(p => String(p.id) === String(targetProduct) || p.name === targetProduct);
-    if (!prodObj) return;
-
-    const companyId = currentUser?.companyId || 'default';
-    
-    const existingSP = (specialPrices || []).find(sp => {
-      const spPartnerName = (sp.partnerName || '').trim();
-      const spPartnerId = sp.partnerId !== undefined && sp.partnerId !== null ? String(sp.partnerId) : '';
-      const matchPartner = (spPartnerName && spPartnerName === partnerName) || (partnerId && spPartnerId === String(partnerId));
-      if (!matchPartner) return false;
-
-      const spProdId = sp.productId !== undefined && sp.productId !== null ? String(sp.productId) : '';
-      const spProdName = (sp.productName || '').trim();
-      return (prodObj.id && spProdId === String(prodObj.id)) || (prodObj.name && spProdName === prodObj.name);
+    const { nextList, changedRecords } = upsertPartnerSpecialPrices({
+      specialPrices: specialPricesRef.current || [],
+      entries,
+      partners,
+      products,
+      companyId,
+      actorName: currentUser?.name || '시스템',
+      sourceName
     });
 
-    if (existingSP && Number(existingSP.specialPrice) === numPrice) {
-      return;
-    }
+    if (changedRecords.length === 0) return;
 
-    const spId = existingSP ? String(existingSP._docId || existingSP.id) : String(Date.now());
-    const newSpecialPriceData = {
-      id: spId,
-      partnerId: partnerId,
-      partnerName: partnerName,
-      productId: prodObj.id || '',
-      productName: prodObj.name,
-      specialPrice: numPrice,
-      memo: `${sourceName}에서 자동 등록`,
-      companyId,
-      createdAt: existingSP?.createdAt || new Date().toISOString(),
-      creator: existingSP?.creator || currentUser?.name || '시스템',
-      updatedAt: new Date().toISOString(),
-      updatedBy: currentUser?.name || '시스템',
-      designatedDate: new Date().toISOString().split('T')[0],
-      designatedBy: currentUser?.name || '시스템'
-    };
+    specialPricesRef.current = nextList;
+    if (typeof setSpecialPrices === 'function') {
+      setSpecialPrices(nextList);
+    }
+    try {
+      localStorage.setItem(`specialPrices_${companyId}`, JSON.stringify(nextList));
+    } catch {}
 
     try {
-      await setDoc(doc(db, 'companies', companyId, 'specialPrices', spId), newSpecialPriceData);
-      if (typeof setSpecialPrices === 'function') {
-        setSpecialPrices(prev => [
-          ...(prev || []).filter(sp => String(sp._docId || sp.id) !== spId),
-          newSpecialPriceData
-        ]);
-      }
-      try {
-        const prefix = currentUser?.isStaff ? `_staff_${currentUser.userId}` : '';
-        const cached = JSON.parse(localStorage.getItem(`specialPrices${prefix}`)) || [];
-        const updatedCache = [...cached.filter(sp => String(sp._docId || sp.id) !== spId), newSpecialPriceData];
-        localStorage.setItem(`specialPrices${prefix}`, JSON.stringify(updatedCache));
-        localStorage.setItem(`specialPrices_${companyId}`, JSON.stringify(updatedCache));
-      } catch (cacheErr) {}
+      await Promise.all([
+        saveBundle(companyId, 'specialPrices', nextList),
+        ...changedRecords.map(rec =>
+          setDoc(doc(db, 'companies', companyId, 'specialPrices', rec.id), withoutSecrets(rec))
+        )
+      ]);
     } catch (err) {
       console.error(`Error saving special price from ${sourceName}:`, err);
     }
@@ -400,12 +350,17 @@ const SalesOrder = ({
       const partnerSnap = orderData.partner;
       const itemsSnap = [...parsedItems];
       setTimeout(() => {
-        itemsSnap.forEach(item => {
-          const prod = products.find(p => p.id === item.productId || p.name === item.name);
-          if (prod && item.price !== undefined && item.price !== null) {
-            autoSaveSpecialPrice(partnerSnap, prod, item.price, '간편수주');
-          }
-        });
+        const entries = itemsSnap
+          .map(item => {
+            const prod = products.find(p => p.id === item.productId || p.name === item.name);
+            return (prod && item.price !== undefined && item.price !== null)
+              ? { partner: partnerSnap, product: prod, newPrice: item.price }
+              : null;
+          })
+          .filter(Boolean);
+        if (entries.length > 0) {
+          void persistModifiedSpecialPrices(entries, '간편수주');
+        }
       }, 50);
     }
 

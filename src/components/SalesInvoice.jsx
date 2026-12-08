@@ -11,6 +11,13 @@ import './SalesManagementCommon.css';
 import { db } from '../firebase';
 import { doc, setDoc } from 'firebase/firestore';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
+import { saveBundle } from '../utils/bundleSyncManager';
+import { withoutSecrets } from '../auth/sanitize';
+import {
+  resolvePartnerProductPrice,
+  resolveAutoItemPrice,
+  upsertPartnerSpecialPrices
+} from '../utils/specialPriceUtils';
 import { getMobileSettings } from '../utils/mobileSettings';
 import { printMobileReceipt } from '../utils/receiptPrinter';
 import { buildSalesInvoiceReceiptData } from '../utils/thermalPrinter/escposRaster';
@@ -34,6 +41,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     }
   });
   const [btPrintState, setBtPrintState] = useState({ status: 'idle', title: '', message: '', code: '', bytesSent: 0 });
+  const [specialPriceToast, setSpecialPriceToast] = useState('');
+  const specialPricesRef = useRef(specialPrices);
+  specialPricesRef.current = specialPrices;
+  const specialPriceToastTimerRef = useRef(null);
 
   useEffect(() => {
     const handleSettingsChange = (e) => {
@@ -504,31 +515,13 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   };
 
   const getProductDefaultPrice = (prod) => {
-    if (!prod) return 0;
-    const partnerName = (invoiceData?.partner || '').trim();
-    if (!partnerName) return prod.salesPriceSingle || prod.salesPrice || 0;
-    
-    const matchedPartner = (partners || []).find(p => (p.name || '').trim() === partnerName);
-    const partnerIdStr = matchedPartner ? String(matchedPartner.id) : '';
-
-    const prodIdStr = prod.id !== undefined && prod.id !== null ? String(prod.id) : '';
-    const prodNameTrimmed = (prod.name || '').trim();
-
-    const specialPriceRecord = (specialPrices || []).find(sp => {
-      const spPartnerName = (sp.partnerName || '').trim();
-      const spPartnerId = sp.partnerId !== undefined && sp.partnerId !== null ? String(sp.partnerId) : '';
-      const matchPartner = (spPartnerName && spPartnerName === partnerName) || (partnerIdStr && spPartnerId === partnerIdStr);
-      if (!matchPartner) return false;
-
-      const spProdId = sp.productId !== undefined && sp.productId !== null ? String(sp.productId) : '';
-      const spProdName = (sp.productName || '').trim();
-      return (prodIdStr && spProdId === prodIdStr) || (prodNameTrimmed && spProdName === prodNameTrimmed);
-    });
-    
-    if (specialPriceRecord && specialPriceRecord.specialPrice !== undefined && specialPriceRecord.specialPrice !== null && !isNaN(Number(specialPriceRecord.specialPrice))) {
-      return Number(specialPriceRecord.specialPrice);
-    }
-    return prod.salesPriceSingle || prod.salesPrice || 0;
+    return resolvePartnerProductPrice(
+      prod,
+      invoiceData?.partner,
+      specialPricesRef.current,
+      partners,
+      products
+    ).price;
   };
 
   const hasSpecialPricePermission = () => {
@@ -581,74 +574,54 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     return false;
   })();
 
-  const autoSaveSpecialPrice = async (targetPartner, targetProduct, newPrice, sourceName = '매출전표') => {
-    if (!targetPartner || !targetProduct) return;
-    const numPrice = Number(newPrice);
-    if (isNaN(numPrice) || numPrice < 0) return;
+  const showSpecialPriceNotice = (changedRecords) => {
+    if (!Array.isArray(changedRecords) || changedRecords.length === 0) return;
+    const first = changedRecords[0];
+    const msg = changedRecords.length === 1
+      ? `[${first.partnerName}] ${first.productName} 특별단가 ${Number(first.specialPrice).toLocaleString()}원 저장됨`
+      : `[${first.partnerName}] 외 ${changedRecords.length}건 특별단가 저장됨`;
+    setSpecialPriceToast(msg);
+    if (specialPriceToastTimerRef.current) clearTimeout(specialPriceToastTimerRef.current);
+    specialPriceToastTimerRef.current = setTimeout(() => setSpecialPriceToast(''), 3000);
+  };
 
-    const partnerName = typeof targetPartner === 'string' ? targetPartner : (targetPartner.name || '');
-    if (!partnerName) return;
+  const persistModifiedSpecialPrices = async (entries = [], sourceName = '매출전표') => {
+    const companyId = currentUser?.companyId;
+    if (!companyId || !Array.isArray(entries) || entries.length === 0) return;
 
-    const partnerObj = typeof targetPartner === 'object' && targetPartner.id 
-      ? targetPartner 
-      : (partners || []).find(p => p.name === partnerName);
-    const partnerId = partnerObj?.id || '';
-
-    const prodObj = typeof targetProduct === 'object' && targetProduct.name 
-      ? targetProduct 
-      : (products || []).find(p => String(p.id) === String(targetProduct) || p.name === targetProduct);
-    if (!prodObj) return;
-
-    const companyId = currentUser?.companyId || 'default';
-    
-    const existingSP = (specialPrices || []).find(sp => {
-      const spPartnerName = (sp.partnerName || '').trim();
-      const spPartnerId = sp.partnerId !== undefined && sp.partnerId !== null ? String(sp.partnerId) : '';
-      const matchPartner = (spPartnerName && spPartnerName === partnerName) || (partnerId && spPartnerId === String(partnerId));
-      if (!matchPartner) return false;
-
-      const spProdId = sp.productId !== undefined && sp.productId !== null ? String(sp.productId) : '';
-      const spProdName = (sp.productName || '').trim();
-      return (prodObj.id && spProdId === String(prodObj.id)) || (prodObj.name && spProdName === prodObj.name);
+    const { nextList, changedRecords } = upsertPartnerSpecialPrices({
+      specialPrices: specialPricesRef.current || [],
+      entries,
+      partners,
+      products,
+      companyId,
+      actorName: currentUser?.name || '시스템',
+      sourceName
     });
 
-    if (existingSP && Number(existingSP.specialPrice) === numPrice) {
-      return;
+    if (changedRecords.length === 0) return;
+
+    specialPricesRef.current = nextList;
+    if (typeof setSpecialPrices === 'function') {
+      setSpecialPrices(nextList);
     }
 
-    const spId = existingSP ? String(existingSP._docId || existingSP.id) : String(Date.now());
-    const newSpecialPriceData = {
-      id: spId,
-      partnerId: partnerId,
-      partnerName: partnerName,
-      productId: prodObj.id || '',
-      productName: prodObj.name,
-      specialPrice: numPrice,
-      memo: `${sourceName}에서 자동 등록됨`,
-      companyId,
-      createdAt: existingSP?.createdAt || new Date().toISOString(),
-      creator: existingSP?.creator || currentUser?.name || '시스템',
-      updatedAt: new Date().toISOString(),
-      updatedBy: currentUser?.name || '시스템',
-      designatedDate: new Date().toISOString().split('T')[0],
-      designatedBy: currentUser?.name || '시스템'
-    };
+    try {
+      localStorage.setItem(`specialPrices_${companyId}`, JSON.stringify(nextList));
+      if (currentUser?.isStaff && currentUser?.userId) {
+        localStorage.setItem(`specialPrices_staff_${currentUser.userId}`, JSON.stringify(nextList));
+      }
+    } catch {}
+
+    showSpecialPriceNotice(changedRecords);
 
     try {
-      await setDoc(doc(db, 'companies', companyId, 'specialPrices', spId), newSpecialPriceData);
-      if (typeof setSpecialPrices === 'function') {
-        setSpecialPrices(prev => [
-          ...(prev || []).filter(sp => String(sp._docId || sp.id) !== spId),
-          newSpecialPriceData
-        ]);
-      }
-      try {
-        const prefix = currentUser?.isStaff ? `_staff_${currentUser.userId}` : '';
-        const cached = JSON.parse(localStorage.getItem(`specialPrices${prefix}`)) || [];
-        const updatedCache = [...cached.filter(sp => String(sp._docId || sp.id) !== spId), newSpecialPriceData];
-        localStorage.setItem(`specialPrices${prefix}`, JSON.stringify(updatedCache));
-        localStorage.setItem(`specialPrices_${companyId}`, JSON.stringify(updatedCache));
-      } catch (cacheErr) {}
+      await Promise.all([
+        saveBundle(companyId, 'specialPrices', nextList),
+        ...changedRecords.map(rec =>
+          setDoc(doc(db, 'companies', companyId, 'specialPrices', rec.id), withoutSecrets(rec))
+        )
+      ]);
     } catch (err) {
       console.error(`Error saving special price from ${sourceName}:`, err);
     }
@@ -716,17 +689,19 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
 
     setIsSaving(true);
     try {
-      // 특별단가 자동 저장: 백그라운드 지연 비동기 처리 (UI 스레드 차단 방지)
+      // 특별단가 자동 저장: 단가가 수정된 품목만 해당 거래처 특별단가로 일괄 기억
       if (invoiceData.partner && Array.isArray(invoiceData.items)) {
-        setTimeout(() => {
-          Promise.all(invoiceData.items.map(item => {
+        const entries = invoiceData.items
+          .map(item => {
             const prod = products?.find(p => String(p.id) === String(item.productId) || p.name === item.name);
-            if (prod && item.price !== undefined && item.price !== null) {
-              return autoSaveSpecialPrice(invoiceData.partner, prod, item.price, '매출전표');
-            }
-            return Promise.resolve();
-          })).catch(console.warn);
-        }, 50);
+            return (prod && item.price !== undefined && item.price !== null)
+              ? { partner: invoiceData.partner, product: prod, newPrice: item.price }
+              : null;
+          })
+          .filter(Boolean);
+        if (entries.length > 0) {
+          void persistModifiedSpecialPrices(entries, '매출전표');
+        }
       }
 
       const saveInv = { ...invoiceData };
@@ -944,8 +919,16 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
       }
     }
 
-    const isBox = selectedProduct.innerQty > 1 && qty === Number(selectedProduct.innerQty);
-    const finalPrice = (isBox && selectedProduct.salesPriceBox > 0) ? (selectedProduct.salesPriceBox / qty) : price;
+    const { price: finalPrice, isBoxApplied } = resolveAutoItemPrice({
+      product: selectedProduct,
+      partner: invoiceData.partner,
+      specialPrices: specialPricesRef.current,
+      partners,
+      products,
+      qty,
+      manualPrice: price
+    });
+    const isBox = isBoxApplied;
     
     const isTaxFree = selectedProduct.taxType === '면세';
     const itemTotal = Math.floor(qty * finalPrice);
@@ -967,11 +950,11 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
       total: itemTotal
     };
 
-    // 특별단가 자동 저장: 입력한 단가가 기존 단가와 다르거나 지정된 경우 해당 거래처의 특별단가로 자동 저장
-    const defaultPrice = getProductDefaultPrice(selectedProduct);
-    if (finalPrice !== defaultPrice) {
-      autoSaveSpecialPrice(invoiceData.partner, selectedProduct, finalPrice, '매출전표');
-    }
+    // 특별단가 자동 저장: 수정된 단가만 해당 거래처 특별단가로 기억
+    void persistModifiedSpecialPrices(
+      [{ partner: invoiceData.partner, product: selectedProduct, newPrice: finalPrice }],
+      '매출전표'
+    );
     
     const updatedInvoice = { ...invoiceData, items: [...invoiceData.items, newItem] };
     setInvoiceData(updatedInvoice);
@@ -1013,11 +996,15 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   };
 
   const handleItemPriceBlur = (item) => {
-    const product = products?.find(p => String(p.id) === String(item.productId));
+    if (!item || !invoiceData?.partner) return;
+    const product = products?.find(p => String(p.id) === String(item.productId) || p.name === item.name);
     if (!product) return;
     const numPrice = Number(item.price);
     if (isNaN(numPrice) || numPrice < 0) return;
-    autoSaveSpecialPrice(invoiceData.partner, product, numPrice, '매출전표');
+    void persistModifiedSpecialPrices(
+      [{ partner: invoiceData.partner, product, newPrice: numPrice }],
+      '매출전표'
+    );
   };
 
   const handleUpdateItemQty = (itemId, val) => {
@@ -1293,6 +1280,22 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
             gap: '8px'
           }}>
             {/* Row 1: [ 메뉴 ] + [ 거래처 검색 ] + [ 상하 화살표 가리기/펼치기 ] */}
+            {specialPriceToast && (
+              <div
+                data-testid="sales-invoice-special-price-toast"
+                style={{
+                  backgroundColor: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                  color: '#1e40af',
+                  padding: '6px 10px',
+                  borderRadius: '6px',
+                  fontSize: '0.78rem',
+                  fontWeight: 700
+                }}
+              >
+                {specialPriceToast}
+              </div>
+            )}
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%' }}>
               {/* [ 메뉴 ] Dropdown */}
               <div style={{ position: 'relative', flexShrink: 0 }}>
@@ -1840,25 +1843,40 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                   {/* Line 2: 우측 정렬 단가, 수량, 금액 */}
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
-                      <span style={{ fontSize: '0.72rem', color: '#64748b' }}>단가:</span>
-                      <input
-                        type="text"
-                        value={item.price !== undefined && item.price !== null ? Number(item.price).toLocaleString() : ''}
-                        onChange={(e) => handleUpdateItemPrice(item.id, e.target.value)}
-                        onBlur={() => handleItemPriceBlur(item)}
-                        style={{
-                          width: '74px',
-                          textAlign: 'right',
-                          padding: '2px 4px',
-                          border: '1px solid #cbd5e1',
-                          borderRadius: '4px',
-                          fontSize: '0.82rem',
-                          fontWeight: 700,
-                          color: '#0f172a',
-                          backgroundColor: '#ffffff',
-                          outline: 'none'
-                        }}
-                      />
+                      {(() => {
+                        const rowProd = products?.find(p => String(p.id) === String(item.productId) || p.name === item.name);
+                        const isSpRow = Boolean(
+                          rowProd &&
+                          invoiceData.partner &&
+                          resolvePartnerProductPrice(rowProd, invoiceData.partner, specialPrices, partners, products).isSpecialPrice
+                        );
+                        return (
+                          <>
+                            <span style={{ fontSize: '0.72rem', color: isSpRow ? '#1d4ed8' : '#64748b', fontWeight: isSpRow ? 800 : 400 }}>
+                              {isSpRow ? '특가:' : '단가:'}
+                            </span>
+                            <input
+                              type="text"
+                              value={item.price !== undefined && item.price !== null ? Number(item.price).toLocaleString() : ''}
+                              onChange={(e) => handleUpdateItemPrice(item.id, e.target.value)}
+                              onBlur={() => handleItemPriceBlur(item)}
+                              onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }}
+                              style={{
+                                width: '74px',
+                                textAlign: 'right',
+                                padding: '2px 4px',
+                                border: isSpRow ? '1px solid #60a5fa' : '1px solid #cbd5e1',
+                                borderRadius: '4px',
+                                fontSize: '0.82rem',
+                                fontWeight: 700,
+                                color: isSpRow ? '#1e40af' : '#0f172a',
+                                backgroundColor: isSpRow ? '#eff6ff' : '#ffffff',
+                                outline: 'none'
+                              }}
+                            />
+                          </>
+                        );
+                      })()}
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
