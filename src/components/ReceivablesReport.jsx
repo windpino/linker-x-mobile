@@ -3,8 +3,9 @@ import { AlertCircle, TrendingDown, TrendingUp, Search, Download, Printer, Refre
 import WindowModal from './WindowModal';
 import { exportToExcel } from '../utils/excelUtils';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
-import { db } from '../firebase';
-import { doc, updateDoc, setDoc } from 'firebase/firestore';
+import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
+import { withoutSecrets } from '../auth/sanitize';
 import './ReceivablesReport.css';
 
 const STATUS_TO_GRADE = { blue: '1', yellow: '2', red: '3' };
@@ -181,34 +182,23 @@ const ReceivablesReport = ({ onClose, partners = [], salesInvoices = [], setPart
       const setting = localSettings[p.id];
       return setting ? { ...p, grade: setting.grade, promiseDate: setting.promiseDate } : p;
     });
-    setPartners(updatedPartners);
-
-    let companyId = '';
+    let storedUser = null;
     try {
-      companyId = JSON.parse(localStorage.getItem('currentUser') || 'null')?.companyId || '';
+      storedUser = JSON.parse(localStorage.getItem('currentUser') || 'null');
     } catch {}
+    const companyId = storedUser?.companyId || '';
     if (!companyId) return;
-    try {
-      localStorage.setItem(`partners_${companyId}`, JSON.stringify(updatedPartners));
-    } catch (e) {
-      console.warn('localStorage save error:', e);
-    }
 
     try {
-      for (const [id, setting] of Object.entries(localSettings)) {
-        const partnerRef = doc(db, 'companies', companyId, 'partners', String(id));
-        await updateDoc(partnerRef, {
-          grade: setting.grade,
-          promiseDate: setting.promiseDate || ''
-        }).catch(async () => {
-          await setDoc(partnerRef, {
-            grade: setting.grade,
-            promiseDate: setting.promiseDate || ''
-          }, { merge: true });
-        });
-      }
+      if (!canWriteBundle(companyId, 'partners') && storedUser) await prepareSessionScope(storedUser);
+      const cleanPartners = withoutSecrets(filterBundleListForCompany(companyId, 'partners', updatedPartners));
+      await saveBundle(companyId, 'partners', cleanPartners);
+      setPartners(cleanPartners);
+      localStorage.setItem(`partners_${companyId}`, JSON.stringify(cleanPartners));
     } catch (e) {
-      console.error('Error saving grades to Firestore:', e);
+      console.error('Error saving partner grades:', e);
+      alert('변경사항 저장 중 오류가 발생했습니다: ' + (e?.message || ''));
+      return;
     }
 
     setHasChanges(false);

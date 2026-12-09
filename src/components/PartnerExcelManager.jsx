@@ -4,9 +4,10 @@ import WindowModal from './WindowModal';
 import BulkEditor from './BulkEditor';
 import * as XLSX from 'xlsx';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
-import { db } from '../firebase';
-import { doc, setDoc, writeBatch } from 'firebase/firestore';
-import { saveBundle, deduplicatePartners } from '../utils/bundleSyncManager';
+import { saveBundle, deduplicatePartners, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
+import { hasProductWritePermission } from '../utils/productSaveUtils';
+import { withoutSecrets } from '../auth/sanitize';
 import './ExcelManager.css';
 
 const PartnerExcelManager = ({ onClose, partners = [], setPartners, staffList = [], setStaffList, currentUser, onLogout }) => {
@@ -51,22 +52,18 @@ const PartnerExcelManager = ({ onClose, partners = [], setPartners, staffList = 
 
     setIsLoading(true);
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const batch = writeBatch(db);
-      partners.forEach(p => {
-        const docId = p.loginId ? `${companyId}_${p.loginId}` : 
-                      p.email ? `${companyId}_${p.email}` : 
-                      String(p.id || p._docId);
-        batch.delete(doc(db, 'companies', companyId, 'partners', docId));
-      });
-      await batch.commit();
+      const companyId = currentUser?.companyId;
+      if (!companyId || companyId === 'default' || companyId === 'default_company') {
+        throw new Error('회사 정보를 확인할 수 없습니다. 다시 로그인해 주세요.');
+      }
+      if (!canWriteBundle(companyId, 'partners') && hasProductWritePermission(currentUser, companyId, canWriteBundle, 'partners')) {
+        await prepareSessionScope(currentUser);
+      }
       const count = partners.length;
+      await saveBundle(companyId, 'partners', []);
       setPartners([]);
-      try {
-        await saveBundle(companyId, 'partners', []);
-        localStorage.removeItem(`partners_${companyId}`);
-        localStorage.removeItem(`bundle_partners_${companyId}`);
-      } catch (e) {}
+      localStorage.removeItem(`partners_${companyId}`);
+      localStorage.removeItem(`bundle_partners_${companyId}`);
       alert(`모든 거래처 데이터(${count}개)가 성공적으로 삭제되었습니다.`);
     } catch (err) {
       console.error('Delete partners error:', err);
@@ -229,59 +226,59 @@ const PartnerExcelManager = ({ onClose, partners = [], setPartners, staffList = 
     
     setIsLoading(true);
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const batch = writeBatch(db);
+      const companyId = currentUser?.companyId;
+      if (!companyId || companyId === 'default' || companyId === 'default_company') {
+        throw new Error('회사 정보를 확인할 수 없습니다. 다시 로그인해 주세요.');
+      }
+      if (!canWriteBundle(companyId, 'partners') && hasProductWritePermission(currentUser, companyId, canWriteBundle, 'partners')) {
+        await prepareSessionScope(currentUser);
+      }
       const savedNewOnes = newOnes.map((partnerData, idx) => {
         const partnerId = Number(partnerData.id || Date.now() + idx);
         const docId = String(partnerId);
-        const finalData = {
+        return withoutSecrets({
           ...partnerData,
           id: partnerId,
+          clientId: String(partnerData.clientId || docId),
+          _docId: String(partnerData.clientId || docId),
           companyId,
           manager: partnerData.manager || '-',
           updatedAt: new Date().toISOString()
-        };
-        batch.set(doc(db, 'companies', companyId, 'partners', docId), finalData);
-        if (finalData.loginId) {
-          batch.set(doc(db, 'companies', companyId, 'partners', `${companyId}_${finalData.loginId}`), finalData);
-        }
-        return finalData;
+        });
       });
-      await batch.commit();
 
-      const nextPartners = deduplicatePartners([...partners, ...savedNewOnes]);
-      setPartners(nextPartners);
+      const nextPartners = withoutSecrets(
+        deduplicatePartners(filterBundleListForCompany(companyId, 'partners', [...partners, ...savedNewOnes]))
+      );
       await saveBundle(companyId, 'partners', nextPartners);
+      setPartners(nextPartners);
       localStorage.setItem(`partners_${companyId}`, JSON.stringify(nextPartners));
       localStorage.setItem(`bundle_partners_${companyId}`, JSON.stringify(nextPartners));
 
-      // Sync new managers with StaffList
+      // Sync new managers with StaffList bundle
       if (setStaffList && staffList) {
         const currentStaffNames = new Set(staffList.map(s => s.name));
         const newManagers = [...new Set(savedNewOnes.map(p => p.manager))].filter(name => name && name !== '-' && !currentStaffNames.has(name));
         
         if (newManagers.length > 0) {
-          const newStaffEntries = newManagers.map(name => ({
-            id: Date.now() + Math.random(),
+          const newStaffEntries = newManagers.map((name, idx) => ({
+            id: `${companyId}_staff_${Date.now()}_${idx}`,
+            _docId: `${companyId}_staff_${Date.now()}_${idx}`,
+            companyId,
             name,
             jobTitle: '자동등록담당자',
             phone: '',
             email: '',
+            accountStatus: 'unlinked',
             memo: '거래처 엑셀 등록을 통해 자동 등록됨'
           }));
-          
-          const staffBatch = writeBatch(db);
-          newStaffEntries.forEach(staff => {
-            const staffCompositeId = `${companyId}_${staff.name}`;
-            staffBatch.set(doc(db, 'companies', companyId, 'staffList', staffCompositeId), {
-              ...staff,
-              companyId
-            });
-          });
-          await staffBatch.commit();
-          const nextStaff = [...staffList, ...newStaffEntries];
-          setStaffList(nextStaff);
-          await saveBundle(companyId, 'staffList', nextStaff);
+          const nextStaff = withoutSecrets(filterBundleListForCompany(companyId, 'staffList', [...staffList, ...newStaffEntries]));
+          try {
+            await saveBundle(companyId, 'staffList', nextStaff);
+            setStaffList(nextStaff);
+          } catch (staffErr) {
+            console.warn('Auto staff sync bundle warning:', staffErr);
+          }
         }
       }
 
@@ -345,61 +342,62 @@ const PartnerExcelManager = ({ onClose, partners = [], setPartners, staffList = 
         onSave={async (d) => { 
           setIsLoading(true);
           try {
-            const companyId = currentUser?.companyId || 'default';
-            const batch = writeBatch(db);
-            const savedList = d.map((partnerData, idx) => {
-              const partnerId = Number(partnerData.id || Date.now() + idx);
-              const docId = String(partnerId);
-              const finalData = {
-                ...partnerData,
-                id: partnerId,
+            const companyId = currentUser?.companyId;
+            if (!companyId || companyId === 'default' || companyId === 'default_company') {
+              throw new Error('회사 정보를 확인할 수 없습니다. 다시 로그인해 주세요.');
+            }
+            if (!canWriteBundle(companyId, 'partners') && hasProductWritePermission(currentUser, companyId, canWriteBundle, 'partners')) {
+              await prepareSessionScope(currentUser);
+            }
+            const savedList = withoutSecrets(
+              filterBundleListForCompany(
                 companyId,
-                manager: partnerData.manager || '-',
-                updatedAt: new Date().toISOString()
-              };
-              batch.set(doc(db, 'companies', companyId, 'partners', docId), finalData);
-              if (finalData.loginId) {
-                batch.set(doc(db, 'companies', companyId, 'partners', `${companyId}_${finalData.loginId}`), finalData);
-              }
-              return finalData;
-            });
-            await batch.commit();
+                'partners',
+                d.map((partnerData, idx) => {
+                  const partnerId = Number(partnerData.id || Date.now() + idx);
+                  const clientId = String(partnerData.clientId || partnerData._docId || partnerId);
+                  return {
+                    ...partnerData,
+                    id: partnerId,
+                    clientId,
+                    _docId: clientId,
+                    companyId,
+                    manager: partnerData.manager || '-',
+                    updatedAt: new Date().toISOString()
+                  };
+                })
+              )
+            );
 
-            // Sync with Partners & Bundles
-            setPartners(savedList); 
             await saveBundle(companyId, 'partners', savedList);
+            setPartners(savedList);
             localStorage.setItem(`partners_${companyId}`, JSON.stringify(savedList));
             localStorage.setItem(`bundle_partners_${companyId}`, JSON.stringify(savedList));
             
-            // Sync new managers with StaffList
+            // Sync new managers with StaffList bundle
             if (setStaffList && staffList) {
               const currentStaffNames = new Set(staffList.map(s => s.name));
               const newManagers = [...new Set(savedList.map(p => p.manager))].filter(name => name && name !== '-' && !currentStaffNames.has(name));
               
               if (newManagers.length > 0) {
-                const newStaffEntries = newManagers.map(name => ({
-                  id: Date.now() + Math.random(),
+                const newStaffEntries = newManagers.map((name, idx) => ({
+                  id: `${companyId}_staff_${Date.now()}_${idx}`,
+                  _docId: `${companyId}_staff_${Date.now()}_${idx}`,
+                  companyId,
                   name,
                   jobTitle: '자동등록담당자',
                   phone: '',
                   email: '',
+                  accountStatus: 'unlinked',
                   memo: '거래처 일괄 편집을 통해 자동 등록됨'
                 }));
-                
-                // Write new staff to Firestore too!
-                const staffBatch = writeBatch(db);
-                newStaffEntries.forEach(staff => {
-                  const staffCompositeId = `${companyId}_${staff.name}`;
-                  staffBatch.set(doc(db, 'companies', companyId, 'staffList', staffCompositeId), {
-                    ...staff,
-                    companyId
-                  });
-                });
-                await staffBatch.commit();
-                
-                const nextStaff = [...staffList, ...newStaffEntries];
-                setStaffList(nextStaff);
-                await saveBundle(companyId, 'staffList', nextStaff);
+                const nextStaff = withoutSecrets(filterBundleListForCompany(companyId, 'staffList', [...staffList, ...newStaffEntries]));
+                try {
+                  await saveBundle(companyId, 'staffList', nextStaff);
+                  setStaffList(nextStaff);
+                } catch (staffErr) {
+                  console.warn('Bulk edit auto staff sync warning:', staffErr);
+                }
               }
             }
             alert('변경하신 사항을 저장하였습니다');

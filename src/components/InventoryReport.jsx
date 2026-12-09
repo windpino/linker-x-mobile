@@ -4,8 +4,6 @@ import WindowModal from './WindowModal';
 import { exportToExcel } from '../utils/excelUtils';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import ProductCategoryModal from './ProductCategoryModal';
-import { db } from '../firebase';
-import { doc, setDoc } from 'firebase/firestore';
 import { saveBundle, setLocalBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
 import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
 import { withoutSecrets } from '../auth/sanitize';
@@ -1477,7 +1475,8 @@ function SingleProductWarehouseModal({
 
       // 1. 재고 이동 실행
       if (onMoveStock) {
-        await onMoveStock(fromWh, toWh, product.name, qty, false, todayStr, null, currentUser?.name);
+        const moved = await onMoveStock(fromWh, toWh, product.name, qty, false, todayStr, null, currentUser?.name);
+        if (moved === false) return;
       }
 
       // 2. 출고 창고 담당자 개인 알림 일정 등록
@@ -1504,12 +1503,11 @@ function SingleProductWarehouseModal({
         updatedAt: new Date().toISOString()
       };
 
-      await setDoc(doc(db, 'companies', companyId, 'schedules', String(schedId)), schedDoc);
-
       if (setSchedules) {
-        const nextSchedules = [...(schedules || []), schedDoc];
-        setSchedules(nextSchedules);
+        if (!canWriteBundle(companyId, 'schedules')) await prepareSessionScope(currentUser);
+        const nextSchedules = withoutSecrets(filterBundleListForCompany(companyId, 'schedules', [...(schedules || []), schedDoc]));
         await saveBundle(companyId, 'schedules', nextSchedules);
+        setSchedules(nextSchedules);
       }
 
       setMoveQuantities(prev => ({ ...prev, [fromWh]: '' }));

@@ -3,13 +3,14 @@ import { Box, Printer, Download, Plus, Edit2, Trash2, RefreshCw, ChevronUp, Chev
 import WindowModal from './WindowModal';
 import WarehouseRegistration from './WarehouseRegistration';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
-import { db } from '../firebase';
-import { doc, setDoc, deleteDoc, writeBatch, collection, getDocs } from 'firebase/firestore';
 import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
+import { hasProductWritePermission } from '../utils/productSaveUtils';
+import { withoutSecrets } from '../auth/sanitize';
 import HelpTooltip from './common/HelpTooltip';
 import './Warehouse.css';
 
-const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentUser, staffList = [], logOperation }) => {
+const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentUser, staffList = [], setStaffList, vehicles = [], setVehicles, logOperation }) => {
   const [toastMsg, setToastMsg] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [isRegistrationOpen, setIsRegistrationOpen] = useState(false);
@@ -23,9 +24,16 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
     }
   });
 
-  const hasWritePermission = () => {
-    if (currentUser?.role === 'super_admin' || currentUser?.role === 'admin' || currentUser?.userId === 'admin') return true;
-    return currentUser?.allowAllEditDelete === true;
+  const hasWritePermission = () =>
+    hasProductWritePermission(currentUser, currentUser?.companyId, canWriteBundle, 'warehouses');
+
+  const ensureWarehouseWriteScope = async (companyId) => {
+    if (!companyId || companyId === 'default' || companyId === 'default_company') {
+      throw new Error('회사 정보를 확인할 수 없습니다. 다시 로그인해 주세요.');
+    }
+    if (!canWriteBundle(companyId, 'warehouses') && hasWritePermission()) {
+      await prepareSessionScope(currentUser);
+    }
   };
 
   // 창고 목록을 order(sequence) 순으로 정렬
@@ -41,56 +49,21 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
     });
   }, [warehouses]);
 
-  // 컴포넌트 마운트 시 Firestore warehouses 컬렉션에서 원격 데이터를 직접 조회하여 누락된 창고 자동 동기화
+  // 컴포넌트 마운트 시 테넌트 번들 기준 창고 초기화 (직접 Firestore 컬렉션 조회 차단 환경 대응)
   useEffect(() => {
     let isMounted = true;
-    const syncFirestoreWarehouses = async () => {
+    const ensureDefaultWarehouse = async () => {
       try {
         const companyId = currentUser?.companyId;
-        if (!companyId || !db || window.__isResettingData) return;
+        if (!companyId || companyId === 'default' || companyId === 'default_company' || companyId === 'linker_x_hq' || window.__isResettingData) return;
         if (localStorage.getItem(`bundle_reconciled_warehouses_${companyId}`) === 'true' && (!warehouses || warehouses.length === 0)) {
           return;
         }
-        const colRef = collection(db, 'companies', companyId, 'warehouses');
-        const snap = await getDocs(colRef);
         const currentScoped = filterBundleListForCompany(companyId, 'warehouses', warehouses || []);
-        if (!snap.empty && isMounted) {
-          const remoteList = filterBundleListForCompany(
-            companyId,
-            'warehouses',
-            snap.docs.map(d => ({
-              ...d.data(),
-              _docId: d.id,
-              id: d.data().id ?? (isNaN(Number(d.id)) ? d.id : Number(d.id))
-            }))
-          );
-
-          const mergedMap = new Map();
-          currentScoped.forEach(w => {
-            const key = String(w._docId || w.id || w.name);
-            mergedMap.set(key, w);
-          });
-          remoteList.forEach(w => {
-            const key = String(w._docId || w.id || w.name);
-            mergedMap.set(key, { ...(mergedMap.get(key) || {}), ...w, companyId });
-          });
-
-          const mergedList = filterBundleListForCompany(companyId, 'warehouses', Array.from(mergedMap.values())).sort((a, b) => {
-            const orderA = a.order !== undefined && a.order !== null ? Number(a.order) : (a.sequence !== undefined ? Number(a.sequence) : 9999);
-            const orderB = b.order !== undefined && b.order !== null ? Number(b.order) : (b.sequence !== undefined ? Number(b.sequence) : 9999);
-            if (orderA !== orderB) return orderA - orderB;
-            if (a.isMain && !b.isMain) return -1;
-            if (!a.isMain && b.isMain) return 1;
-            return (a.name || '').localeCompare(b.name || '', 'ko');
-          });
-
-          if (mergedList.length !== (warehouses || []).length || JSON.stringify(mergedList) !== JSON.stringify(warehouses)) {
-            if (setWarehouses) setWarehouses(mergedList);
-            await saveBundle(companyId, 'warehouses', mergedList);
-            localStorage.setItem(`warehouses_${companyId}`, JSON.stringify(mergedList));
+        if (isMounted && currentScoped.length === 0 && hasWritePermission()) {
+          if (!canWriteBundle(companyId, 'warehouses')) {
+            await prepareSessionScope(currentUser);
           }
-        } else if (snap.empty && isMounted && currentScoped.length === 0 && companyId && companyId !== 'linker_x_hq') {
-          // 회원사 최초 생성 시 기본 창고 자동 생성
           const defaultWH = {
             id: 'wh_default',
             _docId: `${companyId}_wh_default`,
@@ -106,19 +79,16 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
           };
-          if (setWarehouses) setWarehouses([defaultWH]);
           await saveBundle(companyId, 'warehouses', [defaultWH]);
+          if (setWarehouses && isMounted) setWarehouses([defaultWH]);
           localStorage.setItem(`warehouses_${companyId}`, JSON.stringify([defaultWH]));
-          try {
-            await setDoc(doc(db, 'companies', companyId, 'warehouses', 'wh_default'), defaultWH, { merge: true });
-          } catch {}
         }
       } catch (err) {
-        console.warn('Auto sync warehouses failed:', err);
+        console.warn('Auto default warehouse init failed:', err);
       }
     };
 
-    syncFirestoreWarehouses();
+    ensureDefaultWarehouse();
     return () => { isMounted = false; };
   }, [currentUser?.companyId]);
 
@@ -145,22 +115,16 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
 
     const companyId = currentUser?.companyId;
     if (!companyId) return;
-    if (setWarehouses) setWarehouses(reorderedList);
-    await saveBundle(companyId, 'warehouses', reorderedList);
-    localStorage.setItem(`warehouses_${companyId}`, JSON.stringify(reorderedList));
-
     try {
-      if (db) {
-        const batch = writeBatch(db);
-        reorderedList.forEach(wh => {
-          const docId = wh._docId || String(wh.id);
-          const whDocRef = doc(db, 'companies', companyId, 'warehouses', docId);
-          batch.set(whDocRef, { order: wh.order, sequence: wh.sequence, updatedAt: wh.updatedAt }, { merge: true });
-        });
-        await batch.commit();
-      }
+      await ensureWarehouseWriteScope(companyId);
+      const safeReordered = withoutSecrets(filterBundleListForCompany(companyId, 'warehouses', reorderedList));
+      await saveBundle(companyId, 'warehouses', safeReordered);
+      if (setWarehouses) setWarehouses(safeReordered);
+      localStorage.setItem(`warehouses_${companyId}`, JSON.stringify(safeReordered));
     } catch (err) {
-      console.warn('Warehouse reorder batch error:', err);
+      console.error('Warehouse reorder save error:', err);
+      alert('창고 순서 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return;
     }
 
     if (logOperation) {
@@ -193,39 +157,31 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
       return;
     }
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
+      await ensureWarehouseWriteScope(companyId);
       const targetDocId = targetWh._docId || String(targetWh.id);
       const nextIsMain = !targetWh.isMain;
-      const batch = writeBatch(db);
+      const updatedAt = new Date().toISOString();
 
-      const targetDocRef = doc(db, 'companies', companyId, 'warehouses', targetDocId);
-      batch.set(targetDocRef, { isMain: nextIsMain, updatedAt: new Date().toISOString() }, { merge: true });
+      const nextWarehouses = withoutSecrets(
+        filterBundleListForCompany(
+          companyId,
+          'warehouses',
+          (warehouses || []).map(w => {
+            const isTarget = String(w._docId || w.id) === String(targetDocId);
+            if (isTarget) return { ...w, isMain: nextIsMain, updatedAt };
+            if (nextIsMain) return { ...w, isMain: false, updatedAt };
+            return w;
+          })
+        )
+      );
 
-      if (nextIsMain) {
-        warehouses.forEach(w => {
-          const otherDocId = w._docId || String(w.id);
-          if (otherDocId !== targetDocId && w.isMain) {
-            const otherWhDocRef = doc(db, 'companies', companyId, 'warehouses', otherDocId);
-            batch.set(otherWhDocRef, { isMain: false, updatedAt: new Date().toISOString() }, { merge: true });
-          }
-        });
-      }
-
-      await batch.commit();
-
-      const nextWarehouses = warehouses.map(w => {
-        const isTarget = String(w._docId || w.id) === String(targetDocId);
-        if (isTarget) return { ...w, isMain: nextIsMain };
-        if (nextIsMain) return { ...w, isMain: false };
-        return w;
-      });
-
-      if (setWarehouses) setWarehouses(nextWarehouses);
       await saveBundle(companyId, 'warehouses', nextWarehouses);
+      if (setWarehouses) setWarehouses(nextWarehouses);
       localStorage.setItem(`warehouses_${companyId}`, JSON.stringify(nextWarehouses));
     } catch (err) {
       console.error('Toggle main warehouse error:', err);
-      alert('메인창고 설정 중 오류가 발생했습니다: ' + (err.message || ''));
+      alert('메인창고 설정 중 오류가 발생했습니다: ' + (err?.message || ''));
     }
   };
 
@@ -235,7 +191,8 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
       return;
     }
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
+      await ensureWarehouseWriteScope(companyId);
       const targetDocId = targetWh._docId || String(targetWh.id);
       const isCurrentlyUnmanaged = targetWh.isUnmanaged === true || targetWh.status === '관리안함' || targetWh.isActive === false;
       const nextIsUnmanaged = !isCurrentlyUnmanaged;
@@ -251,20 +208,21 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
         updateData.isMain = false;
       }
 
-      if (db) {
-        const whDocRef = doc(db, 'companies', companyId, 'warehouses', targetDocId);
-        await setDoc(whDocRef, updateData, { merge: true });
-      }
+      const nextWarehouses = withoutSecrets(
+        filterBundleListForCompany(
+          companyId,
+          'warehouses',
+          (warehouses || []).map(w => {
+            if (String(w._docId || w.id) === String(targetDocId)) {
+              return { ...w, ...updateData };
+            }
+            return w;
+          })
+        )
+      );
 
-      const nextWarehouses = warehouses.map(w => {
-        if (String(w._docId || w.id) === String(targetDocId)) {
-          return { ...w, ...updateData };
-        }
-        return w;
-      });
-
-      if (setWarehouses) setWarehouses(nextWarehouses);
       await saveBundle(companyId, 'warehouses', nextWarehouses);
+      if (setWarehouses) setWarehouses(nextWarehouses);
       localStorage.setItem(`warehouses_${companyId}`, JSON.stringify(nextWarehouses));
 
       if (logOperation) {
@@ -303,13 +261,15 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
   const handleSaveWarehouse = async (whData) => {
     if (!hasWritePermission()) {
       alert('마스터 데이터의 수정/삭제 권한이 없습니다.');
-      return;
+      return false;
     }
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
+      await ensureWarehouseWriteScope(companyId);
       const docId = editingWarehouse?._docId || (editingWarehouse?.id ? String(editingWarehouse.id) : String(Date.now()));
       const safeWhId = editingWarehouse?.id ?? (isNaN(Number(docId)) ? docId : Number(docId));
-      
+      const nowIso = new Date().toISOString();
+
       const isVeh = !!(editingWarehouse?.isVehicle || editingWarehouse?.vehicleId || String(docId).startsWith('wh_veh_') || editingWarehouse?.name?.startsWith('[차량]'));
       const vId = editingWarehouse?.vehicleId || (String(docId).startsWith('wh_veh_') ? String(docId).replace('wh_veh_', '') : null);
 
@@ -318,6 +278,7 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
         ...(editingWarehouse || {}),
         ...whData,
         id: safeWhId,
+        _docId: docId,
         isUnmanaged,
         isActive: !isUnmanaged,
         status: isUnmanaged ? '관리안함' : '정상',
@@ -325,7 +286,7 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
         companyId,
         order: editingWarehouse?.order ?? editingWarehouse?.sequence ?? (warehouses.length + 1),
         sequence: editingWarehouse?.sequence ?? editingWarehouse?.order ?? (warehouses.length + 1),
-        updatedAt: new Date().toISOString()
+        updatedAt: nowIso
       };
 
       if (isVeh) {
@@ -333,45 +294,18 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
         if (vId) finalData.vehicleId = isNaN(Number(vId)) ? vId : Number(vId);
       }
 
-      const batch = writeBatch(db);
-
-      // 1. Save warehouse doc
-      const whDocRef = doc(db, 'companies', companyId, 'warehouses', docId);
-      batch.set(whDocRef, finalData, { merge: true });
-
-      // If this warehouse is set as the main warehouse, disable isMain on all other warehouses
-      if (whData.isMain) {
-        warehouses.forEach(w => {
-          const otherDocId = w._docId || String(w.id);
-          if (otherDocId !== docId && w.isMain) {
-            const otherWhDocRef = doc(db, 'companies', companyId, 'warehouses', otherDocId);
-            batch.set(otherWhDocRef, { isMain: false, updatedAt: new Date().toISOString() }, { merge: true });
-          }
-        });
-      }
-
-      // 2. If this warehouse is linked to a vehicle, also sync color to vehicles collection
-      if (isVeh && vId) {
-        const vehicleDocRef = doc(db, 'companies', companyId, 'vehicles', String(vId));
-        batch.set(vehicleDocRef, {
-          color: whData.color || '#3b82f6',
-          updatedAt: new Date().toISOString()
-        }, { merge: true });
-      }
-
-      await batch.commit();
-
-      // 상태 및 번들 동기화 반영
       const isNew = !editingWarehouse && !warehouses.some(w => String(w._docId || w.id) === String(docId));
       let nextWarehouses = isNew
-        ? [...warehouses, { ...finalData, _docId: docId }]
-        : warehouses.map(w => String(w._docId || w.id) === String(docId) ? { ...w, ...finalData, _docId: docId } : w);
+        ? [...warehouses, finalData]
+        : warehouses.map(w => String(w._docId || w.id) === String(docId) ? { ...w, ...finalData } : w);
 
       if (whData.isMain) {
         nextWarehouses = nextWarehouses.map(w =>
-          String(w._docId || w.id) === String(docId) ? { ...w, isMain: true } : { ...w, isMain: false }
+          String(w._docId || w.id) === String(docId) ? { ...w, isMain: true, updatedAt: nowIso } : { ...w, isMain: false, updatedAt: nowIso }
         );
       }
+
+      nextWarehouses = withoutSecrets(filterBundleListForCompany(companyId, 'warehouses', nextWarehouses));
 
       nextWarehouses.sort((a, b) => {
         const orderA = a.order !== undefined && a.order !== null ? Number(a.order) : (a.sequence !== undefined ? Number(a.sequence) : 9999);
@@ -379,26 +313,50 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
         return orderA - orderB;
       });
 
-      if (setWarehouses) setWarehouses(nextWarehouses);
       await saveBundle(companyId, 'warehouses', nextWarehouses);
+
+      if (isVeh && vId && Array.isArray(vehicles) && vehicles.length > 0) {
+        const nextVehicles = withoutSecrets(
+          filterBundleListForCompany(
+            companyId,
+            'vehicles',
+            vehicles.map(v => String(v.id ?? v._docId) === String(vId) ? { ...v, color: finalData.color, updatedAt: nowIso } : v)
+          )
+        );
+        try {
+          await saveBundle(companyId, 'vehicles', nextVehicles);
+          if (setVehicles) setVehicles(nextVehicles);
+          localStorage.setItem(`vehicles_${companyId}`, JSON.stringify(nextVehicles));
+        } catch (vehErr) {
+          console.warn('Linked vehicle color bundle sync warning:', vehErr);
+        }
+      }
+
+      if (setWarehouses) setWarehouses(nextWarehouses);
       localStorage.setItem(`warehouses_${companyId}`, JSON.stringify(nextWarehouses));
 
       if (logOperation) {
-        await logOperation({
-          category: isNew ? '등록' : '수정',
-          subCategory: '창고',
-          type: isNew ? '등록' : '수정',
-          title: isNew ? `창고 등록 (${finalData.name})` : `창고 수정 (${finalData.name})`,
-          detail: `창고명: ${finalData.name} | 담당자: ${finalData.manager || '-'} | 주소: ${finalData.address || '-'}`,
-          user: currentUser?.name || '시스템',
-          targetId: String(docId)
-        });
+        try {
+          await logOperation({
+            category: isNew ? '등록' : '수정',
+            subCategory: '창고',
+            type: isNew ? '등록' : '수정',
+            title: isNew ? `창고 등록 (${finalData.name})` : `창고 수정 (${finalData.name})`,
+            detail: `창고명: ${finalData.name} | 담당자: ${finalData.manager || '-'} | 주소: ${finalData.address || '-'}`,
+            user: currentUser?.name || '시스템',
+            targetId: String(docId)
+          });
+        } catch (logErr) {
+          console.warn('Warehouse save log warning:', logErr);
+        }
       }
 
       setIsRegistrationOpen(false);
+      return true;
     } catch (err) {
       console.error('Warehouse save error:', err);
-      alert('창고 정보 저장 중 오류가 발생했습니다: ' + (err.message || ''));
+      alert('창고 정보 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return false;
     }
   };
 
@@ -409,32 +367,42 @@ const WarehouseManagement = ({ onClose, warehouses = [], setWarehouses, currentU
     }
     if (!window.confirm('정말 삭제하시겠습니까?')) return;
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
+      await ensureWarehouseWriteScope(companyId);
       const docId = typeof wh === 'object' ? (wh._docId || String(wh.id)) : String(wh);
-      await deleteDoc(doc(db, 'companies', companyId, 'warehouses', docId));
 
-      const nextWarehouses = warehouses
-        .filter(w => String(w._docId || w.id) !== String(docId))
-        .map((w, idx) => ({ ...w, order: idx + 1, sequence: idx + 1 }));
+      const nextWarehouses = withoutSecrets(
+        filterBundleListForCompany(
+          companyId,
+          'warehouses',
+          (warehouses || [])
+            .filter(w => String(w._docId || w.id) !== String(docId))
+            .map((w, idx) => ({ ...w, order: idx + 1, sequence: idx + 1 }))
+        )
+      );
 
-      if (setWarehouses) setWarehouses(nextWarehouses);
       await saveBundle(companyId, 'warehouses', nextWarehouses);
+      if (setWarehouses) setWarehouses(nextWarehouses);
       localStorage.setItem(`warehouses_${companyId}`, JSON.stringify(nextWarehouses));
 
       if (logOperation) {
-        await logOperation({
-          category: '삭제',
-          subCategory: '창고',
-          type: '삭제',
-          title: `창고 삭제 (${wh.name || '창고'})`,
-          detail: `창고명: ${wh.name || '-'} | 담당자: ${wh.manager || '-'}`,
-          user: currentUser?.name || '시스템',
-          targetId: String(docId)
-        });
+        try {
+          await logOperation({
+            category: '삭제',
+            subCategory: '창고',
+            type: '삭제',
+            title: `창고 삭제 (${wh.name || '창고'})`,
+            detail: `창고명: ${wh.name || '-'} | 담당자: ${wh.manager || '-'}`,
+            user: currentUser?.name || '시스템',
+            targetId: String(docId)
+          });
+        } catch (logErr) {
+          console.warn('Warehouse delete log warning:', logErr);
+        }
       }
     } catch (err) {
       console.error('Warehouse delete error:', err);
-      alert('창고 삭제 중 오류가 발생했습니다: ' + (err.message || ''));
+      alert('창고 삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
     }
   };
 

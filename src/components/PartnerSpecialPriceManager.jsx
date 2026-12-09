@@ -7,9 +7,9 @@ import WindowModal from './WindowModal';
 import PartnerSearchInput from './PartnerSearchInput';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
 import { matchesInitialSound } from '../utils/koreanUtils';
-import { db } from '../firebase';
-import { doc, setDoc, deleteDoc } from 'firebase/firestore';
-import { saveBundle } from '../utils/bundleSyncManager';
+import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
+import { hasProductWritePermission } from '../utils/productSaveUtils';
 import { withoutSecrets } from '../auth/sanitize';
 import HelpTooltip from './common/HelpTooltip';
 import './PartnerSpecialPrice.css';
@@ -26,13 +26,11 @@ const PartnerSpecialPriceManager = ({
   staffList = []
 }) => {
   const hasWritePermission = () => {
-    if (!currentUser) return true;
-    if (currentUser?.role === 'super_admin' || currentUser?.role === 'admin' || currentUser?.userId === 'admin' || currentUser?.isAdmin) return true;
+    if (!currentUser) return false;
+    if (hasProductWritePermission(currentUser, currentUser?.companyId, canWriteBundle, 'specialPrices')) return true;
     if (currentUser?.permissions?.['특별단가관리'] === true || currentUser?.permissions?.특별단가관리 === true) return true;
-    if (currentUser?.allowSpecialPriceSave === true) return true;
-    if (currentUser?.allowAllEditDelete === true) return true;
-    if (currentUser?.allowMasterEdit === true) return true;
-    return true;
+    if (currentUser?.allowSpecialPriceSave === true || currentUser?.allowMasterEdit === true) return true;
+    return false;
   };
 
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -311,12 +309,11 @@ const PartnerSpecialPriceManager = ({
         !((String(sp.partnerId) === String(partnerId) || (sp.partnerName || '').trim() === partnerName.trim()) &&
           (String(sp.productId) === String(productId) || (sp.productName || '').trim() === productName.trim()))
       );
-      const nextList = [...filteredList, finalData];
-
-      await Promise.all([
-        saveBundle(companyId, 'specialPrices', nextList),
-        setDoc(doc(db, 'companies', companyId, 'specialPrices', targetDocId), withoutSecrets(finalData))
-      ]);
+      const nextList = withoutSecrets(filterBundleListForCompany(companyId, 'specialPrices', [...filteredList, finalData]));
+      if (!canWriteBundle(companyId, 'specialPrices') && hasWritePermission()) {
+        await prepareSessionScope(currentUser);
+      }
+      await saveBundle(companyId, 'specialPrices', nextList);
 
       if (setSpecialPrices) {
         setSpecialPrices(nextList);
@@ -328,7 +325,7 @@ const PartnerSpecialPriceManager = ({
       setIsFormOpen(false);
     } catch (err) {
       console.error('Error saving special price:', err);
-      alert('특별단가 저장 중 오류가 발생했습니다.');
+      alert('특별단가 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
     }
   };
 
@@ -376,14 +373,17 @@ const PartnerSpecialPriceManager = ({
           designatedBy: currentUser?.name || '시스템'
         };
 
-        const nextList = (specialPrices || []).map(sp =>
-          String(sp._docId || sp.id) === targetId ? updatedData : sp
+        const nextList = withoutSecrets(
+          filterBundleListForCompany(
+            companyId,
+            'specialPrices',
+            (specialPrices || []).map(sp => String(sp._docId || sp.id) === targetId ? updatedData : sp)
+          )
         );
-
-        await Promise.all([
-          saveBundle(companyId, 'specialPrices', nextList),
-          setDoc(doc(db, 'companies', companyId, 'specialPrices', targetId), withoutSecrets(updatedData))
-        ]);
+        if (!canWriteBundle(companyId, 'specialPrices') && hasWritePermission()) {
+          await prepareSessionScope(currentUser);
+        }
+        await saveBundle(companyId, 'specialPrices', nextList);
 
         if (setSpecialPrices) {
           setSpecialPrices(nextList);
@@ -396,7 +396,7 @@ const PartnerSpecialPriceManager = ({
         return;
       } catch (err) {
         console.error('Error reverting special price:', err);
-        alert('특별단가 변경 중 오류가 발생했습니다.');
+        alert('특별단가 변경 중 오류가 발생했습니다: ' + (err?.message || ''));
         return;
       }
     }
@@ -405,9 +405,17 @@ const PartnerSpecialPriceManager = ({
     if (!window.confirm('현재 특별단가가 이미 기존 품목지정금액과 동일합니다.\n특별단가 관리 목록에서 완전히 삭제(제거)하시겠습니까?')) return;
 
     try {
-      const nextList = (specialPrices || []).filter(sp => String(sp._docId || sp.id) !== targetId);
+      const nextList = withoutSecrets(
+        filterBundleListForCompany(
+          companyId,
+          'specialPrices',
+          (specialPrices || []).filter(sp => String(sp._docId || sp.id) !== targetId)
+        )
+      );
+      if (!canWriteBundle(companyId, 'specialPrices') && hasWritePermission()) {
+        await prepareSessionScope(currentUser);
+      }
       await saveBundle(companyId, 'specialPrices', nextList);
-      await deleteDoc(doc(db, 'companies', companyId, 'specialPrices', targetId)).catch(() => {});
       if (setSpecialPrices) {
         setSpecialPrices(nextList);
       }
@@ -417,7 +425,7 @@ const PartnerSpecialPriceManager = ({
       alert('특별단가 설정이 완전히 삭제되었습니다.');
     } catch (err) {
       console.error('Error deleting special price:', err);
-      alert('특별단가 삭제 중 오류가 발생했습니다.');
+      alert('특별단가 삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
     }
   };
 

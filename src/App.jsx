@@ -374,9 +374,16 @@ function App({ authSession }) {
           ];
           
           for (const dt of defaultTypes) {
-            await setDoc(doc(db, 'companies', companyId, 'schedule_types', dt.name), dt);
+            // Persisted via schedule_types bundle below
           }
           typesList = defaultTypes;
+          try {
+            if (canWriteBundle(companyId, 'schedule_types')) {
+              await saveBundle(companyId, 'schedule_types', defaultTypes);
+            }
+          } catch (seedErr) {
+            console.warn('schedule_types bundle seed skipped:', seedErr?.message || seedErr);
+          }
         }
         
         setScheduleTypes(typesList);
@@ -1939,6 +1946,26 @@ function App({ authSession }) {
     return () => clearTimeout(timer);
   }, [currentUser?.companyId, products?.length, partners?.length, salesInvoices?.length]);
 
+  const ensureCompanyBundleScope = async (companyId, colName) => {
+    if (!companyId || companyId === 'default' || companyId === 'default_company') {
+      throw new Error('회사 정보를 확인할 수 없습니다. 다시 로그인해 주세요.');
+    }
+    if (!canWriteBundle(companyId, colName) && currentUser && String(currentUser.companyId) === String(companyId)) {
+      await prepareSessionScope(currentUser);
+    }
+  };
+
+  const syncSettingDocSafe = async (companyId, key, payload, merge = false) => {
+    try {
+      if (!companyId || companyId === 'default' || companyId === 'default_company') return false;
+      await setDoc(doc(db, 'companies', companyId, 'settings', key), payload, merge ? { merge: true } : {});
+      return true;
+    } catch (err) {
+      console.warn(`[syncSettingDocSafe] settings/${key} sync skipped:`, err?.message || err);
+      return false;
+    }
+  };
+
   const logOperation = async ({ category, subCategory, title, detail, user, type, targetId, date, time }) => {
     try {
       const companyId = currentUser?.companyId || 'default';
@@ -1960,12 +1987,13 @@ function App({ authSession }) {
         type: type || '등록',
         companyId
       };
-      await setDoc(doc(db, 'companies', companyId, 'actionLogs', String(logId)), logEntry);
       setActionLogs(prev => {
-        const nextLogs = [logEntry, ...(prev || [])];
+        const nextLogs = withoutSecrets(filterBundleListForCompany(companyId, 'actionLogs', [logEntry, ...(prev || [])]));
         try {
           localStorage.setItem(`actionLogs_${companyId}`, JSON.stringify(nextLogs));
-          saveBundle(companyId, 'actionLogs', nextLogs).catch(() => {});
+          if (companyId && companyId !== 'default' && canWriteBundle(companyId, 'actionLogs')) {
+            saveBundle(companyId, 'actionLogs', nextLogs).catch(() => {});
+          }
         } catch (e) {}
         return nextLogs;
       });
@@ -1977,25 +2005,23 @@ function App({ authSession }) {
 
   const onMoveStock = async (from, to, productName, qty, isAuto = false, customDate = null, relatedOrderId = null, operator = null) => {
     try {
-      if (!from || !to || String(from).trim() === String(to).trim()) return;
-      const companyId = currentUser?.companyId || 'default';
+      if (!from || !to || String(from).trim() === String(to).trim()) return false;
+      const companyId = currentUser?.companyId;
+      await ensureCompanyBundleScope(companyId, 'inventoryTransferHistory');
       const getLocalDateStr = () => {
         const d = new Date();
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       };
       
-      // 1. Update Inventory State (즉시 UI 반영)
+      // 1. Update Inventory Snapshot
       const nextInv = { ...inventory };
       if (!nextInv[from]) nextInv[from] = { ...inventory[from] || {} };
       if (!nextInv[to]) nextInv[to] = { ...inventory[to] || {} };
       
       nextInv[from] = { ...nextInv[from], [productName]: (nextInv[from][productName] || 0) - Number(qty) };
       nextInv[to] = { ...nextInv[to], [productName]: (nextInv[to][productName] || 0) + Number(qty) };
-      
-      setInventory(nextInv);
-      await setDoc(doc(db, 'companies', companyId, 'settings', 'inventory'), { value: nextInv });
 
-      // 2. Add to Transfer History (즉시 반영)
+      // 2. Build & persist Transfer History FIRST
       const product = products.find(p => p.name === productName);
       const historyId = Date.now() + Math.random();
       const moveDate = customDate || getLocalDateStr();
@@ -2014,13 +2040,15 @@ function App({ authSession }) {
         salesOrderId: relatedOrderId ? String(relatedOrderId) : null,
         companyId
       };
-      const nextHistory = [newEntry, ...inventoryTransferHistory];
-      setInventoryTransferHistory(nextHistory);
-      await setDoc(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(historyId)), newEntry);
+      const nextHistory = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [newEntry, ...inventoryTransferHistory]));
       await saveBundle(companyId, 'inventoryTransferHistory', nextHistory);
+      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
+
+      setInventory(nextInv);
+      setInventoryTransferHistory(nextHistory);
 
       // 3. 최근 처리 이력 로그 기록
-      await logOperation({
+      logOperation({
         category: '이동',
         subCategory: '재고이동',
         type: '이동',
@@ -2030,19 +2058,24 @@ function App({ authSession }) {
         targetId: String(historyId),
         date: moveDate,
         time: moveTime
-      });
-    } catch (err) { console.error(err); }
+      }).catch(console.warn);
+      return true;
+    } catch (err) {
+      console.error(err);
+      alert('재고 이동 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return false;
+    }
   };
 
   const onDeleteMoveStock = async (historyIdOrIds) => {
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
+      await ensureCompanyBundleScope(companyId, 'inventoryTransferHistory');
       const rawList = Array.isArray(historyIdOrIds) ? historyIdOrIds : [historyIdOrIds];
       const ids = rawList.map(item => (typeof item === 'object' && item !== null) ? String(item.id) : String(item)).filter(Boolean);
-      if (ids.length === 0) return;
+      if (ids.length === 0) return false;
 
       const nextInv = { ...inventory };
-      const batch = writeBatch(db);
       const ordersToUpdate = {};
       const deletedRecords = [];
 
@@ -2093,26 +2126,27 @@ function App({ authSession }) {
             ordersToUpdate[targetOrder.id] = updatedItems;
           }
         }
-
-        // 3. Firestore에서 해당 이동 내역 삭제
-        batch.delete(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(id)));
       }
 
-      await setDoc(doc(db, 'companies', companyId, 'settings', 'inventory'), { value: nextInv });
-      setInventory(nextInv);
-
-      for (const orderId of Object.keys(ordersToUpdate)) {
-        await setDoc(doc(db, 'companies', companyId, 'salesOrders', String(orderId)), { items: ordersToUpdate[orderId] }, { merge: true });
-      }
-
-      await batch.commit();
-      const nextHistory = inventoryTransferHistory.filter(h => !ids.includes(String(h.id)));
-      setInventoryTransferHistory(nextHistory);
+      const nextHistory = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', inventoryTransferHistory.filter(h => !ids.includes(String(h.id)))));
       await saveBundle(companyId, 'inventoryTransferHistory', nextHistory);
+
+      let nextOrders = salesOrders;
+      if (Object.keys(ordersToUpdate).length > 0) {
+        nextOrders = salesOrders.map(o => ordersToUpdate[o.id] ? { ...o, items: ordersToUpdate[o.id], updatedAt: new Date().toISOString() } : o);
+        await saveBundle(companyId, 'salesOrders', withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', nextOrders))).catch(console.warn);
+      }
+      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
+
+      setInventory(nextInv);
+      setInventoryTransferHistory(nextHistory);
+      if (Object.keys(ordersToUpdate).length > 0) {
+        setSalesOrders(nextOrders);
+      }
 
       // 4. 재고이동 삭제 이력 로그 기록 (건별 상세 기록)
       for (const record of deletedRecords) {
-        await logOperation({
+        logOperation({
           category: '삭제',
           subCategory: '재고이동',
           type: '삭제',
@@ -2120,26 +2154,29 @@ function App({ authSession }) {
           detail: `품목: ${record.item} (${record.qty}개${record.spec ? `, 규격: ${record.spec}` : ''}) | 이동일자: ${record.date || '-'} | ${record.memo || '재고이동'} 취소 및 재고 원상 복구`,
           user: currentUser?.name || '시스템',
           targetId: String(record.id)
-        });
+        }).catch(console.warn);
       }
+      return true;
     } catch (err) {
       console.error('Error deleting move stock:', err);
+      alert('재고 이동 삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return false;
     }
   };
 
   const onUpdateInventoryTransfer = async (id, updatedEntry) => {
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
+      await ensureCompanyBundleScope(companyId, 'inventoryTransferHistory');
       const oldRecord = inventoryTransferHistory.find(h => String(h.id) === String(id));
       const cleanEntry = cleanForFirestore({ ...updatedEntry, updatedAt: new Date().toISOString() });
-      await setDoc(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(id)), cleanEntry);
-      const nextTransfers = inventoryTransferHistory.map(h => String(h.id) === String(id) ? { ...h, ...cleanEntry } : h);
-      setInventoryTransferHistory(nextTransfers);
+      const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', inventoryTransferHistory.map(h => String(h.id) === String(id) ? { ...h, ...cleanEntry } : h)));
       await saveBundle(companyId, 'inventoryTransferHistory', nextTransfers);
 
+      let nextInv = inventory;
       // 창고 재고 수량 동기화 (기존 이동 복원 후 새 이동 적용)
       if (oldRecord) {
-        const nextInv = { ...inventory };
+        nextInv = { ...inventory };
         const oldFrom = oldRecord.from;
         const oldTo = oldRecord.to;
         const oldItem = oldRecord.item;
@@ -2164,52 +2201,54 @@ function App({ authSession }) {
           nextInv[newTo][newItem] = (nextInv[newTo][newItem] || 0) + newQty;
         }
 
-        await setDoc(doc(db, 'companies', companyId, 'settings', 'inventory'), { value: nextInv });
+        await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
         setInventory(nextInv);
       }
+
+      setInventoryTransferHistory(nextTransfers);
+      return true;
     } catch (err) {
       console.error('Error updating inventory transfer history:', err);
+      alert('재고 이동 수정 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return false;
     }
   };
 
   const onDeleteAllTransfers = async () => {
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const batch = writeBatch(db);
+      const companyId = currentUser?.companyId;
+      await ensureCompanyBundleScope(companyId, 'inventoryTransferHistory');
       const totalCount = inventoryTransferHistory.length;
-      for (const h of inventoryTransferHistory) {
-        batch.delete(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(h.id)));
-      }
-      await batch.commit();
-      setInventoryTransferHistory([]);
       await saveBundle(companyId, 'inventoryTransferHistory', []);
+      setInventoryTransferHistory([]);
 
-      await logOperation({
+      logOperation({
         category: '전체삭제',
         subCategory: '재고이동',
         type: '삭제',
         title: '재고이동 전체 삭제',
         detail: `총 ${totalCount}건의 재고 이동 이력이 일괄 삭제되었습니다. (재고 수량은 현 상태를 유지합니다)`,
         user: currentUser?.name || '시스템'
-      });
+      }).catch(console.warn);
+      return true;
     } catch (err) {
       console.error('Error deleting all transfers:', err);
+      alert('재고 이동 전체 삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return false;
     }
   };
 
   const onRevertAutoMoveStock = async (from, to, productName, qty, relatedOrderId = null) => {
     try {
-      if (!from || !to || String(from).trim() === String(to).trim()) return;
-      const companyId = currentUser?.companyId || 'default';
+      if (!from || !to || String(from).trim() === String(to).trim()) return false;
+      const companyId = currentUser?.companyId;
+      await ensureCompanyBundleScope(companyId, 'inventoryTransferHistory');
       const nextInv = { ...inventory };
       if (!nextInv[from]) nextInv[from] = {};
       if (!nextInv[to]) nextInv[to] = {};
 
       nextInv[from][productName] = (nextInv[from][productName] || 0) + Number(qty);
       nextInv[to][productName] = (nextInv[to][productName] || 0) - Number(qty);
-
-      setInventory(nextInv);
-      await setDoc(doc(db, 'companies', companyId, 'settings', 'inventory'), { value: nextInv });
 
       const match = [...inventoryTransferHistory]
         .reverse()
@@ -2220,14 +2259,22 @@ function App({ authSession }) {
           h.memo === '상차(자동이동)'
         );
 
+      let nextHistory = inventoryTransferHistory;
       if (match) {
-        const nextHistory = inventoryTransferHistory.filter(h => String(h.id) !== String(match.id));
-        setInventoryTransferHistory(nextHistory);
-        await deleteDoc(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(match.id)));
+        nextHistory = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', inventoryTransferHistory.filter(h => String(h.id) !== String(match.id))));
         await saveBundle(companyId, 'inventoryTransferHistory', nextHistory);
       }
+      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
+
+      setInventory(nextInv);
+      if (match) {
+        setInventoryTransferHistory(nextHistory);
+      }
+      return true;
     } catch (err) {
       console.error('Error in onRevertAutoMoveStock:', err);
+      alert('자동 이동 취소 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return false;
     }
   };
 
@@ -2235,11 +2282,11 @@ function App({ authSession }) {
     const targetInv = salesInvoices.find(si => String(si.id) === String(id));
     if (!checkWritePermission(targetInv?.creator)) {
       alert('수정/삭제 권한이 없습니다 (본인이 작성한 전표만 삭제 가능).');
-      return;
+      return false;
     }
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const batch = writeBatch(db);
+      const companyId = currentUser?.companyId;
+      await ensureCompanyBundleScope(companyId, 'salesInvoices');
       const nextInv = { ...inventory };
       const deletedTransferIds = new Set();
       const revertedMovements = [];
@@ -2258,7 +2305,7 @@ function App({ authSession }) {
         return false;
       });
 
-      // 2. 이동 이력 기반 재고 역복구 및 배치 삭제 등록
+      // 2. 이동 이력 기반 재고 역복구
       for (const match of matchedTransfers) {
         const { from, to, item, qty } = match;
         const numQty = Number(qty) || 0;
@@ -2276,7 +2323,6 @@ function App({ authSession }) {
           }
           revertedMovements.push({ from, to, item, qty: numQty });
         }
-        batch.delete(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(match.id)));
         deletedTransferIds.add(String(match.id));
       }
 
@@ -2294,9 +2340,6 @@ function App({ authSession }) {
         }
       }
 
-      batch.set(doc(db, 'companies', companyId, 'settings', 'inventory'), { value: nextInv });
-      batch.delete(doc(db, 'companies', companyId, 'salesInvoices', String(id)));
-
       // 4. 삭제된 매출전표와 연결된 수주서(salesOrders)가 있을 경우 상태를 '대기'로 복원
       const linkedOrders = salesOrders.filter(so => 
         String(so.salesInvoiceId) === String(id) || 
@@ -2305,87 +2348,80 @@ function App({ authSession }) {
 
       let nextSalesOrders = salesOrders;
       if (linkedOrders.length > 0) {
-        for (const linkedOrder of linkedOrders) {
-          batch.set(doc(db, 'companies', companyId, 'salesOrders', String(linkedOrder.id)), {
-            status: '대기',
-            isCompleted: false,
-            salesInvoiceId: null,
-            updatedAt: new Date().toISOString()
-          }, { merge: true });
-        }
         nextSalesOrders = salesOrders.map(so => 
           linkedOrders.some(lo => String(lo.id) === String(so.id)) 
-            ? { ...so, status: '대기', isCompleted: false, salesInvoiceId: null } 
+            ? { ...so, status: '대기', isCompleted: false, salesInvoiceId: null, updatedAt: new Date().toISOString() } 
             : so
         );
       }
 
-      // 5. 1회 단일 네트워크 커밋으로 초고속 실행
-      await batch.commit();
+      const nextSalesInvoices = withoutSecrets(filterBundleListForCompany(companyId, 'salesInvoices', salesInvoices.filter(si => String(si.id) !== String(id))));
+      const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', inventoryTransferHistory.filter(h => !deletedTransferIds.has(String(h.id)))));
 
-      // 6. UI 즉각 반영 (옵티미스틱 업데이트)
+      await Promise.all([
+        saveBundle(companyId, 'salesInvoices', nextSalesInvoices),
+        saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn),
+        linkedOrders.length > 0 ? saveBundle(companyId, 'salesOrders', withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', nextSalesOrders))).catch(console.warn) : Promise.resolve()
+      ]);
+      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
+
+      // UI 상태 및 로컬 캐시 반영
       setInventory(nextInv);
-      const nextSalesInvoices = salesInvoices.filter(si => String(si.id) !== String(id));
       setSalesInvoices(nextSalesInvoices);
-
-      const nextTransfers = inventoryTransferHistory.filter(h => !deletedTransferIds.has(String(h.id)));
       setInventoryTransferHistory(nextTransfers);
 
       if (linkedOrders.length > 0) {
         setSalesOrders(nextSalesOrders);
-        const curCache = JSON.parse(localStorage.getItem(`salesOrders_${companyId}`)) || [];
-        const updatedCache = curCache.map(so => {
-          if (linkedOrders.some(lo => String(lo.id) === String(so.id))) {
-            return { ...so, status: '대기', isCompleted: false, salesInvoiceId: null };
-          }
-          return so;
-        });
-        localStorage.setItem(`salesOrders_${companyId}`, JSON.stringify(updatedCache));
+        try {
+          const curCache = JSON.parse(localStorage.getItem(`salesOrders_${companyId}`)) || [];
+          const updatedCache = curCache.map(so => {
+            if (linkedOrders.some(lo => String(lo.id) === String(so.id))) {
+              return { ...so, status: '대기', isCompleted: false, salesInvoiceId: null };
+            }
+            return so;
+          });
+          localStorage.setItem(`salesOrders_${companyId}`, JSON.stringify(updatedCache));
+        } catch (e) {}
       }
 
-      const prefix = `_${companyId}`;
-      const curTransferCache = JSON.parse(localStorage.getItem(`inventoryTransferHistory${prefix}`)) || [];
-      const updatedTransferCache = curTransferCache.filter(h => !deletedTransferIds.has(String(h.id)));
-      localStorage.setItem(`inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
-      localStorage.setItem(`bundle_inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
+      try {
+        const prefix = `_${companyId}`;
+        const curTransferCache = JSON.parse(localStorage.getItem(`inventoryTransferHistory${prefix}`)) || [];
+        const updatedTransferCache = curTransferCache.filter(h => !deletedTransferIds.has(String(h.id)));
+        localStorage.setItem(`inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
+        localStorage.setItem(`bundle_inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
+      } catch (e) {}
 
-      // 7. 백그라운드 비동기 번들 저장 및 감사 로그 (사용자 응답 차단 안 함)
-      (async () => {
-        try {
-          await Promise.all([
-            saveBundle(companyId, 'salesInvoices', nextSalesInvoices),
-            saveBundle(companyId, 'inventoryTransferHistory', nextTransfers),
-            linkedOrders.length > 0 ? saveBundle(companyId, 'salesOrders', nextSalesOrders) : Promise.resolve(),
-            logOperation({
-              category: '삭제',
-              subCategory: '매출전표',
-              type: '삭제',
-              title: `매출전표 삭제 (${targetInv?.partner || '미지정'})`,
-              detail: `출고 재고 원상 복구 및 관련 창고이동/출고 내역 삭제 (전표일자: ${targetInv?.date || '-'}, 품목수: ${targetInv?.items?.length || 0}건, 이동삭제: ${deletedTransferIds.size}건, 합계: ${(targetInv?.totalAmount || 0).toLocaleString()}원)`,
-              user: currentUser?.name || '시스템',
-              targetId: String(id)
-            })
-          ]);
-        } catch (bgErr) {
-          console.warn('[handleDeleteSalesInvoice] Background sync:', bgErr);
-        }
-      })();
+      logOperation({
+        category: '삭제',
+        subCategory: '매출전표',
+        type: '삭제',
+        title: `매출전표 삭제 (${targetInv?.partner || '미지정'})`,
+        detail: `출고 재고 원상 복구 및 관련 창고이동/출고 내역 삭제 (전표일자: ${targetInv?.date || '-'}, 품목수: ${targetInv?.items?.length || 0}건, 이동삭제: ${deletedTransferIds.size}건, 합계: ${(targetInv?.totalAmount || 0).toLocaleString()}원)`,
+        user: currentUser?.name || '시스템',
+        targetId: String(id)
+      }).catch(console.warn);
 
       alert('매출전표 및 관련 창고이동 내역이 삭제되었으며 실시간 재고에 복구되었습니다.');
-    } catch (err) { console.error(err); }
+      return true;
+    } catch (err) {
+      console.error(err);
+      alert('매출전표 삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return false;
+    }
   };
 
   const handleDeleteQuotation = async (id) => {
     const targetQ = quotations.find(q => String(q.id) === String(id));
-    if (!targetQ) return;
+    if (!targetQ) return false;
     try {
-      const companyId = currentUser?.companyId || 'default';
-      await deleteDoc(doc(db, 'companies', companyId, 'quotations', String(id)));
-      const nextQuotations = quotations.filter(q => String(q.id) !== String(id));
-      setQuotations(nextQuotations);
+      const companyId = currentUser?.companyId;
+      await ensureCompanyBundleScope(companyId, 'quotations');
+      const nextQuotations = withoutSecrets(filterBundleListForCompany(companyId, 'quotations', quotations.filter(q => String(q.id) !== String(id))));
       await saveBundle(companyId, 'quotations', nextQuotations);
+      setQuotations(nextQuotations);
 
-      await logOperation({
+      logOperation({
         category: '삭제',
         subCategory: '견적서',
         type: '삭제',
@@ -2393,15 +2429,17 @@ function App({ authSession }) {
         detail: `견적일자: ${targetQ?.date || '-'}, 금액: ${(targetQ?.totalPrice || targetQ?.totalAmount || 0).toLocaleString()}원`,
         targetId: String(id),
         user: currentUser?.name || '시스템'
-      });
+      }).catch(console.warn);
 
       if (editingQuotation && String(editingQuotation.id) === String(id)) {
         setIsQuotationOpen(false);
         setEditingQuotation(null);
       }
+      return true;
     } catch (err) {
       console.error('Error deleting quotation:', err);
-      alert('견적서 삭제 중 오류가 발생했습니다.');
+      alert('견적서 삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return false;
     }
   };
 
@@ -2409,10 +2447,11 @@ function App({ authSession }) {
     const targetOrder = salesOrders.find(so => String(so.id) === String(id));
     if (!checkWritePermission(targetOrder?.creator)) {
       alert('수정/삭제 권한이 없습니다 (본인이 작성한 수주서만 삭제 가능).');
-      return;
+      return false;
     }
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
+      await ensureCompanyBundleScope(companyId, 'salesOrders');
       const nextInv = { ...inventory };
       const deletedIds = new Set();
       const revertedMovements = [];
@@ -2442,7 +2481,6 @@ function App({ authSession }) {
 
           revertedMovements.push({ from, to, item, qty: numQty });
         }
-        await deleteDoc(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(match.id)));
         deletedIds.add(String(match.id));
       }
 
@@ -2510,38 +2548,41 @@ function App({ authSession }) {
                 revertedMovements.push({ from: uFrom, to: uTo, item: item.name, qty: uQty });
               }
 
-              await deleteDoc(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(unlinkedMatch.id)));
               deletedIds.add(String(unlinkedMatch.id));
             }
           }
         }
       }
 
-      // 3. 재고 설정(inventory) Firestore 저장 및 로컬 상태 반영
-      await setDoc(doc(db, 'companies', companyId, 'settings', 'inventory'), { value: nextInv });
-      setInventory(nextInv);
+      const nextSalesOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', salesOrders.filter(so => String(so.id) !== String(id))));
+      const nextTransfers = deletedIds.size > 0
+        ? withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', inventoryTransferHistory.filter(h => !deletedIds.has(String(h.id)))))
+        : inventoryTransferHistory;
 
-      // 4. 주문서 문서 삭제 및 번들 동기화
-      await deleteDoc(doc(db, 'companies', companyId, 'salesOrders', String(id)));
-      const nextSalesOrders = salesOrders.filter(so => String(so.id) !== String(id));
-      setSalesOrders(nextSalesOrders);
       await saveBundle(companyId, 'salesOrders', nextSalesOrders);
-
-      const curCache = JSON.parse(localStorage.getItem(`salesOrders_${companyId}`)) || [];
-      const updatedCache = curCache.filter(so => String(so.id) !== String(id));
-      localStorage.setItem(`salesOrders_${companyId}`, JSON.stringify(updatedCache));
-      localStorage.setItem(`bundle_salesOrders_${companyId}`, JSON.stringify(updatedCache));
-
-      // 5. 로컬 재고이동 이력 상태에서도 삭제 반영 및 번들 동기화
       if (deletedIds.size > 0) {
-        const nextTransfers = inventoryTransferHistory.filter(h => !deletedIds.has(String(h.id)));
-        setInventoryTransferHistory(nextTransfers);
-        await saveBundle(companyId, 'inventoryTransferHistory', nextTransfers);
+        await saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn);
+      }
+      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
 
-        const curTransferCache = JSON.parse(localStorage.getItem(`inventoryTransferHistory_${companyId}`)) || [];
-        const updatedTransferCache = curTransferCache.filter(h => !deletedIds.has(String(h.id)));
-        localStorage.setItem(`inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
-        localStorage.setItem(`bundle_inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
+      setInventory(nextInv);
+      setSalesOrders(nextSalesOrders);
+
+      try {
+        const curCache = JSON.parse(localStorage.getItem(`salesOrders_${companyId}`)) || [];
+        const updatedCache = curCache.filter(so => String(so.id) !== String(id));
+        localStorage.setItem(`salesOrders_${companyId}`, JSON.stringify(updatedCache));
+        localStorage.setItem(`bundle_salesOrders_${companyId}`, JSON.stringify(updatedCache));
+      } catch (e) {}
+
+      if (deletedIds.size > 0) {
+        setInventoryTransferHistory(nextTransfers);
+        try {
+          const curTransferCache = JSON.parse(localStorage.getItem(`inventoryTransferHistory_${companyId}`)) || [];
+          const updatedTransferCache = curTransferCache.filter(h => !deletedIds.has(String(h.id)));
+          localStorage.setItem(`inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
+          localStorage.setItem(`bundle_inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
+        } catch (e) {}
       }
 
       // 6. 감사 로그 기록
@@ -2550,7 +2591,7 @@ function App({ authSession }) {
         ? ` (상차 재고 복구 및 이동내역 ${revertedMovements.length}건 삭제: ${revertedMovements.map(m => `${m.item} ${m.qty}개 [${m.to} ➔ ${m.from}]`).join(', ')})`
         : '';
 
-      await logOperation({
+      logOperation({
         category: '삭제',
         subCategory: '수주',
         type: '삭제',
@@ -2558,12 +2599,14 @@ function App({ authSession }) {
         detail: `수주일자: ${targetOrder?.date || '-'} | 품목: ${orderItemsSummary} | 합계: ${(targetOrder?.totalPrice || targetOrder?.totalAmount || 0).toLocaleString()}원 | 상차 재고 원상 복구 및 창고이동 내역 삭제 완료${revertSummary}`,
         user: currentUser?.name || '시스템',
         targetId: String(id)
-      });
+      }).catch(console.warn);
 
       alert('수주서가 삭제되었으며 상차 및 창고 이동 내역도 함께 삭제되고 재고가 원상 복구되었습니다.');
+      return true;
     } catch (err) {
       console.error('Error deleting sales order:', err);
       alert('수주서 삭제 중 오류가 발생했습니다: ' + err.message);
+      return false;
     }
   };
 
@@ -2571,19 +2614,21 @@ function App({ authSession }) {
     const targetInv = purchaseInvoices.find(pi => String(pi.id) === String(id));
     if (!checkWritePermission(targetInv?.creator)) {
       alert('수정/삭제 권한이 없습니다 (본인이 작성한 매입전표만 삭제 가능).');
-      return;
+      return false;
     }
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
+      await ensureCompanyBundleScope(companyId, 'purchaseInvoices');
       const nextInv = { ...inventory };
+      const deletedTransferIds = new Set();
 
       if (targetInv) {
         const targetWH = targetInv.warehouse;
 
-        // 전표 ID에 매칭되는 모든 재고이동 이력 일괄 삭제 (purchaseInvoiceId 매칭 우선)
+        // 전표 ID에 매칭되는 모든 재고이동 이력 수집 (purchaseInvoiceId 매칭 우선)
         const idMatches = inventoryTransferHistory.filter(h => String(h.purchaseInvoiceId) === String(id));
         for (const match of idMatches) {
-          await deleteDoc(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(match.id)));
+          deletedTransferIds.add(String(match.id));
         }
 
         if (nextInv[targetWH]) {
@@ -2605,23 +2650,27 @@ function App({ authSession }) {
                 );
 
               if (match) {
-                await deleteDoc(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(match.id)));
+                deletedTransferIds.add(String(match.id));
               }
             }
           }
 
           nextInv[targetWH] = whInv;
-          await setDoc(doc(db, 'companies', companyId, 'settings', 'inventory'), { value: nextInv });
-          setInventory(nextInv);
         }
       }
 
-      await deleteDoc(doc(db, 'companies', companyId, 'purchaseInvoices', String(id)));
-      const nextPurchaseInvoices = purchaseInvoices.filter(pi => String(pi.id) !== String(id));
-      setPurchaseInvoices(nextPurchaseInvoices);
-      await saveBundle(companyId, 'purchaseInvoices', nextPurchaseInvoices);
+      const nextPurchaseInvoices = withoutSecrets(filterBundleListForCompany(companyId, 'purchaseInvoices', purchaseInvoices.filter(pi => String(pi.id) !== String(id))));
+      const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', inventoryTransferHistory.filter(h => !deletedTransferIds.has(String(h.id)))));
 
-      await logOperation({
+      await saveBundle(companyId, 'purchaseInvoices', nextPurchaseInvoices);
+      await saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn);
+      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
+
+      setInventory(nextInv);
+      setPurchaseInvoices(nextPurchaseInvoices);
+      setInventoryTransferHistory(nextTransfers);
+
+      logOperation({
         category: '삭제',
         subCategory: '매입전표',
         type: '삭제',
@@ -2629,11 +2678,14 @@ function App({ authSession }) {
         detail: `입고 재고 원상 복구 및 전표 삭제 (전표일자: ${targetInv?.date || '-'}, 품목: ${(targetInv?.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-'}, 합계: ${(targetInv?.totalAmount || 0).toLocaleString()}원)`,
         user: currentUser?.name || '시스템',
         targetId: String(id)
-      });
+      }).catch(console.warn);
 
       alert('매입전표가 삭제되었으며 실시간 창고 재고 및 매입 이력이 실시간으로 복구되었습니다.');
+      return true;
     } catch (err) {
       console.error('Error deleting purchase invoice:', err);
+      alert('매입전표 삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return false;
     }
   };
 
@@ -2649,8 +2701,8 @@ function App({ authSession }) {
       }
     }
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const batch = writeBatch(db);
+      const companyId = currentUser?.companyId;
+      await ensureCompanyBundleScope(companyId, 'purchaseInvoices');
       const id = invData.id || Date.now();
       const now = new Date();
       const nextInv = { ...inventory };
@@ -2664,12 +2716,6 @@ function App({ authSession }) {
             whInv[item.name] = (whInv[item.name] || 0) - Number(item.qty); 
           });
           nextInv[oldWH] = whInv;
-        }
-
-        // Clean up previous history entries for this purchaseInvoice to avoid duplicates on update
-        const idMatches = inventoryTransferHistory.filter(h => String(h.purchaseInvoiceId) === String(id));
-        for (const match of idMatches) {
-          batch.delete(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(match.id)));
         }
       }
 
@@ -2696,31 +2742,32 @@ function App({ authSession }) {
           purchaseInvoiceId: String(id),
           companyId
         };
-        batch.set(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(historyId)), purchaseEntry);
         newHistoryEntries.push(purchaseEntry);
       }
       nextInv[targetWH] = whInv;
-      batch.set(doc(db, 'companies', companyId, 'settings', 'inventory'), { value: nextInv });
 
-      const finalData = { 
+      const finalData = cleanForFirestore({ 
         ...invData, 
         id: Number(id), 
         companyId, 
         updatedAt: now.toISOString(), 
         createdAt: invData.createdAt || now.toISOString(),
         creator: invData.creator || currentUser?.name || '시스템'
-      };
-      batch.set(doc(db, 'companies', companyId, 'purchaseInvoices', String(id)), finalData);
+      });
 
       const isEditPurch = Boolean(invData.id && purchaseInvoices.some(pi => String(pi.id) === String(invData.id)));
-      const nextPurchaseInvoices = (() => {
+      const nextPurchaseInvoices = withoutSecrets(filterBundleListForCompany(companyId, 'purchaseInvoices', (() => {
         const idx = purchaseInvoices.findIndex(pi => String(pi.id) === String(id));
         if (idx >= 0) { const next = [...purchaseInvoices]; next[idx] = finalData; return next; }
         return [finalData, ...purchaseInvoices];
-      })();
-      const nextTransfers = [...inventoryTransferHistory.filter(h => String(h.purchaseInvoiceId) !== String(id)), ...newHistoryEntries];
+      })()));
+      const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...inventoryTransferHistory.filter(h => String(h.purchaseInvoiceId) !== String(id)), ...newHistoryEntries]));
 
-      // 1. UI 상태 및 모달 즉시 반영 (대기 시간 0초)
+      await saveBundle(companyId, 'purchaseInvoices', nextPurchaseInvoices);
+      await saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn);
+      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
+
+      // UI 상태 및 모달 반영 (서버 저장 성공 후)
       setInventory(nextInv);
       setPurchaseInvoices(nextPurchaseInvoices);
       setInventoryTransferHistory(nextTransfers);
@@ -2733,32 +2780,24 @@ function App({ authSession }) {
         showToast('매입전표가 발행되었습니다.', 'success');
       }
 
-      // 2. 백그라운드 비동기 커밋 및 번들 동기화 (디바운스로 중복 직렬화 방지)
-      setTimeout(() => {
-        batch.commit().catch(err => console.warn('[handleSavePurchaseInvoice] Batch commit error:', err));
-        if (purchaseBundleSyncTimerRef.current) {
-          clearTimeout(purchaseBundleSyncTimerRef.current);
-        }
-        purchaseBundleSyncTimerRef.current = setTimeout(() => {
-          Promise.all([
-            saveBundle(companyId, 'purchaseInvoices', nextPurchaseInvoices),
-            saveBundle(companyId, 'inventoryTransferHistory', nextTransfers),
-            !isSilent ? logOperation({
-              category: isEditPurch ? '변경' : '전표등록',
-              subCategory: '매입전표',
-              type: isEditPurch ? '수정' : '등록',
-              title: `매입전표 ${isEditPurch ? '수정' : '등록'} (${finalData.partner || '미지정'})`,
-              detail: `전표일자: ${finalData.date} | 입고창고: ${finalData.warehouse} | 품목: ${(finalData.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-'} | 합계: ${(finalData.totalAmount || 0).toLocaleString()}원`,
-              user: currentUser?.name || finalData.creator || '시스템',
-              targetId: String(id)
-            }) : Promise.resolve()
-          ]).catch(err => console.warn('[handleSavePurchaseInvoice] Bundle sync error:', err));
-        }, isSilent ? 600 : 50);
-      }, 0);
+      if (!isSilent) {
+        logOperation({
+          category: isEditPurch ? '변경' : '전표등록',
+          subCategory: '매입전표',
+          type: isEditPurch ? '수정' : '등록',
+          title: `매입전표 ${isEditPurch ? '수정' : '등록'} (${finalData.partner || '미지정'})`,
+          detail: `전표일자: ${finalData.date} | 입고창고: ${finalData.warehouse} | 품목: ${(finalData.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-'} | 합계: ${(finalData.totalAmount || 0).toLocaleString()}원`,
+          user: currentUser?.name || finalData.creator || '시스템',
+          targetId: String(id)
+        }).catch(console.warn);
+      }
 
       return finalData;
     } catch (err) { 
-      console.error(err); 
+      console.error('매입전표 저장 중 오류 발생:', err);
+      if (!isSilent) {
+        alert('매입전표 저장 중 오류가 발생했습니다: ' + (err?.message || err));
+      }
       return null;
     }
   };
@@ -2793,8 +2832,8 @@ function App({ authSession }) {
     }
 
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const batch = writeBatch(db);
+      const companyId = currentUser?.companyId;
+      await ensureCompanyBundleScope(companyId, 'salesInvoices');
       const id = invData.id || Date.now();
       const now = new Date();
       const nextInv = { ...inventory };
@@ -2842,7 +2881,6 @@ function App({ authSession }) {
                 );
                 
               if (match) {
-                batch.delete(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(match.id)));
                 deletedHistoryIds.add(String(match.id));
                 if (!nextInv[mainWH]) nextInv[mainWH] = {};
                 nextInv[mainWH][item.name] = (nextInv[mainWH][item.name] || 0) + (Number(match.qty) || 0);
@@ -2862,7 +2900,6 @@ function App({ authSession }) {
                 h.memo === `[매출] ${oldInv.partner}`
               );
             if (saleMatch) {
-              batch.delete(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(saleMatch.id)));
               deletedHistoryIds.add(String(saleMatch.id));
             }
           }
@@ -2929,7 +2966,6 @@ function App({ authSession }) {
                 salesInvoiceId: String(id),
                 companyId
               };
-              batch.set(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(autoTransferId)), autoEntry);
               newHistoryEntries.push(autoEntry);
             }
           }
@@ -2952,22 +2988,18 @@ function App({ authSession }) {
           salesInvoiceId: String(id),
           companyId
         };
-        batch.set(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(historyId)), saleEntry);
         newHistoryEntries.push(saleEntry);
       }
       nextInv[targetWH] = whInv;
       
-      batch.set(doc(db, 'companies', companyId, 'settings', 'inventory'), { value: nextInv });
-      
-      const finalData = { 
+      const finalData = cleanForFirestore({ 
         ...invData, 
         warehouse: targetWH,
         id: Number(id), 
         companyId, 
         updatedAt: now.toISOString(),
         creator: invData.creator || currentUser?.name || '시스템'
-      };
-      batch.set(doc(db, 'companies', companyId, 'salesInvoices', String(id)), finalData);
+      });
 
       const matchingOrderId = invData.orderId || invData.salesOrderId;
       const orderToUpdate = matchingOrderId 
@@ -2994,7 +3026,6 @@ function App({ authSession }) {
             salesInvoiceId: null,
             updatedAt: now.toISOString()
           };
-          batch.set(doc(db, 'companies', companyId, 'salesOrders', String(orderToUpdate.id)), updatedOrder, { merge: true });
           nextSalesOrders = salesOrders.map(so => 
             String(so.id) === String(orderToUpdate.id) ? updatedOrder : so
           );
@@ -3008,14 +3039,6 @@ function App({ authSession }) {
             salesInvoiceId: String(id),
             updatedAt: now.toISOString()
           };
-          batch.set(doc(db, 'companies', companyId, 'salesOrders', String(orderToUpdate.id)), {
-            status: '완료',
-            isCompleted: true,
-            deliveryReverted: false,
-            salesInvoiceId: String(id),
-            updatedAt: now.toISOString()
-          }, { merge: true });
-
           nextSalesOrders = salesOrders.map(so => 
             String(so.id) === String(orderToUpdate.id) ? updatedOrder : so
           );
@@ -3023,14 +3046,22 @@ function App({ authSession }) {
       }
 
       const isEditSale = Boolean(invData.id && salesInvoices.some(si => String(si.id) === String(invData.id)));
-      const nextSalesInvoices = (() => {
+      const nextSalesInvoices = withoutSecrets(filterBundleListForCompany(companyId, 'salesInvoices', (() => {
         const idx = salesInvoices.findIndex(si => String(si.id) === String(id));
         if (idx >= 0) { const next = [...salesInvoices]; next[idx] = finalData; return next; }
         return [finalData, ...salesInvoices];
-      })();
-      const nextTransfers = [...inventoryTransferHistory.filter(h => !deletedHistoryIds.has(String(h.id)) && String(h.salesInvoiceId) !== String(id)), ...newHistoryEntries];
+      })()));
+      const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...inventoryTransferHistory.filter(h => !deletedHistoryIds.has(String(h.id)) && String(h.salesInvoiceId) !== String(id)), ...newHistoryEntries]));
 
-      // 1. 화면 즉각 전환, 모달 닫기 및 UI 메모리 상태 즉각 반영 (메인 스레드 직렬화 0ms)
+      // 1. 테넌트 서버 번들 우선 저장 (권한/네트워크 실패 시 상태 오염 차단)
+      await Promise.all([
+        saveBundle(companyId, 'salesInvoices', nextSalesInvoices),
+        saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn),
+        orderToUpdate ? saveBundle(companyId, 'salesOrders', withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', nextSalesOrders))).catch(console.warn) : Promise.resolve()
+      ]);
+      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
+
+      // 2. 화면 전환, 모달 닫기 및 UI 상태 반영
       if (isSilent) {
         setEditingInvoice(finalData);
       } else {
@@ -3039,7 +3070,6 @@ function App({ authSession }) {
         setIsSalesInvoiceOpen(false);
         setEditingInvoice(null);
 
-        // 납품완료 후 매출전표가 저장된 후에는 다시 수주목록의 '대기' 창으로 즉시 복귀
         if (returnToOrderList) {
           setOrderListStatusFilter('waiting');
           if (finalData.date) {
@@ -3056,41 +3086,32 @@ function App({ authSession }) {
         setSalesOrders(nextSalesOrders);
       }
 
-      // 2. 백그라운드 비동기 네트워크 커밋 및 번들 저장 (디바운스 적용으로 연속 자동저장 시 병목 차단)
-      setTimeout(() => {
-        batch.commit().catch(bgErr => console.warn('[handleSaveSalesInvoice] Batch commit error:', bgErr));
-
-        if (salesBundleSyncTimerRef.current) {
-          clearTimeout(salesBundleSyncTimerRef.current);
-        }
-        salesBundleSyncTimerRef.current = setTimeout(() => {
-          Promise.all([
-            saveBundle(companyId, 'salesInvoices', nextSalesInvoices),
-            saveBundle(companyId, 'inventoryTransferHistory', nextTransfers),
-            orderToUpdate ? saveBundle(companyId, 'salesOrders', nextSalesOrders) : Promise.resolve(),
-            !isSilent ? logOperation({
-              category: isEditSale ? '변경' : '전표등록',
-              subCategory: '매출전표',
-              type: isEditSale ? '수정' : '등록',
-              title: `매출전표 ${isEditSale ? '수정' : '등록'} (${finalData.partner || '미지정'})`,
-              detail: `전표일자: ${finalData.date} | 출고창고: ${finalData.warehouse} | 품목: ${(finalData.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-'} | 합계: ${(finalData.totalAmount || 0).toLocaleString()}원`,
-              user: currentUser?.name || finalData.creator || '시스템',
-              targetId: String(id)
-            }) : Promise.resolve()
-          ]).catch(bgErr => console.warn('[handleSaveSalesInvoice] Bundle sync error:', bgErr));
-        }, isSilent ? 600 : 50);
-      }, 0);
+      if (!isSilent) {
+        logOperation({
+          category: isEditSale ? '변경' : '전표등록',
+          subCategory: '매출전표',
+          type: isEditSale ? '수정' : '등록',
+          title: `매출전표 ${isEditSale ? '수정' : '등록'} (${finalData.partner || '미지정'})`,
+          detail: `전표일자: ${finalData.date} | 출고창고: ${finalData.warehouse} | 품목: ${(finalData.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-'} | 합계: ${(finalData.totalAmount || 0).toLocaleString()}원`,
+          user: currentUser?.name || finalData.creator || '시스템',
+          targetId: String(id)
+        }).catch(console.warn);
+      }
 
       return finalData;
     } catch (err) { 
-      console.error(err); 
+      console.error('매출전표 저장 중 오류 발생:', err);
+      if (!isSilent) {
+        alert('매출전표 저장 중 오류가 발생했습니다: ' + (err?.message || err));
+      }
       return null;
     }
   };
 
   const handleSaveAdjustment = async (adjData) => {
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
+      await ensureCompanyBundleScope(companyId, 'inventoryAdjustments');
       
       // 1. Update Inventory
       const nextInv = { ...inventory };
@@ -3098,22 +3119,23 @@ function App({ authSession }) {
       const prod = adjData.productName;
       if (!nextInv[wh]) nextInv[wh] = {};
       nextInv[wh] = { ...nextInv[wh], [prod]: (nextInv[wh][prod] || 0) - adjData.qty };
-      
-      await setDoc(doc(db, 'companies', companyId, 'settings', 'inventory'), { value: nextInv });
-      setInventory(nextInv);
 
       // 2. Add to Adjustments List
       const adjId = Date.now();
-      await setDoc(doc(db, 'companies', companyId, 'inventoryAdjustments', String(adjId)), { ...adjData, id: adjId, companyId });
+      const adjEntry = cleanForFirestore({ ...adjData, id: adjId, companyId });
+      const nextAdjustments = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryAdjustments', [...inventoryAdjustments, adjEntry]));
+      await saveBundle(companyId, 'inventoryAdjustments', nextAdjustments);
 
       // 3. Process as Expense
       const product = products.find(p => p.id === adjData.productId);
       const unitPrice = product?.purchasePrice || 0;
       const totalAmount = unitPrice * adjData.qty;
 
+      let nextExpenses = expenses;
+      let createdExpense = null;
       if (totalAmount > 0) {
         const expId = Date.now() + 1;
-        const newExpense = {
+        createdExpense = cleanForFirestore({
           id: expId,
           date: adjData.date,
           category: '기타비용',
@@ -3123,18 +3145,31 @@ function App({ authSession }) {
           author: adjData.author,
           isAutoGenerated: true,
           companyId
-        };
-        await setDoc(doc(db, 'companies', companyId, 'expenses', String(expId)), newExpense);
+        });
+        nextExpenses = withoutSecrets(filterBundleListForCompany(companyId, 'expenses', [...expenses, createdExpense]));
+        await saveBundle(companyId, 'expenses', nextExpenses).catch(console.warn);
+      }
+
+      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
+      setInventory(nextInv);
+      setInventoryAdjustments(nextAdjustments);
+      if (createdExpense) {
+        setExpenses(nextExpenses);
       }
 
       alert(`재고 손실 조정이 완료되었습니다.\n창고: ${adjData.warehouse}\n품목: ${adjData.productName}\n차감수량: ${adjData.qty}개\n사유: ${adjData.reason}`);
-    } catch (err) { console.error(err); }
+      return true;
+    } catch (err) {
+      console.error(err);
+      alert('재고 손실 조정 중 오류가 발생했습니다: ' + (err?.message || err));
+      return false;
+    }
   };
 
   const handleSaveStocktakeAdjustments = async ({ warehouse, date, adjustments, operator }) => {
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const batch = writeBatch(db);
+      const companyId = currentUser?.companyId;
+      await ensureCompanyBundleScope(companyId, 'inventoryAdjustments');
       
       const nextInv = { ...inventory };
       if (!nextInv[warehouse]) nextInv[warehouse] = {};
@@ -3158,7 +3193,7 @@ function App({ authSession }) {
         nextInv[warehouse][productName] = physicalStock - initialStock;
 
         const historyId = Date.now() + i + Math.random();
-        const historyEntry = {
+        const historyEntry = cleanForFirestore({
           id: historyId,
           date,
           from: type === 'loss' ? warehouse : '재고조정(실사기입)',
@@ -3171,12 +3206,11 @@ function App({ authSession }) {
           memo: `[실사조정] 장부 ${bookStock} -> 실사 ${physicalStock} (${reason})`,
           description: description,
           companyId
-        };
-        batch.set(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(historyId)), historyEntry);
+        });
         newHistoryEntries.push(historyEntry);
 
         const adjId = Date.now() + i + Math.random();
-        const adjEntry = {
+        const adjEntry = cleanForFirestore({
           id: adjId,
           date,
           warehouse,
@@ -3188,8 +3222,7 @@ function App({ authSession }) {
           author: operator,
           type,
           companyId
-        };
-        batch.set(doc(db, 'companies', companyId, 'inventoryAdjustments', String(adjId)), adjEntry);
+        });
         newAdjustmentEntries.push(adjEntry);
 
         if (type === 'loss') {
@@ -3198,7 +3231,7 @@ function App({ authSession }) {
           const totalAmount = unitPrice * qty;
           if (totalAmount > 0) {
             const expId = Date.now() + i + 1 + Math.random();
-            const newExpense = {
+            const newExpense = cleanForFirestore({
               id: expId,
               date,
               category: '기타비용',
@@ -3208,64 +3241,55 @@ function App({ authSession }) {
               author: operator,
               isAutoGenerated: true,
               companyId
-            };
-            batch.set(doc(db, 'companies', companyId, 'expenses', String(expId)), newExpense);
+            });
             newExpenses.push(newExpense);
           }
         }
       }
 
-      batch.set(doc(db, 'companies', companyId, 'settings', 'inventory'), { value: nextInv });
-      
-      const countSummaryId = Date.now() + Math.random();
-      const countSummary = {
-        id: countSummaryId,
-        date,
-        warehouse,
-        operator,
-        adjustmentsCount: adjustments.length,
-        itemsAdjusted: adjustments.map(a => ({
-          productName: a.productName,
-          bookStock: a.bookStock,
-          physicalStock: a.physicalStock,
-          diff: a.physicalStock - a.bookStock,
-          reason: a.reason
-        })),
-        companyId
-      };
-      batch.set(doc(db, 'companies', companyId, 'inventoryCounts', String(countSummaryId)), countSummary);
-
       // Clear adjusted items from physicalInventory
       const nextPhysical = { ...physicalInventory };
       if (nextPhysical[warehouse]) {
+        nextPhysical[warehouse] = { ...nextPhysical[warehouse] };
         adjustments.forEach(adj => {
           delete nextPhysical[warehouse][adj.productName];
         });
       }
-      batch.set(doc(db, 'companies', companyId, 'settings', 'physicalInventory'), { value: nextPhysical });
 
-      await batch.commit();
+      const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...inventoryTransferHistory, ...newHistoryEntries]));
+      const nextAdjustments = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryAdjustments', [...inventoryAdjustments, ...newAdjustmentEntries]));
+      const nextExpenses = withoutSecrets(filterBundleListForCompany(companyId, 'expenses', [...expenses, ...newExpenses]));
+
+      await saveBundle(companyId, 'inventoryAdjustments', nextAdjustments);
+      await saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn);
+      if (newExpenses.length > 0) {
+        await saveBundle(companyId, 'expenses', nextExpenses).catch(console.warn);
+      }
+      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
+      await syncSettingDocSafe(companyId, 'physicalInventory', { value: nextPhysical });
 
       setInventory(nextInv);
       setPhysicalInventory(nextPhysical);
-      setInventoryTransferHistory(prev => [...prev, ...newHistoryEntries]);
+      setInventoryTransferHistory(nextTransfers);
       if (newAdjustmentEntries.length > 0) {
-        setInventoryAdjustments(prev => [...prev, ...newAdjustmentEntries]);
+        setInventoryAdjustments(nextAdjustments);
       }
       if (newExpenses.length > 0) {
-        setExpenses(prev => [...prev, ...newExpenses]);
+        setExpenses(nextExpenses);
       }
+      return true;
     } catch (err) {
       console.error('Error saving stocktake adjustments:', err);
       alert('재고 조정 반영 중 오류가 발생했습니다: ' + err.message);
+      return false;
     }
   };
 
   const handleUpdatePhysicalCount = async (warehouse, productName, value) => {
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
       const nextPhysical = { ...physicalInventory };
-      if (!nextPhysical[warehouse]) nextPhysical[warehouse] = {};
+      nextPhysical[warehouse] = { ...(nextPhysical[warehouse] || {}) };
       
       if (value === undefined) {
         delete nextPhysical[warehouse][productName];
@@ -3273,8 +3297,8 @@ function App({ authSession }) {
         nextPhysical[warehouse][productName] = value;
       }
 
-      await setDoc(doc(db, 'companies', companyId, 'settings', 'physicalInventory'), { value: nextPhysical });
       setPhysicalInventory(nextPhysical);
+      await syncSettingDocSafe(companyId, 'physicalInventory', { value: nextPhysical });
     } catch (err) {
       console.error('Error updating physical count:', err);
     }
@@ -3325,23 +3349,15 @@ function App({ authSession }) {
     });
 
     if (expiredLogs.length > 0) {
-      console.log(`Auto-cleaning ${expiredLogs.length} expired activity logs in mobile (older than ${period})...`);
-      for (const log of expiredLogs) {
-        try {
-          await deleteDoc(doc(db, 'companies', companyId, 'actionLogs', String(log.id)));
-        } catch (e) {
-          console.error('Error auto-cleaning expired actionLog in mobile:', e);
-        }
-      }
       const expiredIdSet = new Set(expiredLogs.map(l => String(l.id)));
-      setActionLogs(prev => {
-        const next = prev.filter(l => !expiredIdSet.has(String(l.id)));
-        try {
-          localStorage.setItem(`actionLogs_${companyId}`, JSON.stringify(next));
+      const next = withoutSecrets(filterBundleListForCompany(companyId, 'actionLogs', actionLogs.filter(l => !expiredIdSet.has(String(l.id)))));
+      setActionLogs(next);
+      try {
+        localStorage.setItem(`actionLogs_${companyId}`, JSON.stringify(next));
+        if (companyId && companyId !== 'default' && canWriteBundle(companyId, 'actionLogs')) {
           saveBundle(companyId, 'actionLogs', next).catch(() => {});
-        } catch (e) {}
-        return next;
-      });
+        }
+      } catch (e) {}
     }
   };
 
@@ -3355,14 +3371,10 @@ function App({ authSession }) {
     setActivityRetentionPeriod(newPeriod);
     const companyId = currentUser?.companyId || 'default';
     localStorage.setItem(`activityRetentionPeriod_${companyId}`, newPeriod);
-    try {
-      await setDoc(doc(db, 'companies', companyId, 'settings', 'recentActivity'), {
-        retentionPeriod: newPeriod,
-        deletedActivityIds
-      }, { merge: true });
-    } catch (e) {
-      console.error('Error saving recentActivity settings in mobile:', e);
-    }
+    await syncSettingDocSafe(companyId, 'recentActivity', {
+      retentionPeriod: newPeriod,
+      deletedActivityIds
+    }, true);
     await cleanExpiredActivityLogs(newPeriod);
   };
 
@@ -3382,12 +3394,12 @@ function App({ authSession }) {
     const id = act.rawId;
 
     try {
-      // 1. If it's a recorded actionLog, delete it from actionLogs collection
+      // 1. If it's a recorded actionLog, update bundle
       if (act.id.startsWith('log-')) {
-        await deleteDoc(doc(db, 'companies', companyId, 'actionLogs', String(id)));
-        const nextLogs = actionLogs.filter(log => String(log.id) !== String(id));
-        setActionLogs(nextLogs);
+        const nextLogs = withoutSecrets(filterBundleListForCompany(companyId, 'actionLogs', actionLogs.filter(log => String(log.id) !== String(id))));
+        await ensureCompanyBundleScope(companyId, 'actionLogs');
         await saveBundle(companyId, 'actionLogs', nextLogs);
+        setActionLogs(nextLogs);
       }
 
       // 2. Mark this activity ID as deleted so fallback items or logs do not appear again in recent activity
@@ -3398,10 +3410,10 @@ function App({ authSession }) {
       const nextDeletedIds = Array.from(new Set([...deletedActivityIds, ...idsToAdd]));
       setDeletedActivityIds(nextDeletedIds);
       localStorage.setItem(`deletedActivityIds_${companyId}`, JSON.stringify(nextDeletedIds));
-      await setDoc(doc(db, 'companies', companyId, 'settings', 'recentActivity'), {
+      await syncSettingDocSafe(companyId, 'recentActivity', {
         deletedActivityIds: nextDeletedIds,
         retentionPeriod: activityRetentionPeriod
-      }, { merge: true });
+      }, true);
 
       return true;
     } catch (err) {
@@ -3420,37 +3432,31 @@ function App({ authSession }) {
     if (!window.confirm(`선택한 ${acts.length}건의 최근 처리 내역을 삭제하시겠습니까?\n(실제 등록된 전표, 주문서, 재고 등의 원본 데이터는 삭제되지 않으며 처리 내역만 삭제됩니다.)`)) {
       return;
     }
-    let successCount = 0;
-    const companyId = currentUser?.companyId || 'default';
-    const newDeletedIds = [...deletedActivityIds];
+    const actRawIds = new Set(acts.map(a => String(a.rawId)));
+    const nextLogs = withoutSecrets(filterBundleListForCompany(companyId, 'actionLogs', actionLogs.filter(log => !actRawIds.has(String(log.id)))));
+    try {
+      await ensureCompanyBundleScope(companyId, 'actionLogs');
+      await saveBundle(companyId, 'actionLogs', nextLogs);
+      setActionLogs(nextLogs);
+    } catch (e) {
+      console.error('Error in batch deleting activity in mobile:', e);
+    }
 
+    const newDeletedIds = [...deletedActivityIds];
     for (const act of acts) {
-      try {
-        if (act.id.startsWith('log-')) {
-          await deleteDoc(doc(db, 'companies', companyId, 'actionLogs', String(act.rawId)));
-        }
-        newDeletedIds.push(String(act.id));
-        if (act.rawId) newDeletedIds.push(String(act.rawId));
-        if (act.targetId) newDeletedIds.push(String(act.targetId));
-        successCount++;
-      } catch (e) {
-        console.error('Error in batch deleting activity in mobile:', e);
-      }
+      newDeletedIds.push(String(act.id));
+      if (act.rawId) newDeletedIds.push(String(act.rawId));
+      if (act.targetId) newDeletedIds.push(String(act.targetId));
     }
 
     const uniqueDeletedIds = Array.from(new Set(newDeletedIds));
     setDeletedActivityIds(uniqueDeletedIds);
     localStorage.setItem(`deletedActivityIds_${companyId}`, JSON.stringify(uniqueDeletedIds));
 
-    const actRawIds = new Set(acts.map(a => String(a.rawId)));
-    const nextLogs = actionLogs.filter(log => !actRawIds.has(String(log.id)));
-    setActionLogs(nextLogs);
-    await saveBundle(companyId, 'actionLogs', nextLogs).catch(() => {});
-
-    await setDoc(doc(db, 'companies', companyId, 'settings', 'recentActivity'), {
+    await syncSettingDocSafe(companyId, 'recentActivity', {
       deletedActivityIds: uniqueDeletedIds,
       retentionPeriod: activityRetentionPeriod
-    }, { merge: true });
+    }, true);
   };
 
   // 2. Effects for persistence
@@ -3702,17 +3708,16 @@ function App({ authSession }) {
       if (!currentViewers.includes(currentUser.name)) {
         const updatedViewers = [...currentViewers, currentUser.name];
         const updatedSchedule = { ...schedule, viewers: updatedViewers };
-        
-        setSchedules(prev => prev.map(s => String(s.id) === String(schedule.id) ? updatedSchedule : s));
+        const nextSchedules = schedules.map(s => String(s.id) === String(schedule.id) ? updatedSchedule : s);
+        setSchedules(nextSchedules);
         setSelectedScheduleForDetail(updatedSchedule);
-        
         try {
-          const companyId = currentUser?.companyId || 'default';
-          const docRef = doc(db, 'companies', companyId, 'schedules', String(schedule.id));
-          await setDoc(docRef, { viewers: updatedViewers }, { merge: true });
-          console.log(`Auto read confirmation synced for schedule ${schedule.id} and user ${currentUser.name}`);
+          const companyId = currentUser?.companyId;
+          if (companyId && companyId !== 'default') {
+            await saveBundle(companyId, 'schedules', withoutSecrets(filterBundleListForCompany(companyId, 'schedules', nextSchedules)));
+          }
         } catch (err) {
-          console.error("Firestore Auto Read Confirmation Sync Error:", err);
+          console.error("Auto Read Confirmation Sync Error:", err);
         }
       }
     }
@@ -3793,26 +3798,19 @@ function App({ authSession }) {
       console.error(e);
     }
 
-    for (const sch of schedulesToConfirm) {
-      const viewers = sch.viewers || [];
-      if (currentUser?.name && !viewers.includes(currentUser.name)) {
-        const updatedViewers = [...viewers, currentUser.name];
-        try {
-          const docRef = doc(db, 'companies', companyId, 'schedules', String(sch.id));
-          await setDoc(docRef, { viewers: updatedViewers }, { merge: true });
-        } catch (err) {
-          console.error(err);
+    setSchedules(prev => {
+      const next = prev.map(s => {
+        const match = schedulesToConfirm.find(sc => String(sc.id) === String(s.id));
+        if (match && currentUser?.name && !(s.viewers || []).includes(currentUser.name)) {
+          return { ...s, viewers: [...(s.viewers || []), currentUser.name] };
         }
+        return s;
+      });
+      if (companyId && companyId !== 'default') {
+        saveBundle(companyId, 'schedules', withoutSecrets(filterBundleListForCompany(companyId, 'schedules', next))).catch(console.warn);
       }
-    }
-
-    setSchedules(prev => prev.map(s => {
-      const match = schedulesToConfirm.find(sc => String(sc.id) === String(s.id));
-      if (match && currentUser?.name && !(s.viewers || []).includes(currentUser.name)) {
-        return { ...s, viewers: [...(s.viewers || []), currentUser.name] };
-      }
-      return s;
-    }));
+      return next;
+    });
   };
 
   const handleConfirmScheduleNotice = async (sch) => {
@@ -5270,26 +5268,27 @@ function App({ authSession }) {
         const newItemsText = mergedItems.map(i => `${i.name}${i.qty}`).join(' ');
         const additionalAmount = items.reduce((acc, item) => acc + (item.product.salesPriceSingle || item.product.salesPrice || 0) * item.qty, 0);
         
-        const updatedOrder = {
+        const updatedOrder = cleanForFirestore({
           ...existingOrder,
           items: mergedItems,
           itemsText: newItemsText,
           totalAmount: (existingOrder.totalAmount || 0) + additionalAmount,
           totalPrice: (existingOrder.totalPrice || existingOrder.totalAmount || 0) + additionalAmount,
           updatedAt: new Date().toISOString()
-        };
+        });
 
-        await setDoc(doc(db, 'companies', companyId, 'salesOrders', String(existingOrder.id)), updatedOrder);
-        const nextOrders = salesOrders.map(o => o.id === existingOrder.id ? updatedOrder : o);
-        setSalesOrders(nextOrders);
+        await ensureCompanyBundleScope(companyId, 'salesOrders');
+        const nextOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', salesOrders.map(o => o.id === existingOrder.id ? updatedOrder : o)));
         await saveBundle(companyId, 'salesOrders', nextOrders);
+        setSalesOrders(nextOrders);
 
         alert('기존 수주서에 품목이 추가되었습니다.');
         showToast(`${currentUser.name} 거래처의 수주가 추가되었습니다!`, 'success');
+        return true;
       } else {
         // Create new order
         const orderId = Date.now();
-        const newOrder = {
+        const newOrder = cleanForFirestore({
           id: orderId,
           date: today,
           partner: currentUser.name,
@@ -5310,19 +5309,21 @@ function App({ authSession }) {
           companyId,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
-        };
+        });
         
-        await setDoc(doc(db, 'companies', companyId, 'salesOrders', String(orderId)), newOrder);
-        const nextOrders = [...salesOrders, newOrder];
-        setSalesOrders(nextOrders);
+        await ensureCompanyBundleScope(companyId, 'salesOrders');
+        const nextOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', [...salesOrders, newOrder]));
         await saveBundle(companyId, 'salesOrders', nextOrders);
+        setSalesOrders(nextOrders);
 
         alert('수주가 정상적으로 접수되었습니다.');
         showToast(`${currentUser.name} 거래처의 신규 수주가 도착했습니다!`, 'success');
+        return true;
       }
     } catch (err) {
       console.error('handleMallOrder error:', err);
-      alert('수주 접수 중 오류가 발생했습니다.');
+      alert('수주 접수 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return false;
     }
   };
 
@@ -5339,13 +5340,18 @@ function App({ authSession }) {
         onOrder={handleMallOrder}
         onUpdateOrder={async (id, data) => {
           try {
-            const companyId = currentUser?.companyId || 'default';
-            const cleanData = { ...data, updatedAt: new Date().toISOString() };
-            await setDoc(doc(db, 'companies', companyId, 'salesOrders', String(id)), cleanData, { merge: true });
-            const nextOrders = salesOrders.map(o => o.id === id ? { ...o, ...cleanData } : o);
-            setSalesOrders(nextOrders);
+            const companyId = currentUser?.companyId;
+            await ensureCompanyBundleScope(companyId, 'salesOrders');
+            const cleanData = cleanForFirestore({ ...data, updatedAt: new Date().toISOString() });
+            const nextOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', salesOrders.map(o => String(o.id) === String(id) ? { ...o, ...cleanData } : o)));
             await saveBundle(companyId, 'salesOrders', nextOrders);
-          } catch (e) { console.error('Error updating order:', e); }
+            setSalesOrders(nextOrders);
+            return true;
+          } catch (e) {
+            console.error('Error updating order:', e);
+            alert('수주 수정 중 오류가 발생했습니다: ' + (e?.message || ''));
+            return false;
+          }
         }}
         onDeleteOrder={handleDeleteSalesOrder}
         companyName={companySettings?.name || currentUser?.companyName || systemSettings.company?.name || '회원사'}
@@ -5535,16 +5541,16 @@ function App({ authSession }) {
             }}
             onEdit={(s) => { setEditingSchedule(s); setIsScheduleRegistrationOpen(true); }}
             onDelete={async (id) => {
-              const nextSchedules = schedules.filter(s => String(s.id) !== String(id));
-              setSchedules(nextSchedules);
+              const nextSchedules = withoutSecrets(filterBundleListForCompany(currentUser?.companyId, 'schedules', schedules.filter(s => String(s.id) !== String(id))));
               try {
-                const companyId = currentUser?.companyId || 'default';
-                await deleteDoc(doc(db, 'companies', companyId, 'schedules', String(id)));
+                const companyId = currentUser?.companyId;
+                await ensureCompanyBundleScope(companyId, 'schedules');
                 await saveBundle(companyId, 'schedules', nextSchedules);
+                setSchedules(nextSchedules);
                 showToast('일정이 삭제되었습니다.', 'success');
               } catch (err) {
                 console.error('Failed to delete schedule:', err);
-                showToast('일정 삭제에 실패했습니다.', 'error');
+                showToast('일정 삭제에 실패했습니다: ' + (err?.message || ''), 'error');
               }
             }}
           />
@@ -5766,8 +5772,8 @@ function App({ authSession }) {
           onDeleteAllTransfers={onDeleteAllTransfers}
         />
       )}
-      {isWarehouseManagerOpen && <WarehouseManagement onClose={() => setIsWarehouseManagerOpen(false)} warehouses={warehouses} setWarehouses={setWarehouses} currentUser={currentUser} staffList={staffList} logOperation={logOperation} />}
-      {isStaffManagerOpen && <StaffManagement onClose={() => setIsStaffManagerOpen(false)} staffList={staffList} setStaffList={setStaffList} warehouses={warehouses} currentUser={currentUser} setCurrentUser={setCurrentUser} staffZones={staffZones} setStaffZones={setStaffZones} staffJobTitles={staffJobTitles} setStaffJobTitles={setStaffJobTitles} logOperation={logOperation} />}
+      {isWarehouseManagerOpen && <WarehouseManagement onClose={() => setIsWarehouseManagerOpen(false)} warehouses={warehouses} setWarehouses={setWarehouses} currentUser={currentUser} staffList={staffList} setStaffList={setStaffList} logOperation={logOperation} />}
+      {isStaffManagerOpen && <StaffManagement onClose={() => setIsStaffManagerOpen(false)} staffList={staffList} setStaffList={setStaffList} warehouses={warehouses} setWarehouses={setWarehouses} currentUser={currentUser} setCurrentUser={setCurrentUser} staffZones={staffZones} setStaffZones={setStaffZones} staffJobTitles={staffJobTitles} setStaffJobTitles={setStaffJobTitles} logOperation={logOperation} />}
       {isInventoryTransferOpen && <InventoryTransfer 
         onClose={() => { 
           setIsInventoryTransferOpen(false); 
@@ -5850,17 +5856,17 @@ function App({ authSession }) {
           }}
           onDeleteSchedule={async (id) => {
             try {
-              const companyId = currentUser?.companyId || 'default';
-              await deleteDoc(doc(db, 'companies', companyId, 'schedules', String(id)));
-              const nextSchedules = schedules.filter(s => String(s.id) !== String(id));
-              setSchedules(nextSchedules);
+              const companyId = currentUser?.companyId;
+              await ensureCompanyBundleScope(companyId, 'schedules');
+              const nextSchedules = withoutSecrets(filterBundleListForCompany(companyId, 'schedules', schedules.filter(s => String(s.id) !== String(id))));
               await saveBundle(companyId, 'schedules', nextSchedules);
+              setSchedules(nextSchedules);
               setIsScheduleDetailOpen(false);
               setSelectedScheduleForDetail(null);
               showToast('일정이 삭제되었습니다.', 'success');
             } catch (err) {
               console.error("Delete schedule error:", err);
-              alert('삭제 중 오류가 발생했습니다.');
+              alert('삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
             }
           }}
           onEditSchedule={(s) => {
@@ -5888,15 +5894,15 @@ function App({ authSession }) {
           onDelete={async (id) => {
             if (window.confirm('일정을 삭제하시겠습니까?')) {
               try {
-                const companyId = currentUser?.companyId || 'default';
-                await deleteDoc(doc(db, 'companies', companyId, 'schedules', String(id)));
-                const nextSchedules = schedules.filter(s => String(s.id) !== String(id));
-                setSchedules(nextSchedules);
+                const companyId = currentUser?.companyId;
+                await ensureCompanyBundleScope(companyId, 'schedules');
+                const nextSchedules = withoutSecrets(filterBundleListForCompany(companyId, 'schedules', schedules.filter(s => String(s.id) !== String(id))));
                 await saveBundle(companyId, 'schedules', nextSchedules);
+                setSchedules(nextSchedules);
                 showToast('일정이 삭제되었습니다.', 'success');
               } catch (err) {
                 console.error("Delete schedule error:", err);
-                alert('삭제 중 오류가 발생했습니다.');
+                alert('삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
               }
             }
           }}
@@ -5923,11 +5929,12 @@ function App({ authSession }) {
           onOpenTypeManagement={() => setIsTypeManagementOpen(true)}
           onSave={async (sd) => {
             try {
-              const companyId = currentUser?.companyId || 'default';
+              const companyId = currentUser?.companyId;
+              await ensureCompanyBundleScope(companyId, 'schedules');
               const docId = sd.id ? String(sd.id) : String(Date.now());
               const dateVal = sd.startDate || sd.date || (selectedDate instanceof Date ? format(selectedDate, 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd'));
               const visibilityScope = sd.visibilityScope || (sd.isPublic === false ? 'selected' : 'all');
-              const finalData = {
+              const finalData = cleanForFirestore({
                 ...sd,
                 id: sd.id || Number(docId),
                 date: dateVal,
@@ -5946,10 +5953,9 @@ function App({ authSession }) {
                 companyId,
                 createdAt: sd.createdAt || new Date().toISOString(),
                 updatedAt: new Date().toISOString()
-              };
-              await setDoc(doc(db, 'companies', companyId, 'schedules', docId), finalData);
+              });
 
-              const nextSchedules = (() => {
+              const nextSchedules = withoutSecrets(filterBundleListForCompany(companyId, 'schedules', (() => {
                 const idx = schedules.findIndex(s => String(s.id) === String(finalData.id));
                 if (idx >= 0) {
                   const updated = [...schedules];
@@ -5957,17 +5963,19 @@ function App({ authSession }) {
                   return updated;
                 }
                 return [...schedules, finalData];
-              })();
-              setSchedules(nextSchedules);
+              })()));
               await saveBundle(companyId, 'schedules', nextSchedules);
+              setSchedules(nextSchedules);
 
               setEditingSchedule(null);
               setIsScheduleRegistrationOpen(false);
               setIsManagingTypesOnOpen(false);
               showToast(sd.id ? '일정이 수정되었습니다.' : '일정이 등록되었습니다.', 'success');
+              return true;
             } catch (err) {
               console.error("Save schedule error:", err);
-              alert('저장 중 오류가 발생했습니다.');
+              alert('저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+              return false;
             }
           }} 
         />
@@ -6016,9 +6024,17 @@ function App({ authSession }) {
         onOpenInvoice={(inv) => openPurchaseInvoice(inv)} 
         onUpdateInvoice={async (inv) => {
           try {
-            const companyId = currentUser?.companyId || 'default';
-            await setDoc(doc(db, 'companies', companyId, 'purchaseInvoices', String(inv.id)), inv);
-          } catch (err) { console.error(err); }
+            const companyId = currentUser?.companyId;
+            await ensureCompanyBundleScope(companyId, 'purchaseInvoices');
+            const nextInvoices = withoutSecrets(filterBundleListForCompany(companyId, 'purchaseInvoices', purchaseInvoices.map(pi => String(pi.id) === String(inv.id) ? { ...pi, ...inv, companyId, updatedAt: new Date().toISOString() } : pi)));
+            await saveBundle(companyId, 'purchaseInvoices', nextInvoices);
+            setPurchaseInvoices(nextInvoices);
+            return true;
+          } catch (err) {
+            console.error(err);
+            alert('매입전표 수정 중 오류가 발생했습니다: ' + (err?.message || ''));
+            return false;
+          }
         }}
         zIndex={4000} 
       />}
@@ -6034,21 +6050,24 @@ function App({ authSession }) {
         onTransferToInvoice={(invData) => { setIsPurchaseOrderOpen(false); openPurchaseInvoice(invData); }}
         onSave={async (od) => {
           try {
-            const companyId = currentUser?.companyId || 'default';
+            const companyId = currentUser?.companyId;
+            await ensureCompanyBundleScope(companyId, 'purchaseOrders');
             const id = od.id || Date.now();
-            const fullOrder = { ...od, id: Number(id), companyId, updatedAt: new Date().toISOString() };
-            const nextPurchaseOrders = (() => {
+            const fullOrder = cleanForFirestore({ ...od, id: Number(id), companyId, updatedAt: new Date().toISOString() });
+            const nextPurchaseOrders = withoutSecrets(filterBundleListForCompany(companyId, 'purchaseOrders', (() => {
               const prevList = Array.isArray(purchaseOrders) ? purchaseOrders : [];
               const idx = prevList.findIndex(o => String(o.id) === String(id));
               if (idx >= 0) { const next = [...prevList]; next[idx] = fullOrder; return next; }
               return [fullOrder, ...prevList];
-            })();
+            })()));
+            await saveBundle(companyId, 'purchaseOrders', nextPurchaseOrders);
             setPurchaseOrders(nextPurchaseOrders);
-            setTimeout(() => {
-              setDoc(doc(db, 'companies', companyId, 'purchaseOrders', String(id)), fullOrder).catch(console.error);
-              saveBundle(companyId, 'purchaseOrders', nextPurchaseOrders).catch(console.warn);
-            }, 0);
-          } catch (err) { console.error(err); }
+            return true;
+          } catch (err) {
+            console.error(err);
+            alert('발주서 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+            return false;
+          }
         }} 
       />}
       
@@ -6071,9 +6090,17 @@ function App({ authSession }) {
         zIndex={activeSalesModal === 'ledger' ? 7000 : 4000}
         onUpdateInvoice={async (updatedInv) => {
           try {
-            const companyId = currentUser?.companyId || 'default';
-            await setDoc(doc(db, 'companies', companyId, 'salesInvoices', String(updatedInv.id)), updatedInv, { merge: true });
-          } catch (err) { console.error(err); }
+            const companyId = currentUser?.companyId;
+            await ensureCompanyBundleScope(companyId, 'salesInvoices');
+            const nextInvoices = withoutSecrets(filterBundleListForCompany(companyId, 'salesInvoices', salesInvoices.map(si => String(si.id) === String(updatedInv.id) ? { ...si, ...updatedInv, companyId, updatedAt: new Date().toISOString() } : si)));
+            await saveBundle(companyId, 'salesInvoices', nextInvoices);
+            setSalesInvoices(nextInvoices);
+            return true;
+          } catch (err) {
+            console.error(err);
+            alert('매출전표 수정 중 오류가 발생했습니다: ' + (err?.message || ''));
+            return false;
+          }
         }}
       />}
 
@@ -6141,17 +6168,19 @@ function App({ authSession }) {
         setSpecialPrices={setSpecialPrices} 
         onSave={async (od) => {
           try {
-            const companyId = currentUser?.companyId || 'default';
+            const companyId = currentUser?.companyId;
+            await ensureCompanyBundleScope(companyId, 'salesOrders');
             const id = od.id || Date.now();
             const isEdit = Boolean(od.id && salesOrders.some(o => String(o.id) === String(od.id)));
-            const fullOrder = { ...od, id: Number(id), companyId, updatedAt: new Date().toISOString() };
+            const fullOrder = cleanForFirestore({ ...od, id: Number(id), companyId, updatedAt: new Date().toISOString() });
             const prevList = Array.isArray(salesOrders) ? salesOrders : [];
             const idx = prevList.findIndex(o => String(o.id) === String(id));
-            const nextSalesOrders = idx >= 0
+            const nextSalesOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', idx >= 0
               ? prevList.map((item, i) => i === idx ? fullOrder : item)
-              : [fullOrder, ...prevList];
+              : [fullOrder, ...prevList]));
 
-            // 1. UI 즉시 반영 및 창 전환 (대기 시간 0초)
+            await saveBundle(companyId, 'salesOrders', nextSalesOrders);
+
             setSalesOrders(nextSalesOrders);
             setEditingOrder(null);
 
@@ -6165,24 +6194,22 @@ function App({ authSession }) {
               setSalesOrderSource(null);
             }
 
-            // 2. 백그라운드 비동기 저장
-            setTimeout(() => {
-              const itemsSummary = (fullOrder.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-';
-              Promise.all([
-                setDoc(doc(db, 'companies', companyId, 'salesOrders', String(id)), fullOrder),
-                saveBundle(companyId, 'salesOrders', nextSalesOrders),
-                logOperation({
-                  category: isEdit ? '변경' : '전표등록',
-                  subCategory: '수주',
-                  type: isEdit ? '수정' : '등록',
-                  title: `수주서 ${isEdit ? '수정' : '등록'} (${fullOrder.partner || '미지정'})`,
-                  detail: `수주일자: ${fullOrder.date || '-'} | 품목: ${itemsSummary} | 합계: ${(fullOrder.totalPrice || 0).toLocaleString()}원 (출고: ${fullOrder.outWarehouse || '본사창고'} ➔ 배송: ${fullOrder.inWarehouse || '차량'})`,
-                  user: currentUser?.name || fullOrder.manager || '시스템',
-                  targetId: String(id)
-                })
-              ]).catch(console.error);
-            }, 0);
-          } catch (err) { console.error(err); }
+            const itemsSummary = (fullOrder.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-';
+            logOperation({
+              category: isEdit ? '변경' : '전표등록',
+              subCategory: '수주',
+              type: isEdit ? '수정' : '등록',
+              title: `수주서 ${isEdit ? '수정' : '등록'} (${fullOrder.partner || '미지정'})`,
+              detail: `수주일자: ${fullOrder.date || '-'} | 품목: ${itemsSummary} | 합계: ${(fullOrder.totalPrice || 0).toLocaleString()}원 (출고: ${fullOrder.outWarehouse || '본사창고'} ➔ 배송: ${fullOrder.inWarehouse || '차량'})`,
+              user: currentUser?.name || fullOrder.manager || '시스템',
+              targetId: String(id)
+            }).catch(console.warn);
+            return true;
+          } catch (err) {
+            console.error('Error saving sales order:', err);
+            alert('수주 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+            return false;
+          }
         }} 
         onTransferToInvoice={(invData) => { setIsSalesOrderOpen(false); setSalesOrderSource(null); openSalesInvoice(invData); }}
         onOpenOrderList={(targetDate) => { setIsSalesOrderOpen(false); setSalesOrderSource(null); openOrderList('all', targetDate); }}
@@ -6221,16 +6248,17 @@ function App({ authSession }) {
         onDelete={handleDeleteQuotation}
         onSave={async (qData) => {
           try {
-            const companyId = currentUser?.companyId || 'default';
+            const companyId = currentUser?.companyId;
+            await ensureCompanyBundleScope(companyId, 'quotations');
             const id = qData.id || Date.now();
             const isEdit = quotations.some(q => String(q.id) === String(id));
-            const fullQuotation = { 
+            const fullQuotation = cleanForFirestore({ 
               ...qData, 
               id: Number(id), 
               companyId, 
               updatedAt: new Date().toISOString() 
-            };
-            const nextQuotations = (() => {
+            });
+            const nextQuotations = withoutSecrets(filterBundleListForCompany(companyId, 'quotations', (() => {
               const idx = quotations.findIndex(q => String(q.id) === String(id));
               if (idx >= 0) {
                 const updated = [...quotations];
@@ -6238,27 +6266,25 @@ function App({ authSession }) {
                 return updated;
               }
               return [...quotations, fullQuotation];
-            })();
+            })()));
+            await saveBundle(companyId, 'quotations', nextQuotations);
             setQuotations(nextQuotations);
 
-            setTimeout(() => {
-              Promise.all([
-                setDoc(doc(db, 'companies', companyId, 'quotations', String(id)), fullQuotation),
-                saveBundle(companyId, 'quotations', nextQuotations),
-                logOperation({
-                  category: '전표등록',
-                  subCategory: '견적서',
-                  type: isEdit ? '수정' : '등록',
-                  title: `견적서 ${isEdit ? '수정' : '등록'} (${fullQuotation.partner || '미지정'})`,
-                  detail: `${fullQuotation.itemsText || (fullQuotation.items && fullQuotation.items.map(it => it.name).join(', ')) || ''} / 합계: ${(fullQuotation.totalPrice || fullQuotation.totalAmount || 0).toLocaleString()}원`,
-                  targetId: String(fullQuotation.id),
-                  user: currentUser?.name || '시스템',
-                  date: fullQuotation.date
-                })
-              ]).catch(err => console.error('Error saving quotation:', err));
-            }, 0);
+            logOperation({
+              category: '전표등록',
+              subCategory: '견적서',
+              type: isEdit ? '수정' : '등록',
+              title: `견적서 ${isEdit ? '수정' : '등록'} (${fullQuotation.partner || '미지정'})`,
+              detail: `${fullQuotation.itemsText || (fullQuotation.items && fullQuotation.items.map(it => it.name).join(', ')) || ''} / 합계: ${(fullQuotation.totalPrice || fullQuotation.totalAmount || 0).toLocaleString()}원`,
+              targetId: String(fullQuotation.id),
+              user: currentUser?.name || '시스템',
+              date: fullQuotation.date
+            }).catch(console.warn);
+            return true;
           } catch (err) {
             console.error('Error saving quotation:', err);
+            alert('견적서 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+            return false;
           }
         }}
         onConvertToOrder={(orderData) => {
@@ -6307,37 +6333,39 @@ function App({ authSession }) {
           selectedDate={selectedDate}
           onSave={async (od) => {
             try {
-              const companyId = currentUser?.companyId || 'default';
+              const companyId = currentUser?.companyId;
+              await ensureCompanyBundleScope(companyId, 'salesOrders');
               const id = od.id || Date.now();
               const isEdit = Boolean(od.id && salesOrders.some(o => String(o.id) === String(od.id)));
-              const fullOrder = { ...od, id: Number(id), companyId, updatedAt: new Date().toISOString() };
+              const fullOrder = cleanForFirestore({ ...od, id: Number(id), companyId, updatedAt: new Date().toISOString() });
               const prevList = Array.isArray(salesOrders) ? salesOrders : [];
               const idx = prevList.findIndex(o => String(o.id) === String(id));
-              const nextSalesOrders = idx >= 0
+              const nextSalesOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', idx >= 0
                 ? prevList.map((item, i) => i === idx ? fullOrder : item)
-                : [fullOrder, ...prevList];
+                : [fullOrder, ...prevList]));
+
+              await saveBundle(companyId, 'salesOrders', nextSalesOrders);
 
               setSalesOrders(nextSalesOrders);
               setEditingOrder(null);
               setOrderingPartner(null);
 
-              setTimeout(() => {
-                const itemsSummary2 = (fullOrder.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-';
-                Promise.all([
-                  setDoc(doc(db, 'companies', companyId, 'salesOrders', String(id)), fullOrder),
-                  saveBundle(companyId, 'salesOrders', nextSalesOrders),
-                  logOperation({
-                    category: isEdit ? '변경' : '전표등록',
-                    subCategory: '수주',
-                    type: isEdit ? '수정' : '등록',
-                    title: `수주서 ${isEdit ? '수정' : '등록'} (${fullOrder.partner || '미지정'})`,
-                    detail: `수주일자: ${fullOrder.date || '-'} | 품목: ${itemsSummary2} | 합계: ${(fullOrder.totalPrice || 0).toLocaleString()}원 (출고: ${fullOrder.outWarehouse || '본사창고'} ➔ 배송: ${fullOrder.inWarehouse || '차량'})`,
-                    user: currentUser?.name || fullOrder.manager || '시스템',
-                    targetId: String(id)
-                  })
-                ]).catch(console.error);
-              }, 0);
-            } catch (err) { console.error(err); }
+              const itemsSummary2 = (fullOrder.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-';
+              logOperation({
+                category: isEdit ? '변경' : '전표등록',
+                subCategory: '수주',
+                type: isEdit ? '수정' : '등록',
+                title: `수주서 ${isEdit ? '수정' : '등록'} (${fullOrder.partner || '미지정'})`,
+                detail: `수주일자: ${fullOrder.date || '-'} | 품목: ${itemsSummary2} | 합계: ${(fullOrder.totalPrice || 0).toLocaleString()}원 (출고: ${fullOrder.outWarehouse || '본사창고'} ➔ 배송: ${fullOrder.inWarehouse || '차량'})`,
+                user: currentUser?.name || fullOrder.manager || '시스템',
+                targetId: String(id)
+              }).catch(console.warn);
+              return true;
+            } catch (err) {
+              console.error('Error saving sales order:', err);
+              alert('수주 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+              return false;
+            }
           }}
           onTransferToInvoice={(invData) => { setOrderingPartner(null); openSalesInvoice(invData); }}
           onOpenOrderList={(targetDate) => { setOrderingPartner(null); openOrderList('all', targetDate); }}
@@ -6377,15 +6405,17 @@ function App({ authSession }) {
         onOpenInventoryMismatch={openMismatchFromOrder}
         onUpdateOrder={async (id, updates) => {
           try {
-            // 1. 즉시 상태 갱신 (네트워크 대기 없이 즉각 반응)
-            const nextOrders = salesOrders.map(o => String(o.id) === String(id) ? { ...o, ...updates } : o);
-            setSalesOrders(nextOrders);
-
-            // 2. Firestore 및 캐시 백그라운드 저장
-            const companyId = currentUser?.companyId || 'default';
-            await setDoc(doc(db, 'companies', companyId, 'salesOrders', String(id)), updates, { merge: true });
+            const companyId = currentUser?.companyId;
+            await ensureCompanyBundleScope(companyId, 'salesOrders');
+            const nextOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', salesOrders.map(o => String(o.id) === String(id) ? { ...o, ...updates, updatedAt: new Date().toISOString() } : o)));
             await saveBundle(companyId, 'salesOrders', nextOrders);
-          } catch (err) { console.error(err); }
+            setSalesOrders(nextOrders);
+            return true;
+          } catch (err) {
+            console.error(err);
+            alert('수주 상태 업데이트 중 오류가 발생했습니다: ' + (err?.message || ''));
+            return false;
+          }
         }}
         inventory={inventory}
         onMoveStock={onMoveStock}
@@ -6553,10 +6583,19 @@ function App({ authSession }) {
           expenses={expenses}
           onSave={async (newExp) => {
             try {
-              const companyId = currentUser?.companyId || 'default';
-              const id = Date.now();
-              await setDoc(doc(db, 'companies', companyId, 'expenses', String(id)), { ...newExp, id, companyId });
-            } catch (err) { console.error(err); }
+              const companyId = currentUser?.companyId;
+              await ensureCompanyBundleScope(companyId, 'expenses');
+              const id = newExp.id || Date.now();
+              const fullExp = cleanForFirestore({ ...newExp, id, companyId, updatedAt: new Date().toISOString() });
+              const nextExpenses = withoutSecrets(filterBundleListForCompany(companyId, 'expenses', [...expenses.filter(e => String(e.id) !== String(id)), fullExp]));
+              await saveBundle(companyId, 'expenses', nextExpenses);
+              setExpenses(nextExpenses);
+              return true;
+            } catch (err) {
+              console.error(err);
+              alert('경비 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+              return false;
+            }
           }}
         />
       )}
@@ -6577,197 +6616,187 @@ function App({ authSession }) {
             URL.revokeObjectURL(url);
           }}
           onRestoreAll={async (data, skipConfirm = false, onProgress = null) => {
-            if (skipConfirm || window.confirm('모든 현재 데이터가 덮어씌워집니다. 계속하시겠습니까?')) {
-              try {
-                const companyId = currentUser?.companyId || 'default';
-                const root = (data && typeof data === 'object' && (data.data || data.backupData || data.erpData || data)) || {};
-                const restoreVer = Math.max(Math.floor(Date.now() / 1000), 1000);
-                
-                if (onProgress) {
-                  onProgress({
-                    percent: 5,
-                    currentStep: '복원 대상 데이터 검증 및 분석 중...',
-                    detail: '데이터 무결성 검증 및 컬렉션 수집'
-                  });
+            if (!skipConfirm && !window.confirm('모든 현재 데이터가 덮어씌워집니다. 계속하시겠습니까?')) {
+              return { success: false, cancelled: true };
+            }
+
+            try {
+              const companyId = currentUser?.companyId;
+              if (!companyId || companyId === 'default' || companyId === 'default_company') {
+                const msg = '유효한 회사 계정이 확인되지 않아 데이터를 복원할 수 없습니다.';
+                if (onProgress) onProgress({ percent: 0, currentStep: '복원 오류 발생', detail: msg, isError: true, isComplete: false });
+                alert(msg);
+                return { success: false, message: msg };
+              }
+
+              const root = (data && typeof data === 'object' && (data.data || data.backupData || data.erpData || data)) || {};
+
+              if (onProgress) {
+                onProgress({
+                  percent: 5,
+                  currentStep: '복원 대상 데이터 검증 및 분석 중...',
+                  detail: '데이터 무결성 검증 및 컬렉션 수집',
+                  isError: false,
+                  isComplete: false
+                });
+              }
+
+              const collections = [
+                { name: 'staffList', label: '직원 명부' },
+                { name: 'schedules', label: '일정 내역' },
+                { name: 'scheduleTypes', label: '일정 분류' },
+                { name: 'products', label: '품목 마스터' },
+                { name: 'categories', label: '품목 카테고리' },
+                { name: 'partners', label: '거래처 정보' },
+                { name: 'accounts', label: '금융/계좌' },
+                { name: 'purchaseInvoices', label: '매입/지급 전표' },
+                { name: 'purchaseOrders', label: '발주서' },
+                { name: 'salesInvoices', label: '매출/입금 전표' },
+                { name: 'salesOrders', label: '수주서' },
+                { name: 'quotations', label: '주문서/견적서' },
+                { name: 'warehouses', label: '창고/차량창고' },
+                { name: 'vehicles', label: '차량 정보' },
+                { name: 'vehicleLogs', label: '차량 운행일지' },
+                { name: 'inventoryAdjustments', label: '재고조정 내역' },
+                { name: 'inventoryTransferHistory', label: '재고이동 내역' },
+                { name: 'expenses', label: '경비지출 내역' },
+                { name: 'specialPrices', label: '거래처별 특별단가' },
+                { name: 'actionLogs', label: '최근 처리현황 로그' }
+              ];
+
+              const singleDocConfigs = [
+                { name: 'inventory', label: '재고 현황', setter: setInventory, alsoBundleKey: true },
+                { name: 'systemSettings', label: '시스템 설정', setter: setSystemSettings },
+                { name: 'favoriteMenus', label: '즐겨찾기 메뉴', setter: typeof setFavoriteMenus !== 'undefined' ? setFavoriteMenus : null },
+                { name: 'staffZones', label: '직원 구역', setter: typeof setStaffZones !== 'undefined' ? setStaffZones : null },
+                { name: 'staffJobTitles', label: '직원 직책', setter: typeof setStaffJobTitles !== 'undefined' ? setStaffJobTitles : null }
+              ];
+
+              let totalItemCount = 0;
+              collections.forEach(c => {
+                if (Array.isArray(root[c.name])) totalItemCount += root[c.name].length;
+              });
+              if (totalItemCount === 0) totalItemCount = 1;
+
+              const stateSetters = {
+                staffList: setStaffList,
+                schedules: setSchedules,
+                scheduleTypes: setScheduleTypes,
+                products: setProducts,
+                categories: setCategories,
+                partners: setPartners,
+                accounts: setAccounts,
+                purchaseInvoices: setPurchaseInvoices,
+                purchaseOrders: setPurchaseOrders,
+                salesInvoices: setSalesInvoices,
+                salesOrders: setSalesOrders,
+                quotations: setQuotations,
+                warehouses: setWarehouses,
+                vehicles: typeof setVehicles !== 'undefined' ? setVehicles : null,
+                vehicleLogs: typeof setVehicleLogs !== 'undefined' ? setVehicleLogs : null,
+                inventoryAdjustments: typeof setInventoryAdjustments !== 'undefined' ? setInventoryAdjustments : null,
+                inventoryTransferHistory: typeof setInventoryTransferHistory !== 'undefined' ? setInventoryTransferHistory : null,
+                expenses: setExpenses,
+                specialPrices: setSpecialPrices,
+                actionLogs: setActionLogs
+              };
+
+              let processedItemCount = 0;
+              const failedCollections = [];
+
+              for (let colIdx = 0; colIdx < collections.length; colIdx++) {
+                const col = collections[colIdx];
+                const rawItems = root[col.name];
+                if (!Array.isArray(rawItems) || rawItems.length === 0) continue;
+
+                // 1. 현재 회원사 ID로 강제 스탬핑 및 구 회사 접두사(rep_no1dmkr_ 등) 정리
+                let stampedItems = rawItems.map((item, idx) => {
+                  if (!item || typeof item !== 'object') return item;
+                  const clean = { ...item };
+                  delete clean._docId;
+                  if (String(companyId) !== 'no1dmkr' && typeof clean.id === 'string' && clean.id.startsWith('rep_no1dmkr_')) {
+                    clean.id = `${companyId}_restored_${idx}_${Date.now()}`;
+                  }
+                  clean.companyId = companyId;
+                  return clean;
+                });
+
+                // 직원명부 복원 시: 현재 로그인한 관리자 대표 카드를 보존 및 관리자 연결 상태로 병합
+                if (col.name === 'staffList' && currentUser) {
+                  const hasCurrent = stampedItems.some(s =>
+                    (currentUser.uid && (s.id === currentUser.uid || s.linkedUid === currentUser.uid)) ||
+                    (currentUser.email && (s.email === currentUser.email || s.linkedEmail === currentUser.email)) ||
+                    (currentUser.userId && s.userId === currentUser.userId)
+                  );
+                  if (!hasCurrent) {
+                    const repStaff = {
+                      id: currentUser.authUid || currentUser.uid || `${companyId}_admin`,
+                      userId: currentUser.userId || (currentUser.email ? currentUser.email.split('@')[0] : 'admin'),
+                      name: currentUser.name || '대표자',
+                      phone: currentUser.phone || '',
+                      email: currentUser.email || '',
+                      role: 'admin',
+                      jobTitle: '대표',
+                      department: '경영진',
+                      zone: '본사',
+                      warehouse: '기본 창고',
+                      isCompanyAdmin: true,
+                      isMasterAdmin: true,
+                      accountStatus: 'linked',
+                      linkedUid: currentUser.authUid || currentUser.uid || '',
+                      linkedEmail: currentUser.email || '',
+                      linkedAt: new Date().toISOString(),
+                      sequence: 1,
+                      permissions: { ALL: true, orders: true, loading: true, delivery: true, invoices: true, inventory: true, catalog: true, reports: true },
+                      companyId,
+                      createdAt: new Date().toISOString(),
+                      updatedAt: new Date().toISOString()
+                    };
+                    stampedItems = [repStaff, ...stampedItems];
+                  } else {
+                    stampedItems = stampedItems.map(s => {
+                      if ((currentUser.uid && (s.id === currentUser.uid || s.linkedUid === currentUser.uid)) ||
+                          (currentUser.email && (s.email === currentUser.email || s.linkedEmail === currentUser.email)) ||
+                          (currentUser.userId && s.userId === currentUser.userId)) {
+                        return {
+                          ...s,
+                          companyId,
+                          linkedUid: currentUser.authUid || currentUser.uid || s.linkedUid,
+                          linkedEmail: currentUser.email || s.linkedEmail,
+                          accountStatus: 'linked',
+                          isCompanyAdmin: true,
+                          isMasterAdmin: true
+                        };
+                      }
+                      return s;
+                    });
+                  }
                 }
 
-                const collections = [
-                  { name: 'staffList', label: '직원 명부' },
-                  { name: 'schedules', label: '일정 내역' },
-                  { name: 'scheduleTypes', label: '일정 분류' },
-                  { name: 'products', label: '품목 마스터' },
-                  { name: 'categories', label: '품목 카테고리' },
-                  { name: 'partners', label: '거래처 정보' },
-                  { name: 'accounts', label: '금융/계좌' },
-                  { name: 'purchaseInvoices', label: '매입/지급 전표' },
-                  { name: 'purchaseOrders', label: '발주서' },
-                  { name: 'salesInvoices', label: '매출/입금 전표' },
-                  { name: 'salesOrders', label: '수주서' },
-                  { name: 'quotations', label: '주문서/견적서' },
-                  { name: 'warehouses', label: '창고/차량창고' },
-                  { name: 'vehicles', label: '차량 정보' },
-                  { name: 'vehicleLogs', label: '차량 운행일지' },
-                  { name: 'inventoryAdjustments', label: '재고조정 내역' },
-                  { name: 'inventoryTransferHistory', label: '재고이동 내역' },
-                  { name: 'expenses', label: '경비지출 내역' },
-                  { name: 'specialPrices', label: '거래처별 특별단가' },
-                  { name: 'staffZones', label: '직원 구역' },
-                  { name: 'staffJobTitles', label: '직원 직책' },
-                  { name: 'actionLogs', label: '최근 처리현황 로그' }
-                ];
-
-                let totalItemCount = 0;
-                collections.forEach(c => {
-                  if (Array.isArray(root[c.name])) totalItemCount += root[c.name].length;
-                });
-                if (totalItemCount === 0) totalItemCount = 1;
-
-                let processedItemCount = 0;
-                const MASTER_DOC_COLLECTIONS = ['staffList', 'warehouses', 'categories', 'accounts'];
-
-                for (let colIdx = 0; colIdx < collections.length; colIdx++) {
-                  const col = collections[colIdx];
-                  const rawItems = root[col.name];
-                  if (!Array.isArray(rawItems) || rawItems.length === 0) continue;
-
-                  // 1. 현재 회원사 ID로 강제 스탬핑 (이전 백업 파일의 타 회원사 ID 격리 필터에 걸려 사라지는 문제 원천 방지)
-                  let stampedItems = rawItems.map(item => {
-                    if (!item || typeof item !== 'object') return item;
-                    const clean = { ...item };
-                    delete clean._docId;
-                    clean.companyId = companyId;
-                    return clean;
-                  });
-
-                  // 직원명부 복원 시: 현재 로그인한 관리자 대표 카드를 보존 및 관리자 연결 상태로 병합
-                  if (col.name === 'staffList' && currentUser) {
-                    const hasCurrent = stampedItems.some(s => 
-                      (currentUser.uid && (s.id === currentUser.uid || s.linkedUid === currentUser.uid)) ||
-                      (currentUser.email && (s.email === currentUser.email || s.linkedEmail === currentUser.email)) ||
-                      (currentUser.userId && s.userId === currentUser.userId)
-                    );
-                    if (!hasCurrent) {
-                      const repStaff = {
-                        id: currentUser.authUid || currentUser.uid || `${companyId}_admin`,
-                        userId: currentUser.userId || (currentUser.email ? currentUser.email.split('@')[0] : 'admin'),
-                        name: currentUser.name || '대표자',
-                        phone: currentUser.phone || '',
-                        email: currentUser.email || '',
-                        role: 'admin',
-                        jobTitle: '대표',
-                        department: '경영진',
-                        zone: '본사',
-                        warehouse: '기본 창고',
-                        isCompanyAdmin: true,
-                        isMasterAdmin: true,
-                        accountStatus: 'linked',
-                        linkedUid: currentUser.authUid || currentUser.uid || '',
-                        linkedEmail: currentUser.email || '',
-                        linkedAt: new Date().toISOString(),
-                        sequence: 1,
-                        permissions: { ALL: true, orders: true, loading: true, delivery: true, invoices: true, inventory: true, catalog: true, reports: true },
-                        companyId,
-                        createdAt: new Date().toISOString(),
-                        updatedAt: new Date().toISOString()
-                      };
-                      stampedItems = [repStaff, ...stampedItems];
-                    } else {
-                      stampedItems = stampedItems.map(s => {
-                        if ((currentUser.uid && (s.id === currentUser.uid || s.linkedUid === currentUser.uid)) ||
-                            (currentUser.email && (s.email === currentUser.email || s.linkedEmail === currentUser.email)) ||
-                            (currentUser.userId && s.userId === currentUser.userId)) {
-                          return {
-                            ...s,
-                            companyId,
-                            linkedUid: currentUser.authUid || currentUser.uid || s.linkedUid,
-                            linkedEmail: currentUser.email || s.linkedEmail,
-                            accountStatus: 'linked',
-                            isCompanyAdmin: true,
-                            isMasterAdmin: true
-                          };
-                        }
-                        return s;
+                // 2. 서버 청크 번들(saveBundle) 실제 완료 시까지 대기 (타임아웃 강제 중단 금지)
+                try {
+                  await saveBundle(companyId, col.name, stampedItems, {
+                    onProgress: ({ uploadedChunks, totalChunks, uploadedItems, totalItems }) => {
+                      if (!onProgress) return;
+                      const currentDone = processedItemCount + Math.min(uploadedItems, stampedItems.length);
+                      const pct = 5 + Math.round((currentDone / totalItemCount) * 82);
+                      onProgress({
+                        percent: Math.min(88, pct),
+                        currentStep: `[${col.label}] 서버 저장 중 (${uploadedChunks}/${totalChunks})...`,
+                        currentCount: currentDone,
+                        totalCount: totalItemCount,
+                        detail: `${col.label} 청크 ${uploadedChunks}/${totalChunks} (${uploadedItems.toLocaleString()} / ${totalItems.toLocaleString()}건) 저장 완료`
                       });
                     }
-                  }
+                  });
 
-                  // 2. 로컬 스토리지 및 로컬 번들 캐시에 즉시 동기 반영 (새로고침/재로그인 시 즉시 로드 보장)
-                  try {
-                    const serialized = JSON.stringify(stampedItems);
-                    if (serialized.length < 3000000) {
-                      localStorage.setItem(`${col.name}_${companyId}`, serialized);
-                      localStorage.setItem(`bundle_${col.name}_${companyId}`, serialized);
-                      localStorage.setItem(`${col.name}`, serialized);
-                    }
-                    localStorage.setItem(`bundle_ver_${col.name}_${companyId}`, String(restoreVer));
-                  } catch (lsErr) {
-                    console.warn(`[Restore] localStorage write warning for ${col.name}:`, lsErr);
-                  }
-                  try {
-                    setLocalBundle(companyId, col.name, stampedItems, restoreVer);
-                  } catch (e) {}
-
-                  // 해당 컬렉션의 React 상태 즉시 동기화
-                  const stateSetters = {
-                    staffList: setStaffList,
-                    schedules: setSchedules,
-                    scheduleTypes: setScheduleTypes,
-                    products: setProducts,
-                    categories: setCategories,
-                    partners: setPartners,
-                    accounts: setAccounts,
-                    purchaseInvoices: setPurchaseInvoices,
-                    purchaseOrders: setPurchaseOrders,
-                    salesInvoices: setSalesInvoices,
-                    salesOrders: setSalesOrders,
-                    quotations: setQuotations,
-                    warehouses: setWarehouses,
-                    vehicles: typeof setVehicles !== 'undefined' ? setVehicles : null,
-                    vehicleLogs: typeof setVehicleLogs !== 'undefined' ? setVehicleLogs : null,
-                    expenses: setExpenses,
-                    specialPrices: setSpecialPrices,
-                    staffZones: setStaffZones,
-                    staffJobTitles: setStaffJobTitles,
-                    actionLogs: setActionLogs
-                  };
+                  // 서버 저장 성공 후에만 React 상태 및 로컬 reconciled 플래그 반영
                   if (stateSetters[col.name]) {
                     stateSetters[col.name](stampedItems);
                   }
-
-                  // 3. 링커엑스 고성능 청크 번들(saveBundle)로 서버에 비동기 저장
                   try {
-                    await Promise.race([
-                      saveBundle(companyId, col.name, stampedItems),
-                      new Promise(r => setTimeout(r, 4000))
-                    ]);
-                  } catch (bundleErr) {
-                    console.warn(`[Restore] saveBundle warning for ${col.name}:`, bundleErr);
-                  }
-
-                  // 4. 소규모 마스터 참조 컬렉션(직원명부, 창고 등) 개별 문서 동기화 지원
-                  if (MASTER_DOC_COLLECTIONS.includes(col.name) && stampedItems.length <= 100) {
-                    try {
-                      const mBatch = writeBatch(db);
-                      stampedItems.forEach(item => {
-                        let docId = String(item.id || item._docId || Date.now() + Math.random());
-                        if (col.name === 'staffList' && item.userId) {
-                          docId = `${companyId}_${item.userId}`;
-                        }
-                        const cleanItem = { ...item };
-                        delete cleanItem._docId;
-                        mBatch.set(doc(db, 'companies', companyId, col.name, docId), {
-                          ...cleanItem,
-                          companyId
-                        });
-                      });
-                      await Promise.race([
-                        mBatch.commit(),
-                        new Promise(r => setTimeout(r, 4000))
-                      ]).catch(console.warn);
-                    } catch (mErr) {
-                      console.warn(`[Restore] Master doc sync warning for ${col.name}:`, mErr);
-                    }
-                  }
+                    localStorage.removeItem(`bundle_reconciled_${col.name}_${companyId}`);
+                  } catch (e) {}
 
                   processedItemCount += stampedItems.length;
 
@@ -6775,158 +6804,158 @@ function App({ authSession }) {
                     const pct = 5 + Math.round((processedItemCount / totalItemCount) * 82);
                     onProgress({
                       percent: Math.min(88, pct),
-                      currentStep: `[${col.label}] 데이터 복원 완료`,
+                      currentStep: `[${col.label}] 서버 복원 완료`,
                       currentCount: processedItemCount,
                       totalCount: totalItemCount,
-                      detail: `${col.label} (${stampedItems.length.toLocaleString()}건) 초고속 번들 복원 완료 (${processedItemCount.toLocaleString()} / ${totalItemCount.toLocaleString()}건)...`
+                      detail: `${col.label} (${stampedItems.length.toLocaleString()}건) 서버 저장 완료 (${processedItemCount.toLocaleString()} / ${totalItemCount.toLocaleString()}건)`
                     });
                   }
-
-                  await new Promise(r => setTimeout(r, 20));
+                } catch (bundleErr) {
+                  console.error(`[Restore] saveBundle failed for ${col.name}:`, bundleErr);
+                  failedCollections.push({
+                    name: col.name,
+                    label: col.label,
+                    count: stampedItems.length,
+                    error: bundleErr?.message || String(bundleErr)
+                  });
+                  if (onProgress) {
+                    const pct = 5 + Math.round((processedItemCount / totalItemCount) * 82);
+                    onProgress({
+                      percent: Math.min(88, pct),
+                      currentStep: `[${col.label}] 서버 저장 실패`,
+                      currentCount: processedItemCount,
+                      totalCount: totalItemCount,
+                      detail: `${col.label} 저장 오류: ${bundleErr?.message || bundleErr}`,
+                      isError: true
+                    });
+                  }
                 }
 
+                await new Promise(r => setTimeout(r, 10));
+              }
+
+              if (onProgress) {
+                onProgress({
+                  percent: 90,
+                  currentStep: '시스템 설정 및 재고 서버 저장 중...',
+                  currentCount: processedItemCount,
+                  totalCount: totalItemCount,
+                  detail: '단일 설정 문서(재고, 환경설정, 즐겨찾기, 구역/직책)를 서버에 저장 중...'
+                });
+              }
+
+              for (const sd of singleDocConfigs) {
+                if (root[sd.name] === undefined || root[sd.name] === null) continue;
+                const val = (root[sd.name] && typeof root[sd.name] === 'object' && root[sd.name].value !== undefined)
+                  ? root[sd.name].value
+                  : root[sd.name];
+                try {
+                  await setDoc(doc(db, 'companies', companyId, 'settings', sd.name), cleanForFirestore({ value: val, companyId }), { merge: true });
+                  if (sd.setter) sd.setter(val);
+                  try {
+                    localStorage.setItem(`${sd.name}_${companyId}`, JSON.stringify(val));
+                    if (sd.alsoBundleKey) {
+                      localStorage.setItem(`bundle_${sd.name}_${companyId}`, JSON.stringify(val));
+                    }
+                  } catch (e) {}
+                } catch (sdErr) {
+                  console.error(`[Restore] ${sd.name} cloud save failed:`, sdErr);
+                  failedCollections.push({
+                    name: sd.name,
+                    label: sd.label,
+                    count: 1,
+                    error: sdErr?.message || String(sdErr)
+                  });
+                }
+              }
+
+              if (root.companySettings || root.systemSettings?.company) {
+                const compInfo = root.companySettings || root.systemSettings?.company;
+                const serverCompPayload = cleanForFirestore({
+                  name: compInfo.name || compInfo.companyName || undefined,
+                  businessNo: compInfo.businessNo || compInfo.bizNum || undefined,
+                  ceo: compInfo.ceo || compInfo.representative || undefined,
+                  phone: compInfo.phone || compInfo.tel || compInfo.managerContact || undefined,
+                  address: compInfo.address || undefined,
+                  updatedAt: new Date().toISOString()
+                });
+                const localComp = {
+                  id: companyId,
+                  name: compInfo.name || compInfo.companyName,
+                  companyName: compInfo.name || compInfo.companyName,
+                  businessNo: compInfo.businessNo || compInfo.bizNum || '',
+                  bizNum: compInfo.businessNo || compInfo.bizNum || '',
+                  ceo: compInfo.ceo || compInfo.representative || '',
+                  phone: compInfo.phone || compInfo.tel || compInfo.managerContact || '',
+                  tel: compInfo.phone || compInfo.tel || compInfo.managerContact || '',
+                  email: compInfo.email || currentUser?.email || '',
+                  status: 'active'
+                };
+                try {
+                  if (Object.keys(serverCompPayload).length > 1) {
+                    await setDoc(doc(db, 'companies', companyId), serverCompPayload, { merge: true });
+                  }
+                  setCompanySettings(prev => ({ ...(prev || {}), ...localComp }));
+                  localStorage.setItem(`companySettings_${companyId}`, JSON.stringify(localComp));
+                } catch (compErr) {
+                  console.warn('[Restore] companySettings cloud save warning:', compErr);
+                }
+              }
+
+              // 재로그인 및 새로고침 시 세션과 캐시가 삭제되지 않도록 authCacheOwner와 currentUser 보존
+              if (currentUser) {
+                try {
+                  localStorage.setItem('currentUser', JSON.stringify(currentUser));
+                  localStorage.setItem('autoLogin', 'true');
+                  const permissions = Object.fromEntries(Object.entries(currentUser.permissions || {}).sort(([a],[b])=>a.localeCompare(b)));
+                  const owner = JSON.stringify([currentUser.authUid || currentUser.uid, currentUser.companyId, currentUser.authRole || currentUser.role, permissions]);
+                  localStorage.setItem('authCacheOwner', owner);
+                } catch (e) {}
+              }
+
+              if (failedCollections.length > 0) {
+                const failedSummary = failedCollections
+                  .map(f => `- ${f.label} (${f.count.toLocaleString()}건): ${f.error}`)
+                  .join('\n');
+                const failDetail = `${failedCollections.length}개 항목이 서버 저장에 실패했습니다. (성공: ${processedItemCount.toLocaleString()} / ${totalItemCount.toLocaleString()}건)`;
                 if (onProgress) {
                   onProgress({
-                    percent: 92,
-                    currentStep: '시스템 설정 및 재고 동기화 중...',
+                    percent: Math.min(95, Math.max(5, Math.round((processedItemCount / totalItemCount) * 95))),
+                    currentStep: '일부 데이터 서버 저장 실패',
                     currentCount: processedItemCount,
                     totalCount: totalItemCount,
-                    detail: '단일 설정 문서(재고, 환경설정, 즐겨찾기) 저장 중...'
+                    detail: failDetail,
+                    isComplete: false,
+                    isError: true,
+                    failedCollections
                   });
                 }
-
-                if (root.inventory) {
-                  const val = root.inventory.value || root.inventory;
-                  setInventory(val);
-                  try {
-                    localStorage.setItem(`inventory_${companyId}`, JSON.stringify(val));
-                    localStorage.setItem(`bundle_inventory_${companyId}`, JSON.stringify(val));
-                  } catch (e) {}
-                  try {
-                    await Promise.race([
-                      Promise.all([
-                        setDoc(doc(db, 'companies', companyId, 'settings', 'inventory'), { value: val, companyId }),
-                        setDoc(doc(db, 'companies', companyId, 'systemSettings', 'inventory'), { value: val, companyId })
-                      ]),
-                      new Promise(r => setTimeout(r, 2000))
-                    ]);
-                  } catch (invErr) {
-                    console.warn('[Restore] inventory cloud save warning:', invErr);
-                  }
-                }
-
-                if (root.systemSettings) {
-                  const val = root.systemSettings.value || root.systemSettings;
-                  setSystemSettings(val);
-                  try {
-                    localStorage.setItem(`systemSettings_${companyId}`, JSON.stringify(val));
-                  } catch (e) {}
-                  try {
-                    await Promise.race([
-                      setDoc(doc(db, 'companies', companyId, 'settings', 'systemSettings'), { value: val, companyId }),
-                      new Promise(r => setTimeout(r, 1500))
-                    ]);
-                  } catch (sysErr) {
-                    console.warn('[Restore] systemSettings cloud save warning:', sysErr);
-                  }
-                }
-
-                if (root.companySettings || root.systemSettings?.company) {
-                  const compInfo = root.companySettings || root.systemSettings?.company;
-                  const cleanComp = {
-                    id: companyId,
-                    name: compInfo.name || compInfo.companyName,
-                    companyName: compInfo.name || compInfo.companyName,
-                    businessNo: compInfo.businessNo || compInfo.bizNum || '',
-                    bizNum: compInfo.businessNo || compInfo.bizNum || '',
-                    ceo: compInfo.ceo || compInfo.representative || '',
-                    phone: compInfo.phone || compInfo.tel || compInfo.managerContact || '',
-                    tel: compInfo.phone || compInfo.tel || compInfo.managerContact || '',
-                    email: compInfo.email || currentUser?.email || '',
-                    status: 'active'
-                  };
-                  setCompanySettings(prev => ({ ...(prev || {}), ...cleanComp }));
-                  try {
-                    localStorage.setItem(`companySettings_${companyId}`, JSON.stringify(cleanComp));
-                    const devComps = JSON.parse(localStorage.getItem('dev_companies') || '[]');
-                    const idx = devComps.findIndex(c => c.id === companyId);
-                    if (idx >= 0) devComps[idx] = { ...devComps[idx], ...cleanComp };
-                    else devComps.push(cleanComp);
-                    localStorage.setItem('dev_companies', JSON.stringify(devComps));
-                    setDoc(doc(db, 'companies', companyId), cleanComp, { merge: true }).catch(() => {});
-                  } catch (e) {}
-                }
-
-                if (root.favoriteMenus) {
-                  const val = root.favoriteMenus.value || root.favoriteMenus;
-                  try {
-                    localStorage.setItem(`favoriteMenus_${companyId}`, JSON.stringify(val));
-                  } catch (e) {}
-                  try {
-                    await Promise.race([
-                      setDoc(doc(db, 'companies', companyId, 'settings', 'favoriteMenus'), { value: val, companyId }),
-                      new Promise(r => setTimeout(r, 1500))
-                    ]);
-                  } catch (favErr) {
-                    console.warn('[Restore] favoriteMenus cloud save warning:', favErr);
-                  }
-                }
-
-                // syncState에 restoreVer 및 isReset: false 업데이트
-                try {
-                  const nowIso = new Date().toISOString();
-                  const syncStateUpdates = {};
-                  collections.forEach(c => {
-                    if (root[c.name]) {
-                      syncStateUpdates[c.name] = {
-                        version: restoreVer,
-                        isReset: false,
-                        updatedAt: nowIso
-                      };
-                      try {
-                        localStorage.removeItem(`bundle_reconciled_${c.name}_${companyId}`);
-                      } catch (e) {}
-                    }
-                  });
-                  await Promise.race([
-                    setDoc(doc(db, 'companies', companyId, 'metadata', 'syncState'), syncStateUpdates, { merge: true }),
-                    new Promise(r => setTimeout(r, 2000))
-                  ]);
-                } catch (syncErr) {
-                  console.warn('[Restore] syncState update warning:', syncErr);
-                }
-
-                if (onProgress) {
-                  onProgress({
-                    percent: 100,
-                    currentStep: '데이터 복원 완료!',
-                    currentCount: totalItemCount,
-                    totalCount: totalItemCount,
-                    detail: '모든 데이터가 성공적으로 복원되었습니다. 시스템을 새로고침합니다.',
-                    isComplete: true
-                  });
-                }
-
-                // 재로그인 및 새로고침 시 세션과 캐시가 삭제되지 않도록 authCacheOwner와 currentUser 보존
-                if (currentUser) {
-                  try {
-                    localStorage.setItem('currentUser', JSON.stringify(currentUser));
-                    localStorage.setItem('autoLogin', 'true');
-                    const permissions = Object.fromEntries(Object.entries(currentUser.permissions || {}).sort(([a],[b])=>a.localeCompare(b)));
-                    const owner = JSON.stringify([currentUser.authUid || currentUser.uid, currentUser.companyId, currentUser.authRole || currentUser.role, permissions]);
-                    localStorage.setItem('authCacheOwner', owner);
-                  } catch (e) {}
-                }
-
-                alert('데이터가 성공적으로 복원되었습니다. 시스템을 새로고침합니다.');
-                await new Promise(r => setTimeout(r, 800));
-                setIsDataManagerOpen(false);
-                window.location.reload();
-              } catch (err) {
-                console.error('Restore all error:', err);
-                if (onProgress) onProgress({ percent: 0, currentStep: '복원 오류 발생', detail: err.message });
-                alert('데이터 복구 중 오류가 발생했습니다: ' + err.message);
+                alert(`일부 데이터를 서버에 저장하지 못해 복원이 완료되지 않았습니다.\n\n${failedSummary}\n\n새로고침 시 서버에 미저장된 항목은 유지되지 않으므로 네트워크·권한·데이터 형식을 확인해 주세요.`);
+                return { success: false, failedCollections, processedItemCount, totalItemCount };
               }
+
+              if (onProgress) {
+                onProgress({
+                  percent: 100,
+                  currentStep: '데이터 복원 완료!',
+                  currentCount: totalItemCount,
+                  totalCount: totalItemCount,
+                  detail: '모든 데이터가 서버와 로컬 캐시에 안전하게 저장되었습니다. 시스템을 새로고침합니다.',
+                  isComplete: true,
+                  isError: false
+                });
+              }
+
+              alert('데이터가 성공적으로 복원되었습니다. 시스템을 새로고침합니다.');
+              await new Promise(r => setTimeout(r, 800));
+              setIsDataManagerOpen(false);
+              window.location.reload();
+              return { success: true, processedItemCount, totalItemCount };
+            } catch (err) {
+              console.error('Restore all error:', err);
+              if (onProgress) onProgress({ percent: 0, currentStep: '복원 오류 발생', detail: err.message, isComplete: false, isError: true });
+              alert('데이터 복구 중 오류가 발생했습니다: ' + err.message);
+              return { success: false, message: err.message };
             }
           }}
           onDeleteAll={async (enteredPassword, onProgress = null) => {

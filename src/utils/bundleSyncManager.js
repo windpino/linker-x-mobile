@@ -137,6 +137,13 @@ export const deduplicatePartners = (list) => {
   return Array.from(nameMap.values());
 };
 
+const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+const getUtf8ByteLength = (str) => {
+  if (!str) return 0;
+  if (utf8Encoder) return utf8Encoder.encode(str).length;
+  return unescape(encodeURIComponent(str)).length;
+};
+
 /**
  * Filter bundle list strictly for the target companyId and deduplicate
  */
@@ -403,9 +410,9 @@ export const fetchBundle = async (companyId, colName) => {
  * Save whole list as bundle in a single write operation (Write count: 1 or chunks)
  * Automatically chunks datasets that exceed ~700KB (Firestore 1MB limit safe).
  */
-export const saveBundle = async (companyId, colName, list) => {
+export const saveBundle = async (companyId, colName, list, options = {}) => {
   if (!canWriteBundle(companyId,colName)) throw new Error('해당 번들 쓰기 권한이 없습니다.');
-  if (!companyId || companyId === 'default' || companyId === 'default_company' || !db) return;
+  if (!companyId || companyId === 'default' || companyId === 'default_company' || !db) return null;
   try {
     const targetId = String(companyId);
     const stamped = (Array.isArray(list) ? list : [])
@@ -440,14 +447,32 @@ export const saveBundle = async (companyId, colName, list) => {
     const nowIso = new Date().toISOString();
     const bundleDocRef = doc(db, 'companies', companyId, 'bundles', colName);
     const jsonStr = JSON.stringify(cleanList);
+    const jsonBytes = getUtf8ByteLength(jsonStr);
 
-    // If total payload exceeds 700KB, split into 500-item chunks to strictly respect Firestore 1MB doc limit
-    if (jsonStr.length > 700000) {
-      const CHUNK_SIZE = 500;
+    // 서버 tenantWrite(800KB UTF-8) 및 Firestore 1MiB 문서 한도를 안전하게 준수하기 위해 UTF-8 바이트 기준으로 청크 분할
+    const MAX_CHUNK_BYTES = 450000;
+    const MAX_ITEMS_PER_CHUNK = 500;
+    let chunkCount = 0;
+
+    if (jsonBytes > MAX_CHUNK_BYTES || cleanList.length > MAX_ITEMS_PER_CHUNK) {
       const chunks = [];
-      for (let i = 0; i < cleanList.length; i += CHUNK_SIZE) {
-        chunks.push(cleanList.slice(i, i + CHUNK_SIZE));
+      let currentChunk = [];
+      let currentChunkBytes = 2;
+      for (let i = 0; i < cleanList.length; i++) {
+        const item = cleanList[i];
+        const itemBytes = getUtf8ByteLength(JSON.stringify(item)) + 1;
+        if (currentChunk.length > 0 && (currentChunkBytes + itemBytes > MAX_CHUNK_BYTES || currentChunk.length >= MAX_ITEMS_PER_CHUNK)) {
+          chunks.push(currentChunk);
+          currentChunk = [];
+          currentChunkBytes = 2;
+        }
+        currentChunk.push(item);
+        currentChunkBytes += itemBytes;
       }
+      if (currentChunk.length > 0) {
+        chunks.push(currentChunk);
+      }
+      chunkCount = chunks.length;
 
       // Read existing chunkCount if any to prune surplus chunks
       let oldChunkCount = 0;
@@ -458,11 +483,28 @@ export const saveBundle = async (companyId, colName, list) => {
         }
       } catch (e) {}
 
-      // Write chunk documents in parallel
-      await Promise.all(chunks.map((chunkList, idx) => {
-        const chunkRef = doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${idx}`);
-        return setDoc(chunkRef, { list: chunkList, updatedAt: nowIso });
-      }));
+      // Write chunk documents in groups of 4 to prevent socket overload
+      let uploadedItems = 0;
+      for (let i = 0; i < chunks.length; i += 4) {
+        const group = chunks.slice(i, i + 4);
+        await Promise.all(group.map((chunkList, gIdx) => {
+          const chunkIdx = i + gIdx;
+          const chunkRef = doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${chunkIdx}`);
+          return setDoc(chunkRef, { list: chunkList, updatedAt: nowIso });
+        }));
+        uploadedItems += group.reduce((sum, c) => sum + c.length, 0);
+        if (typeof options?.onProgress === 'function') {
+          options.onProgress({
+            uploadedChunks: Math.min(chunks.length, i + group.length),
+            totalChunks: chunks.length,
+            uploadedItems,
+            totalItems: cleanList.length
+          });
+        }
+        if (i + 4 < chunks.length) {
+          await new Promise(r => setTimeout(r, 20));
+        }
+      }
 
       // Delete surplus chunks if new chunk count is smaller
       if (oldChunkCount > chunks.length) {
@@ -478,7 +520,7 @@ export const saveBundle = async (companyId, colName, list) => {
         isChunked: true,
         isReset: false,
         chunkCount: chunks.length,
-        chunkSize: CHUNK_SIZE,
+        chunkSize: MAX_ITEMS_PER_CHUNK,
         totalItems: cleanList.length,
         version: nextVer,
         updatedAt: nowIso
@@ -493,16 +535,31 @@ export const saveBundle = async (companyId, colName, list) => {
         version: nextVer,
         updatedAt: nowIso
       });
+      if (typeof options?.onProgress === 'function') {
+        options.onProgress({
+          uploadedChunks: 1,
+          totalChunks: 1,
+          uploadedItems: cleanList.length,
+          totalItems: cleanList.length
+        });
+      }
     }
 
     // 2. Update Live syncState Metadata
     const syncStateRef = doc(db, 'companies', companyId, 'metadata', 'syncState');
     await setDoc(syncStateRef, {
-      [colName]: { version: nextVer, updatedAt: nowIso }
+      [colName]: { version: nextVer, updatedAt: nowIso, isReset: false }
     }, { merge: true });
 
-    // 3. Update local cache
+    // 3. Update local cache (and await IndexedDB commit for large bundles before any page reload)
+    try {
+      localStorage.removeItem(`bundle_reconciled_${colName}_${companyId}`);
+    } catch (e) {}
     setLocalBundle(companyId, colName, cleanList, nextVer);
+    if (colName === 'salesInvoices' || jsonStr.length >= 3000000) {
+      await setIdbBundle(companyId, colName, cleanList);
+    }
+    return { version: nextVer, count: cleanList.length, chunkCount };
   } catch (err) {
     console.error(`[BundleSync] Error saving bundle ${colName}:`, err);
     throw err;
@@ -646,8 +703,13 @@ export const syncBundlesOnce = async (companyId, onBundleChange, targetCollectio
             onBundleChange(colName, localList);
           }
         } else {
-          const updatedList = await fetchBundle(companyId, colName);
-          if (onBundleChange) onBundleChange(colName, updatedList);
+          const idbList = (localVer >= serverVer && serverVer > 0) ? await getIdbBundle(companyId, colName) : null;
+          if (idbList && Array.isArray(idbList)) {
+            if (onBundleChange) onBundleChange(colName, idbList);
+          } else {
+            const updatedList = await fetchBundle(companyId, colName);
+            if (onBundleChange) onBundleChange(colName, updatedList);
+          }
         }
       }
     }

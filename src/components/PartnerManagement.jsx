@@ -10,9 +10,9 @@ import PartnerRegistration from './PartnerRegistration';
 import PartnerSettingsModal from './PartnerSettingsModal';
 import WindowModal from './WindowModal';
 import { matchesInitialSound } from '../utils/koreanUtils';
-import { db } from '../firebase';
-import { doc, deleteDoc, writeBatch } from 'firebase/firestore';
-import { saveBundle, deduplicatePartners } from '../utils/bundleSyncManager';
+import { saveBundle, deduplicatePartners, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
+import { hasProductWritePermission } from '../utils/productSaveUtils';
 import HelpTooltip from './common/HelpTooltip';
 import './Partner.css';
 
@@ -50,8 +50,16 @@ const PartnerManagement = ({
     }
   }, [partners, safePartners, currentUser?.companyId, setPartners]);
 
-  const hasWritePermission = () => {
-    return true;
+  const hasWritePermission = () =>
+    hasProductWritePermission(currentUser, currentUser?.companyId, canWriteBundle, 'partners');
+
+  const ensurePartnerWriteScope = async (companyId) => {
+    if (!companyId || companyId === 'default' || companyId === 'default_company') {
+      throw new Error('회사 정보를 확인할 수 없습니다. 다시 로그인해 주세요.');
+    }
+    if (!canWriteBundle(companyId, 'partners') && hasWritePermission()) {
+      await prepareSessionScope(currentUser);
+    }
   };
 
   const [isRegistrationOpen, setIsRegistrationOpen] = useState(false);
@@ -318,102 +326,78 @@ const PartnerManagement = ({
     newPartners.splice(actualTargetIdx, 0, movedItem);
 
     const withNewSequences = autoAssignSequences(newPartners);
-    setPartners(withoutSecrets(withNewSequences));
-    try {
-      const companyId = currentUser?.companyId || 'default';
-      localStorage.setItem(`partners_${companyId}`, JSON.stringify(withNewSequences));
-      localStorage.setItem(`bundle_partners_${companyId}`, JSON.stringify(withNewSequences));
-    } catch (e) {}
-    await savePartnerSequences(withNewSequences);
+    const saved = await savePartnerSequences(withNewSequences);
+    if (saved) setPartners(saved);
   };
 
-  const savePartnerSequences = async (updatedPartners, explicitSaveId = null) => {
+  const savePartnerSequences = async (updatedPartners, _explicitSaveId = null, options = {}) => {
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const cleanPartners = deduplicatePartners(updatedPartners);
-      const batch = writeBatch(db);
-      let hasChanges = false;
-
-      cleanPartners.forEach(p => {
-        const original = safePartners.find(orig => orig.id === p.id);
-        const isExplicitSave = explicitSaveId !== null && Number(p.id) === Number(explicitSaveId);
-
-        if (
-          isExplicitSave ||
-          !original ||
-          original.sequence !== p.sequence ||
-          original.sortOrder !== p.sortOrder ||
-          original.manager !== p.manager ||
-          original.hideOrderInfo !== p.hideOrderInfo
-        ) {
-          const docId = p.loginId ? `${companyId}_${p.loginId}` :
-                        p.email ? `${companyId}_${p.email}` :
-                        String(p.id);
-
-          const cleanPartner = { ...p };
-          delete cleanPartner._docId;
-
-          batch.set(doc(db, 'companies', companyId, 'partners', docId), withoutSecrets(cleanPartner));
-          hasChanges = true;
-        }
-      });
-
-      if (hasChanges) {
-        await batch.commit();
-      }
+      const companyId = currentUser?.companyId;
+      await ensurePartnerWriteScope(companyId);
+      const cleanPartners = withoutSecrets(
+        deduplicatePartners(filterBundleListForCompany(companyId, 'partners', updatedPartners))
+      );
 
       await saveBundle(companyId, 'partners', cleanPartners);
       localStorage.setItem(`partners_${companyId}`, JSON.stringify(cleanPartners));
       localStorage.setItem(`bundle_partners_${companyId}`, JSON.stringify(cleanPartners));
+      return cleanPartners;
     } catch (err) {
-      console.error('Error saving partner sequences to Firestore:', err);
+      console.error('Error saving partner bundle:', err);
+      if (options.throwOnError) throw err;
+      alert('거래처 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return null;
     }
   };
 
   const handleSavePartner = async (partnerData) => {
     if (!hasWritePermission()) {
       alert('마스터 데이터의 수정/삭제 권한이 없습니다.');
-      return;
+      return false;
     }
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const finalData = {
+      const companyId = currentUser?.companyId;
+      await ensurePartnerWriteScope(companyId);
+      const isEdit = Boolean(editingPartner);
+      const stableClientId = String(
+        editingPartner?.clientId ||
+        editingPartner?._docId ||
+        editingPartner?.id ||
+        partnerData.clientId ||
+        partnerData._docId ||
+        partnerData.id ||
+        Date.now()
+      );
+      const finalData = withoutSecrets({
         ...partnerData,
-        id: Number(partnerData.id || Date.now()),
+        id: editingPartner?.id ?? (partnerData.id || Number(stableClientId) || stableClientId),
+        clientId: stableClientId,
+        _docId: stableClientId,
         companyId,
         manager: partnerData.manager && partnerData.manager !== '-'
           ? partnerData.manager
           : (filterManager !== 'all' && filterManager !== '미지정' ? filterManager : (partnerData.manager || '-')),
         updatedAt: new Date().toISOString()
-      };
+      });
 
       const existingPartner = safePartners.find(p =>
         String(p.name || '').trim().toLowerCase() === String(finalData.name || '').trim().toLowerCase() &&
-        String(p.id) !== String(finalData.id)
+        String(p.id) !== String(finalData.id) &&
+        String(p.clientId || p._docId || p.id) !== stableClientId
       );
 
       if (existingPartner && !editingPartner) {
         const confirmOverwrite = confirm(
           `'${finalData.name}' 거래처는 이미 등록되어 있습니다.\n\n기존 거래처 정보를 업데이트하시겠습니까?`
         );
-        if (!confirmOverwrite) return;
+        if (!confirmOverwrite) return false;
         finalData.id = existingPartner.id;
+        finalData.clientId = String(existingPartner.clientId || existingPartner._docId || existingPartner.id);
+        finalData._docId = finalData.clientId;
       }
 
-      if (editingPartner) {
-        const oldDocId = editingPartner.loginId ? `${companyId}_${editingPartner.loginId}` :
-                         editingPartner.email ? `${companyId}_${editingPartner.email}` :
-                         String(editingPartner.id);
-        const newDocId = finalData.loginId ? `${companyId}_${finalData.loginId}` :
-                         finalData.email ? `${companyId}_${finalData.email}` :
-                         String(finalData.id);
-        if (oldDocId !== newDocId) {
-          await deleteDoc(doc(db, 'companies', companyId, 'partners', oldDocId));
-        }
-      }
-
-      let tempPartners = safePartners.some(p => p.id === finalData.id)
-        ? safePartners.map(p => p.id === finalData.id ? finalData : p)
+      let tempPartners = safePartners.some(p => String(p.clientId || p._docId || p.id) === String(finalData.clientId) || String(p.id) === String(finalData.id))
+        ? safePartners.map(p => (String(p.clientId || p._docId || p.id) === String(finalData.clientId) || String(p.id) === String(finalData.id)) ? finalData : p)
         : [...safePartners, finalData];
       tempPartners = deduplicatePartners(tempPartners);
       tempPartners = getSortedPartners(tempPartners, finalData.id);
@@ -433,26 +417,31 @@ const PartnerManagement = ({
         isSequenceValid ? partnerData.sequence : null
       );
 
-      setPartners(withoutSecrets(withNewSequences));
-      await savePartnerSequences(withNewSequences, finalData.id);
+      const cleanPartners = await savePartnerSequences(withNewSequences, finalData.clientId, { throwOnError: true });
+      setPartners(cleanPartners);
 
       if (logOperation) {
-        const isEdit = Boolean(editingPartner);
-        await logOperation({
-          category: isEdit ? '수정' : '등록',
-          subCategory: '거래처',
-          type: isEdit ? '수정' : '등록',
-          title: isEdit ? `거래처 수정 (${finalData.name})` : `거래처 등록 (${finalData.name})`,
-          detail: `거래처명: ${finalData.name} | 대표: ${finalData.ceo || '-'} | 담당자: ${finalData.manager || '-'} | 유형: ${finalData.type || '매출처'}`,
-          user: currentUser?.name || '시스템',
-          targetId: String(finalData.id)
-        });
+        try {
+          await logOperation({
+            category: isEdit ? '수정' : '등록',
+            subCategory: '거래처',
+            type: isEdit ? '수정' : '등록',
+            title: isEdit ? `거래처 수정 (${finalData.name})` : `거래처 등록 (${finalData.name})`,
+            detail: `거래처명: ${finalData.name} | 대표: ${finalData.ceo || '-'} | 담당자: ${finalData.manager || '-'} | 유형: ${finalData.type || '매출처'}`,
+            user: currentUser?.name || '시스템',
+            targetId: String(finalData.clientId || finalData.id)
+          });
+        } catch (logErr) {
+          console.warn('Partner save log warning:', logErr);
+        }
       }
 
       setIsRegistrationOpen(false);
+      return true;
     } catch (err) {
       console.error('Partner save error:', err);
-      alert('거래처 저장 중 오류가 발생했습니다: ' + err.message);
+      alert('거래처 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return false;
     }
   };
 
@@ -566,8 +555,8 @@ const PartnerManagement = ({
     newPartners.splice(actualTargetIdx, 0, movedItem);
 
     const withNewSequences = autoAssignSequences(newPartners);
-    setPartners(withoutSecrets(withNewSequences));
-    await savePartnerSequences(withNewSequences);
+    const saved = await savePartnerSequences(withNewSequences);
+    if (saved) setPartners(saved);
   }, [getFilteredPartners, getSortedPartners, autoAssignSequences, setPartners]);
 
   // 데스크탑/마우스 Drag & Drop 핸들러

@@ -8,7 +8,8 @@ import WindowModal from './WindowModal';
 import { exportToExcel } from '../utils/excelUtils';
 import { DateNavButton, DateInputWithArrows, addDays } from '../utils/dateNavigationUtils';
 import { db } from '../firebase';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc } from 'firebase/firestore';
+import { getDoc, setDoc } from '../auth/tenantFirestore';
 import './CashBook.css';
 import HelpTooltip from './common/HelpTooltip';
 

@@ -2,8 +2,6 @@ import { withoutSecrets } from '../auth/sanitize';
 import React, { useState, useEffect } from 'react';
 import { UserPlus, User, Lock, Phone, Building2, Check, Edit, Eye, EyeOff, Copy, Trash2, Plus, X, Calendar, Shield } from 'lucide-react';
 import WindowModal from './WindowModal';
-import { db } from '../firebase';
-import { doc, setDoc } from 'firebase/firestore';
 import { MENU_PERMISSIONS, MOBILE_CORE_MENUS, normalizeMenuPermissions, enrichMenuPermissions } from '../utils/menuPermissions';
 import {
   isRepresentativeTitle,
@@ -328,22 +326,19 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
       const resolvedJobTitle = isInitialRep
         ? (isRepTitle(formData.jobTitle) ? formData.jobTitle : '대표')
         : formData.jobTitle;
+      const resolvedAccountStatus = formData.linkedUid
+        ? 'linked'
+        : (formData.accountStatus === 'invited' || formData.invitationEmail ? 'invited' : (formData.accountStatus || 'unlinked'));
 
       if (isCloning) {
-        if (!formData.userId || !formData.userId.trim()) {
-          alert('아이디를 입력해주세요.');
-          return;
-        }
-        if (!formData.password || !formData.password.trim()) {
-          alert('비밀번호를 입력해주세요.');
-          return;
-        }
         const { _docId, ...cleanForm } = formData;
         const saved = await onSave(withoutSecrets({
           ...cleanForm, 
+          userId: String(formData.userId || '').trim(),
           jobTitle: resolvedJobTitle,
           role: isRepAdmin ? 'admin' : 'staff',
           authRole: isRepAdmin ? 'tenant_admin' : 'tenant_staff',
+          accountStatus: 'unlinked',
           isCompanyAdmin: isRepAdmin,
           isMasterAdmin: isRepAdmin,
           isRepresentative: false,
@@ -359,9 +354,11 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
       } else {
         const payload = {
           ...formData,
+          userId: String(formData.userId || '').trim(),
           jobTitle: resolvedJobTitle,
           role: isRepAdmin ? 'admin' : 'staff',
           authRole: isRepAdmin ? 'tenant_admin' : 'tenant_staff',
+          accountStatus: resolvedAccountStatus,
           isCompanyAdmin: isRepAdmin,
           isMasterAdmin: isRepAdmin,
           isRepresentative: isInitialRep,
@@ -415,6 +412,22 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
       </div>
 
       <form className="staff-reg-form" onSubmit={handleSubmit}>
+        <div
+          style={{
+            marginBottom: '12px',
+            padding: '10px 12px',
+            borderRadius: '8px',
+            background: '#eff6ff',
+            border: '1px solid #bfdbfe',
+            color: '#1e40af',
+            fontSize: '0.78rem',
+            lineHeight: 1.45,
+            fontWeight: 600
+          }}
+        >
+          로그인 아이디·패스워드 없이 성명만으로 직원 카드를 먼저 등록할 수 있습니다. 등록 후 [계정 초대] 또는 연결 요청 승인으로 인증된 이메일 계정을 나중에 연결하세요.
+        </div>
+
         {/* Basic Info */}
         <div className="form-row">
           <div className="staff-input-group" style={{ flex: '0 0 80px' }}>
@@ -424,14 +437,14 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
             </div>
           </div>
           <div className="staff-input-group" style={{ flex: 1 }}>
-            <label>아이디 {(!isEditing || isCloning) && <span className="required">*</span>}</label>
+            <label>아이디 <span style={{ color: '#64748b', fontWeight: 500, fontSize: '0.75rem' }}>(선택)</span></label>
             <div className="staff-input-wrapper">
               <User size={16} className="staff-input-icon" />
-              <input type="text" name="userId" value={formData.userId} onChange={handleChange} placeholder="로그인 아이디" className="staff-input" required={!isEditing || isCloning} autoComplete="off" />
+              <input type="text" name="userId" value={formData.userId} onChange={handleChange} placeholder="비워두면 미연결 카드 등록" className="staff-input" autoComplete="off" />
             </div>
           </div>
           <div className="staff-input-group">
-            <label>패스워드 {(!isEditing || isCloning) && <span className="required">*</span>}</label>
+            <label>패스워드 <span style={{ color: '#64748b', fontWeight: 500, fontSize: '0.75rem' }}>(선택)</span></label>
             <div className="staff-input-wrapper">
               <Lock size={16} className="staff-input-icon" />
               <input 
@@ -439,9 +452,8 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
                 name="password" 
                 value={formData.password} 
                 onChange={handleChange} 
-                placeholder={isEditing && !isCloning ? "변경 시 새 비밀번호 입력" : "로그인 비밀번호"} 
+                placeholder={isEditing && !isCloning ? "이메일 로그인 사용 시 불필요" : "비워두면 추후 이메일로 연결"} 
                 className="staff-input pr-10" 
-                required={!isEditing || isCloning} 
                 autoComplete="new-password"
               />
               <button 

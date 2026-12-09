@@ -2,8 +2,9 @@ import React from 'react';
 import { Calendar, Plus, Clock, User, CheckCircle2, Trash2, Edit3, Copy, MessageSquare, Send } from 'lucide-react';
 import WindowModal from './WindowModal';
 import './Schedule.css';
-import { db } from '../firebase';
-import { doc, setDoc } from 'firebase/firestore';
+import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
+import { withoutSecrets } from '../auth/sanitize';
 import { canUserViewSchedule, getScheduleScopeMeta } from '../utils/scheduleVisibility';
 
 const ScheduleList = ({ onClose, schedules = [], setSchedules, onAddSchedule, onCopy, onEdit, onDelete, currentUser, scheduleTypes = [] }) => {
@@ -54,15 +55,16 @@ const ScheduleList = ({ onClose, schedules = [], setSchedules, onAddSchedule, on
     const updatedComments = [...(sch.comments || []), newComment];
 
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const docRef = doc(db, 'companies', companyId, 'schedules', String(sch.id));
-      await setDoc(docRef, { comments: updatedComments }, { merge: true });
-      
-      setSchedules(prev => prev.map(s => String(s.id) === String(sch.id) ? { ...s, comments: updatedComments } : s));
+      const companyId = currentUser?.companyId;
+      if (!companyId || companyId === 'default') throw new Error('회사 정보를 확인할 수 없습니다.');
+      if (!canWriteBundle(companyId, 'schedules')) await prepareSessionScope(currentUser);
+      const nextSchedules = withoutSecrets(filterBundleListForCompany(companyId, 'schedules', schedules.map(s => String(s.id) === String(sch.id) ? { ...s, comments: updatedComments, updatedAt: new Date().toISOString() } : s)));
+      await saveBundle(companyId, 'schedules', nextSchedules);
+      setSchedules(nextSchedules);
       setCommentInputs(prev => ({ ...prev, [sch.id]: '' }));
     } catch (err) {
       console.error("Error adding comment in ScheduleList:", err);
-      alert('코멘트 등록에 실패했습니다.');
+      alert('코멘트 등록에 실패했습니다: ' + (err?.message || ''));
     }
   };
 
@@ -70,14 +72,15 @@ const ScheduleList = ({ onClose, schedules = [], setSchedules, onAddSchedule, on
     if (window.confirm('코멘트를 삭제하시겠습니까?')) {
       const updatedComments = (sch.comments || []).filter(c => c.id !== commentId);
       try {
-        const companyId = currentUser?.companyId || 'default';
-        const docRef = doc(db, 'companies', companyId, 'schedules', String(sch.id));
-        await setDoc(docRef, { comments: updatedComments }, { merge: true });
-        
-        setSchedules(prev => prev.map(s => String(s.id) === String(sch.id) ? { ...s, comments: updatedComments } : s));
+        const companyId = currentUser?.companyId;
+        if (!companyId || companyId === 'default') throw new Error('회사 정보를 확인할 수 없습니다.');
+        if (!canWriteBundle(companyId, 'schedules')) await prepareSessionScope(currentUser);
+        const nextSchedules = withoutSecrets(filterBundleListForCompany(companyId, 'schedules', schedules.map(s => String(s.id) === String(sch.id) ? { ...s, comments: updatedComments, updatedAt: new Date().toISOString() } : s)));
+        await saveBundle(companyId, 'schedules', nextSchedules);
+        setSchedules(nextSchedules);
       } catch (err) {
         console.error("Error deleting comment in ScheduleList:", err);
-        alert('코멘트 삭제에 실패했습니다.');
+        alert('코멘트 삭제에 실패했습니다: ' + (err?.message || ''));
       }
     }
   };

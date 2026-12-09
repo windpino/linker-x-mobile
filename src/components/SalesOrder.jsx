@@ -11,8 +11,6 @@ import {
   resolveUserOwnWarehouse,
   shouldTransferStockOnLoad
 } from '../utils/orderWarehouseUtils';
-import { db } from '../firebase';
-import { doc, setDoc } from 'firebase/firestore';
 import { saveBundle } from '../utils/bundleSyncManager';
 import { withoutSecrets } from '../auth/sanitize';
 import { resolvePartnerProductPrice, upsertPartnerSpecialPrices } from '../utils/specialPriceUtils';
@@ -314,12 +312,7 @@ const SalesOrder = ({
     } catch {}
 
     try {
-      await Promise.all([
-        saveBundle(companyId, 'specialPrices', nextList),
-        ...changedRecords.map(rec =>
-          setDoc(doc(db, 'companies', companyId, 'specialPrices', rec.id), withoutSecrets(rec))
-        )
-      ]);
+      await saveBundle(companyId, 'specialPrices', withoutSecrets(nextList));
     } catch (err) {
       console.error(`Error saving special price from ${sourceName}:`, err);
     }
@@ -329,7 +322,7 @@ const SalesOrder = ({
   const parsedTotalPrice = parsedItems.reduce((sum, item) => sum + item.total, 0);
 
   // 저장 핸들러
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!orderData.partner) {
       showToast('거래처가 입력되지 않았습니다.', 'error');
       setStep('partner');
@@ -344,32 +337,13 @@ const SalesOrder = ({
       return;
     }
 
-    // 특별단가 자동 저장 (백그라운드 지연 비동기 처리로 저장 응답속도 0초 유지)
-    if (orderData.partner) {
-      const partnerSnap = orderData.partner;
-      const itemsSnap = [...parsedItems];
-      setTimeout(() => {
-        const entries = itemsSnap
-          .map(item => {
-            const prod = products.find(p => p.id === item.productId || p.name === item.name);
-            return (prod && item.price !== undefined && item.price !== null)
-              ? { partner: partnerSnap, product: prod, newPrice: item.price }
-              : null;
-          })
-          .filter(Boolean);
-        if (entries.length > 0) {
-          void persistModifiedSpecialPrices(entries, '간편수주');
-        }
-      }, 50);
-    }
-
     const finalDate = orderData.date || todayStr;
     const finalManager = orderData.manager && orderData.manager !== '알 수 없음' && orderData.manager !== '-'
       ? orderData.manager 
       : (currentUser?.name || '미지정');
     const finalCreator = currentUser?.name || '사용자';
 
-    onSave({ 
+    const saved = onSave ? await onSave({ 
       ...orderData, 
       id: orderData.id || Date.now(),
       date: finalDate,
@@ -382,7 +356,25 @@ const SalesOrder = ({
       totalAmount: parsedTotalPrice,
       totalQty: parsedTotalQty,
       status: orderData.status || '대기'
-    });
+    }) : true;
+    if (saved === false) return;
+
+    // 특별단가 자동 저장 (수주 저장 성공 후 반영)
+    if (orderData.partner) {
+      const partnerSnap = orderData.partner;
+      const itemsSnap = [...parsedItems];
+      const entries = itemsSnap
+        .map(item => {
+          const prod = products.find(p => p.id === item.productId || p.name === item.name);
+          return (prod && item.price !== undefined && item.price !== null)
+            ? { partner: partnerSnap, product: prod, newPrice: item.price }
+            : null;
+        })
+        .filter(Boolean);
+      if (entries.length > 0) {
+        void persistModifiedSpecialPrices(entries, '간편수주');
+      }
+    }
     
     showToast('저장완료', 'success');
 

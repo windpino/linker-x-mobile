@@ -6,6 +6,8 @@ const WarehouseRegistration = ({ onClose, initialData, onSave, staffList = [] })
   const isEditing = !!initialData;
   const titleText = isEditing ? "창고 정보 수정" : "신규 창고 등록";
   
+  const [isSaving, setIsSaving] = useState(false);
+
   const [formData, setFormData] = useState({
     name: '',
     address: '',
@@ -47,12 +49,17 @@ const WarehouseRegistration = ({ onClose, initialData, onSave, staffList = [] })
     }));
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (onSave) {
-      onSave(formData);
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      const saved = onSave ? await onSave(formData) : true;
+      if (saved !== true) return;
+      alert(isEditing ? '창고 정보가 수정되었습니다.' : '신규 창고가 등록되었습니다.');
+    } finally {
+      setIsSaving(false);
     }
-    alert(isEditing ? '창고 정보가 수정되었습니다.' : '신규 창고가 등록되었습니다.');
   };
 
   return (
@@ -161,8 +168,8 @@ const WarehouseRegistration = ({ onClose, initialData, onSave, staffList = [] })
         </div>
 
         <div className="wh-reg-footer">
-          <button type="button" className="btn-outline" onClick={onClose}>취소</button>
-          <button type="submit" className="btn-primary"><FileText size={16} /> 저장하기</button>
+          <button type="button" className="btn-outline" onClick={onClose} disabled={isSaving}>취소</button>
+          <button type="submit" className="btn-primary" disabled={isSaving}><FileText size={16} /> {isSaving ? '저장 중...' : '저장하기'}</button>
         </div>
       </form>
     </WindowModal>

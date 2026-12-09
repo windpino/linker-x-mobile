@@ -568,7 +568,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
             isComplete: false
           });
 
-          await onRestoreAll(data, false, (prog) => {
+          const restoreRes = await onRestoreAll(data, false, (prog) => {
             setProgressState(prev => ({
               ...prev,
               isOpen: true,
@@ -578,6 +578,9 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
               ...prog
             }));
           });
+          if (restoreRes && restoreRes.success === false) {
+            setProgressState(prev => ({ ...prev, isOpen: false }));
+          }
         } catch (err) {
           setProgressState(prev => ({ ...prev, isOpen: false }));
           alert('올바른 데이터 파일이 아닙니다: ' + err.message);
@@ -1477,7 +1480,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
                     {Math.round(progressState.percent)}<span className="percent-sign">%</span>
                   </span>
                   <span className="gauge-status-label">
-                    {progressState.isComplete ? '완료' : '처리 중'}
+                    {progressState.isError ? '오류' : progressState.isComplete ? '완료' : '처리 중'}
                   </span>
                 </div>
               </div>

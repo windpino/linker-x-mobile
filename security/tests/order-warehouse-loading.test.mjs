@@ -114,7 +114,7 @@ test('6. Regression check: Mobile OrderList, SalesOrder, SalesInvoice and App im
   assert.match(mobileSalesOrder, /skipAutoTransfer/, 'Mobile SalesOrder passes skipAutoTransfer when own WH selected');
 
   assert.match(mobileSalesInvoice, /if \(isMainWarehouse\(initialWH,\s*warehouses\)\)/, 'Mobile SalesInvoice preserves explicit non-main editingInvoice.warehouse');
-  assert.match(mobileApp, /if \(!from \|\| !to \|\| String\(from\)\.trim\(\) === String\(to\)\.trim\(\)\) return;/, 'Mobile App guards from === to stock moves');
+  assert.match(mobileApp, /if \(!from \|\| !to \|\| String\(from\)\.trim\(\) === String\(to\)\.trim\(\)\) return(?:\s+false)?;/, 'Mobile App guards from === to stock moves');
   assert.match(mobileApp, /!invData\.skipAutoTransfer/, 'Mobile App honors skipAutoTransfer on invoice save');
 });
 

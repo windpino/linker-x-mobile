@@ -15,6 +15,7 @@ export function withoutSecrets(value) {
 export function clearLegacyCredentials(storage) {
   if (!storage) return;
   for (const key of [...Array(storage.length)].map((_, i) => storage.key(i))) {
+    if (!key || key.startsWith('firebase:')) continue;
     if (/password|saved.*pw|credential/i.test(key) || ['currentUser','savedAgency','autoLogin','autoLoginUser','autoLoginAgency'].includes(key)) storage.removeItem(key);
     else {
       const raw = storage.getItem(key);

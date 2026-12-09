@@ -481,7 +481,7 @@ function legacyPath(req){
  return parts;
 }
 function bundleBase(name){return name.replace(/_chunk_\d+$/,'');}
-const readableSettings=['systemSettings','staffZones','staffJobTitles','recentActivity','favoriteMenus','dashboardConfig','licenseData'];
+const readableSettings=['systemSettings','staffZones','staffJobTitles','recentActivity','favoriteMenus','dashboardConfig','licenseData','inventory','physicalInventory','cashBookData','receivablesConfig','payablesConfig'];
 function checkAccess(ctx,parts,write=false){
  const col=parts[2],key=parts[3];
  if(parts.length===2){if(write&&ctx.m.role!=='tenant_admin')throw new HttpsError('permission-denied','회사 관리자 권한이 필요합니다.');return;}
@@ -490,7 +490,18 @@ function checkAccess(ctx,parts,write=false){
   if(!(write?canWriteCollection(ctx.m,bundleBase(key)):canReadCollection(ctx.m,bundleBase(key))))throw new HttpsError('permission-denied','해당 번들 권한이 없습니다.');return;
  }
  if(col==='metadata'&&key==='syncState')return;
- if(col==='settings'&&readableSettings.includes(key)){if(write&&ctx.m.role!=='tenant_admin')throw new HttpsError('permission-denied','설정 변경 권한이 없습니다.');return;}
+ if(col==='settings'&&readableSettings.includes(key)){
+  if(['inventory','physicalInventory'].includes(key)){
+   if(!hasCapability(ctx.m,write?['inventory','invoices','orders','loading','delivery']:['inventory','invoices','orders','loading','delivery','reports']))throw new HttpsError('permission-denied','재고 설정 권한이 없습니다.');
+   return;
+  }
+  if(['cashBookData','receivablesConfig','payablesConfig'].includes(key)){
+   if(!hasCapability(ctx.m,['invoices','reports']))throw new HttpsError('permission-denied','회계 설정 권한이 없습니다.');
+   return;
+  }
+  if(write&&ctx.m.role!=='tenant_admin')throw new HttpsError('permission-denied','설정 변경 권한이 없습니다.');
+  return;
+ }
  if(['staffList','partners'].includes(col)&&(write?canWriteCollection(ctx.m,col):canReadCollection(ctx.m,col)))return;
  throw new HttpsError('permission-denied','이 경로는 서버 연결 경로에서 허용되지 않습니다.');
 }
@@ -1033,6 +1044,13 @@ export const connectStaffAccount = onCall(opts, async req => {
     }, { merge: true });
 
     // 2) 회사 소속(membership) 부여
+    const rawPerms = (req.data?.permissions && typeof req.data.permissions === 'object')
+      ? req.data.permissions
+      : (staffData.permissions || {});
+    const cleanPerms = {};
+    for (const key of ['orders','loading','delivery','invoices','inventory','catalog','reports']) {
+      if (rawPerms?.[key] === true) cleanPerms[key] = true;
+    }
     tx.set(memRef, {
       uid: applicantUid,
       email: applicantEmail,
@@ -1042,7 +1060,7 @@ export const connectStaffAccount = onCall(opts, async req => {
       userId: staffData.userId || staffId,
       role: 'tenant_staff',
       status: 'active',
-      permissions: staffData.permissions || {},
+      permissions: cleanPerms,
       approvedBy: account.uid,
       approvedAt: FieldValue.serverTimestamp()
     });

@@ -64,6 +64,7 @@ const PartnerRegistration = ({ onClose, initialData, onSave, staffList = [], war
   const isEditing = !!initialData;
   const titleText = isEditing ? "거래처 정보 수정" : "간편 거래처 등록";
 
+  const [isSaving, setIsSaving] = useState(false);
   const [showExtraDetails, setShowExtraDetails] = useState(false);
   
   const [formData, setFormData] = useState({
@@ -199,21 +200,27 @@ const PartnerRegistration = ({ onClose, initialData, onSave, staffList = [], war
     });
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSaving) return;
     if (!formData.name.trim()) {
       alert('거래처명을 입력해주세요.');
       return;
     }
 
     if (onSave) {
-      onSave(withoutSecrets({
-        ...formData,
-        creditLimit: Number(formData.creditLimit || 0),
-        receivables: Number(formData.receivables || 0),
-        receivableBase: Number(formData.receivableBase || 0),
-        grade: formData.grade || '1'
-      }));
+      setIsSaving(true);
+      try {
+        await onSave(withoutSecrets({
+          ...formData,
+          creditLimit: Number(formData.creditLimit || 0),
+          receivables: Number(formData.receivables || 0),
+          receivableBase: Number(formData.receivableBase || 0),
+          grade: formData.grade || '1'
+        }));
+      } finally {
+        setIsSaving(false);
+      }
     } else {
       onClose();
     }
@@ -563,6 +570,7 @@ const PartnerRegistration = ({ onClose, initialData, onSave, staffList = [], war
           <button
             type="button"
             onClick={onClose}
+            disabled={isSaving}
             style={{
               flex: '0 0 80px',
               padding: '12px',
@@ -579,6 +587,7 @@ const PartnerRegistration = ({ onClose, initialData, onSave, staffList = [], war
           </button>
           <button
             type="submit"
+            disabled={isSaving}
             style={{
               flex: 1,
               padding: '12px',
@@ -588,7 +597,8 @@ const PartnerRegistration = ({ onClose, initialData, onSave, staffList = [], war
               color: '#ffffff',
               fontSize: '0.95rem',
               fontWeight: 800,
-              cursor: 'pointer',
+              cursor: isSaving ? 'not-allowed' : 'pointer',
+              opacity: isSaving ? 0.7 : 1,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -596,7 +606,7 @@ const PartnerRegistration = ({ onClose, initialData, onSave, staffList = [], war
               boxShadow: '0 3px 10px rgba(37, 99, 235, 0.3)'
             }}
           >
-            <Save size={18} /> {isEditing ? "거래처 수정 완료" : "거래처 간편 저장"}
+            <Save size={18} /> {isSaving ? "저장 중..." : (isEditing ? "거래처 수정 완료" : "거래처 간편 저장")}
           </button>
         </div>
 

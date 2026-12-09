@@ -10,7 +10,7 @@ import {
   where
 } from 'firebase/firestore';
 import { db } from '../firebase.js';
-import { canReadCollection, canWriteCollection, publicBusiness } from '../../functions/tenantPolicy.js';
+import { canReadCollection, canWriteCollection, hasCapability, publicBusiness } from '../../functions/tenantPolicy.js';
 
 const SAFE_SETTINGS = new Set([
   'systemSettings',
@@ -19,7 +19,12 @@ const SAFE_SETTINGS = new Set([
   'recentActivity',
   'favoriteMenus',
   'dashboardConfig',
-  'licenseData'
+  'licenseData',
+  'inventory',
+  'physicalInventory',
+  'cashBookData',
+  'receivablesConfig',
+  'payablesConfig'
 ]);
 
 export function getFirestoreAdapter() {
@@ -485,7 +490,21 @@ export async function executeTenantFirestoreRead({ currentUser, companyId, path,
     } else if (col === 'metadata' && key === 'syncState') {
       // Active tenant members may read syncState metadata
     } else if (col === 'settings' && SAFE_SETTINGS.has(key)) {
-      // Active tenant members may read safe settings
+      if (
+        ['inventory', 'physicalInventory'].includes(key) &&
+        !hasCapability(membership, ['inventory', 'invoices', 'orders', 'loading', 'delivery', 'reports'])
+      ) {
+        const err = new Error('재고 설정 조회 권한이 없습니다.');
+        err.code = 'permission-denied';
+        throw err;
+      } else if (
+        ['cashBookData', 'receivablesConfig', 'payablesConfig'].includes(key) &&
+        !hasCapability(membership, ['invoices', 'reports'])
+      ) {
+        const err = new Error('회계 설정 조회 권한이 없습니다.');
+        err.code = 'permission-denied';
+        throw err;
+      }
     } else {
       const err = new Error('허용되지 않은 문서 경로입니다.');
       err.code = 'permission-denied';
@@ -575,7 +594,19 @@ export async function executeTenantFirestoreWrite({ currentUser, companyId, path
       throw err;
     }
   } else if (col === 'settings' && SAFE_SETTINGS.has(key)) {
-    if (['systemSettings', 'licenseData'].includes(key) && !isAdminMembership(membership)) {
+    if (['inventory', 'physicalInventory'].includes(key)) {
+      if (!hasCapability(membership, ['inventory', 'invoices', 'orders', 'loading', 'delivery'])) {
+        const err = new Error('재고 설정 변경 권한이 없습니다.');
+        err.code = 'permission-denied';
+        throw err;
+      }
+    } else if (['cashBookData', 'receivablesConfig', 'payablesConfig'].includes(key)) {
+      if (!hasCapability(membership, ['invoices', 'reports'])) {
+        const err = new Error('회계 설정 변경 권한이 없습니다.');
+        err.code = 'permission-denied';
+        throw err;
+      }
+    } else if (!isAdminMembership(membership)) {
       const err = new Error('설정 변경 권한이 없습니다.');
       err.code = 'permission-denied';
       throw err;

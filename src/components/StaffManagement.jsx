@@ -5,7 +5,7 @@ import WindowModal from './WindowModal';
 import StaffRegistration from './StaffRegistration';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
 import { db } from '../firebase';
-import { doc, collection, writeBatch } from 'firebase/firestore';
+import { doc, collection } from 'firebase/firestore';
 import { getDoc, getDocs, setDoc, deleteDoc } from '../auth/tenantFirestore';
 import { saveBundle, setLocalBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
 import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
@@ -23,7 +23,7 @@ import {
 } from '../utils/tenantAdminUtils';
 import './Staff.css';
 
-const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [], currentUser, setCurrentUser, staffZones, setStaffZones, staffJobTitles, setStaffJobTitles, logOperation }) => {
+const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [], setWarehouses, currentUser, setCurrentUser, staffZones, setStaffZones, staffJobTitles, setStaffJobTitles, logOperation }) => {
   const [draggedIndex, setDraggedIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
@@ -372,42 +372,33 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
         console.warn('Firestore staffList individual doc write warning:', staffDocErr);
       }
 
-      // 1-1. 창고 관리자 양방향 동기화 (창고 관련 오류가 발생해도 직원 저장이 중단되지 않도록 독립 처리)
-      if (warehouses && warehouses.length > 0) {
+      // 1-1. 창고 관리자 양방향 동기화 (테넌트 번들 경유 · 창고 오류가 직원 저장을 막지 않도록 독립 처리)
+      if (Array.isArray(warehouses) && warehouses.length > 0) {
         try {
-          const batch = writeBatch(db);
+          const nowIso = new Date().toISOString();
           let hasWarehouseUpdates = false;
-
-          if (staffData.warehouse) {
-            const warehouse = warehouses.find(w => w.name === staffData.warehouse);
-            if (warehouse) {
-              const whDocId = warehouse._docId || String(warehouse.id);
-              const whDocRef = doc(db, 'companies', companyId, 'warehouses', whDocId);
-              batch.set(whDocRef, withoutSecrets({ manager: staffData.name, updatedAt: new Date().toISOString() }), { merge: true });
-              hasWarehouseUpdates = true;
-            }
-
-            warehouses.forEach(w => {
-              const otherDocId = w._docId || String(w.id);
+          const nextWarehouses = warehouses.map(w => {
+            if (staffData.warehouse) {
+              if (w.name === staffData.warehouse && w.manager !== staffData.name) {
+                hasWarehouseUpdates = true;
+                return { ...w, manager: staffData.name, updatedAt: nowIso };
+              }
               if (w.name !== staffData.warehouse && w.manager === staffData.name) {
-                const oldWhDocRef = doc(db, 'companies', companyId, 'warehouses', otherDocId);
-                batch.set(oldWhDocRef, withoutSecrets({ manager: '', updatedAt: new Date().toISOString() }), { merge: true });
                 hasWarehouseUpdates = true;
+                return { ...w, manager: '', updatedAt: nowIso };
               }
-            });
-          } else {
-            warehouses.forEach(w => {
-              const otherDocId = w._docId || String(w.id);
-              if (w.manager === staffData.name) {
-                const oldWhDocRef = doc(db, 'companies', companyId, 'warehouses', otherDocId);
-                batch.set(oldWhDocRef, withoutSecrets({ manager: '', updatedAt: new Date().toISOString() }), { merge: true });
-                hasWarehouseUpdates = true;
-              }
-            });
-          }
+            } else if (w.manager === staffData.name) {
+              hasWarehouseUpdates = true;
+              return { ...w, manager: '', updatedAt: nowIso };
+            }
+            return w;
+          });
 
           if (hasWarehouseUpdates) {
-            await batch.commit();
+            const safeWarehouses = withoutSecrets(filterBundleListForCompany(companyId, 'warehouses', nextWarehouses));
+            await saveBundle(companyId, 'warehouses', safeWarehouses);
+            if (setWarehouses) setWarehouses(safeWarehouses);
+            localStorage.setItem(`warehouses_${companyId}`, JSON.stringify(safeWarehouses));
           }
         } catch (whErr) {
           console.warn('Warehouse manager sync warning:', whErr);
@@ -497,7 +488,8 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
       if (!isNewStaff && finalData.linkedUid && finalData.linkedUid !== currentUser?.authUid) {
         const wasAdmin = isCompanyAdminIdentity(editingStaff, companyInfo);
         const nowAdmin = isCompanyAdminIdentity(finalData, companyInfo);
-        if (wasAdmin !== nowAdmin) {
+        const permsChanged = JSON.stringify(editingStaff?.permissions || {}) !== JSON.stringify(finalData.permissions || {});
+        if (wasAdmin !== nowAdmin || permsChanged) {
           try {
             await callAuth('updateMembership', {
               companyId,
@@ -535,8 +527,10 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
           await callAuth('connectStaffAccount', {
             companyId,
             staffId: finalData.id || targetDocId,
+            docId: targetDocId,
             applicantUid: pendingLinkingApplicant.uid,
-            applicantEmail: pendingLinkingApplicant.applicantEmail
+            applicantEmail: pendingLinkingApplicant.applicantEmail,
+            permissions: finalData.permissions || {}
           });
           finalData.accountStatus = 'linked';
           finalData.linkedUid = pendingLinkingApplicant.uid;
@@ -602,20 +596,23 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
         }
       }
 
-      // 담당 창고가 있다면 창고 관리자 해제 (독립 try/catch)
-      if (staff?.name && warehouses && warehouses.length > 0) {
+      // 담당 창고가 있다면 창고 관리자 해제 (테넌트 번들 경유 · 독립 try/catch)
+      if (staff?.name && Array.isArray(warehouses) && warehouses.length > 0) {
         try {
-          const batch = writeBatch(db);
+          const nowIso = new Date().toISOString();
           let hasWhUpdates = false;
-          warehouses.forEach(w => {
+          const nextWarehouses = warehouses.map(w => {
             if (w.manager === staff.name) {
-              const whDocId = w._docId || String(w.id);
-              batch.set(doc(db, 'companies', companyId, 'warehouses', whDocId), withoutSecrets({ manager: '', updatedAt: new Date().toISOString() }), { merge: true });
               hasWhUpdates = true;
+              return { ...w, manager: '', updatedAt: nowIso };
             }
+            return w;
           });
           if (hasWhUpdates) {
-            await batch.commit();
+            const safeWarehouses = withoutSecrets(filterBundleListForCompany(companyId, 'warehouses', nextWarehouses));
+            await saveBundle(companyId, 'warehouses', safeWarehouses);
+            if (setWarehouses) setWarehouses(safeWarehouses);
+            localStorage.setItem(`warehouses_${companyId}`, JSON.stringify(safeWarehouses));
           }
         } catch (whDelErr) {
           console.warn('Warehouse manager clear warning:', whDelErr);
@@ -727,30 +724,18 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
     setDraggedIndex(null);
     setDragOverIndex(null);
 
-    // 1. 상태 즉시 업데이트
+    // 1. 테넌트 서버 번들 우선 저장 후 상태·로컬 동기화
     const companyId = currentUser?.companyId;
     if (!companyId) return;
-    if (setStaffList) setStaffList(withoutSecrets(reorderedList));
-
-    // 2. LocalStorage 및 번들 저장
-    await saveBundle(companyId, 'staffList', reorderedList);
-    localStorage.setItem(`staffList_${companyId}`, JSON.stringify(reorderedList));
-
-    // 3. Firestore writeBatch 업데이트
     try {
-      if (db) {
-        const batch = writeBatch(db);
-        reorderedList.forEach(item => {
-          const docId = item._docId || (item.userId ? `${companyId}_${item.userId}` : (item.id ? String(item.id) : null));
-          if (docId) {
-            const docRef = doc(db, 'companies', companyId, 'staffList', docId);
-            batch.set(docRef, withoutSecrets({ sequence: item.sequence, updatedAt: item.updatedAt }), { merge: true });
-          }
-        });
-        await batch.commit();
-      }
+      const safeReordered = withoutSecrets(filterBundleListForCompany(companyId, 'staffList', reorderedList));
+      await saveBundle(companyId, 'staffList', safeReordered);
+      if (setStaffList) setStaffList(safeReordered);
+      localStorage.setItem(`staffList_${companyId}`, JSON.stringify(safeReordered));
     } catch (err) {
-      console.warn('Firestore sequence batch update warning:', err);
+      console.error('Staff reorder save error:', err);
+      alert('직원 순서 변경 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return;
     }
 
     setSaveSuccessMsg(`순서 및 순번이 변경되었습니다. (${targetName} ➔ ${newIndex + 1}번)`);

@@ -8,8 +8,6 @@ import { matchesInitialSound, convertEnToKo } from '../utils/koreanUtils';
 import { getStaffWarehouse, isMainWarehouse } from '../utils/warehouseUtils';
 import './PurchaseInvoice.css';
 import './SalesManagementCommon.css';
-import { db } from '../firebase';
-import { doc, setDoc } from 'firebase/firestore';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 import { saveBundle } from '../utils/bundleSyncManager';
 import { withoutSecrets } from '../auth/sanitize';
@@ -616,12 +614,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     showSpecialPriceNotice(changedRecords);
 
     try {
-      await Promise.all([
-        saveBundle(companyId, 'specialPrices', nextList),
-        ...changedRecords.map(rec =>
-          setDoc(doc(db, 'companies', companyId, 'specialPrices', rec.id), withoutSecrets(rec))
-        )
-      ]);
+      await saveBundle(companyId, 'specialPrices', withoutSecrets(nextList));
     } catch (err) {
       console.error(`Error saving special price from ${sourceName}:`, err);
     }

@@ -220,7 +220,7 @@ const PurchaseOrder = ({ onClose, partners, products, onSave, onTransferToInvoic
   const parsedTotalQty = parsedItems.reduce((sum, item) => sum + item.qty, 0);
   const parsedTotalPrice = parsedItems.reduce((sum, item) => sum + item.total, 0);
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!orderData.partner) {
       alert('거래처가 입력되지 않았습니다.');
       return;
@@ -229,11 +229,12 @@ const PurchaseOrder = ({ onClose, partners, products, onSave, onTransferToInvoic
       alert('발주 품목을 입력해주세요.');
       return;
     }
-    onSave({ 
+    const saved = onSave ? await onSave({ 
       ...orderData, 
       id: orderData.id || Date.now(),
       items: parsedItems
-    });
+    }) : true;
+    if (saved === false) return;
     
     userChangedWarehouseRef.current = false;
     setOrderData(prev => ({

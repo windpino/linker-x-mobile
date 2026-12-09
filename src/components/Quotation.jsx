@@ -19,8 +19,8 @@ import PartnerSearchInput from './PartnerSearchInput';
 import HelpTooltip from './common/HelpTooltip';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
-import { db } from '../firebase';
-import { doc, setDoc } from 'firebase/firestore';
+import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { withoutSecrets } from '../auth/sanitize';
 import './PurchaseInvoice.css';
 import './SalesManagementCommon.css';
 import './Quotation.css';
@@ -384,19 +384,21 @@ const Quotation = ({
     };
 
     try {
-      await setDoc(doc(db, 'companies', companyId, 'specialPrices', spId), newSpecialPriceData);
+      const mergedList = withoutSecrets(
+        filterBundleListForCompany(
+          companyId,
+          'specialPrices',
+          [...(specialPrices || []).filter(sp => String(sp._docId || sp.id) !== spId), newSpecialPriceData]
+        )
+      );
+      await saveBundle(companyId, 'specialPrices', mergedList);
       if (typeof setSpecialPrices === 'function') {
-        setSpecialPrices(prev => [
-          ...(prev || []).filter(sp => String(sp._docId || sp.id) !== spId),
-          newSpecialPriceData
-        ]);
+        setSpecialPrices(mergedList);
       }
       try {
         const prefix = currentUser?.isStaff ? `_staff_${currentUser.userId}` : '';
-        const cached = JSON.parse(localStorage.getItem(`specialPrices${prefix}`)) || [];
-        const updatedCache = [...cached.filter(sp => String(sp._docId || sp.id) !== spId), newSpecialPriceData];
-        localStorage.setItem(`specialPrices${prefix}`, JSON.stringify(updatedCache));
-        localStorage.setItem(`specialPrices_${companyId}`, JSON.stringify(updatedCache));
+        localStorage.setItem(`specialPrices${prefix}`, JSON.stringify(mergedList));
+        localStorage.setItem(`specialPrices_${companyId}`, JSON.stringify(mergedList));
       } catch (cacheErr) {}
     } catch (err) {
       console.error(`Error saving special price from ${sourceName}:`, err);
@@ -404,7 +406,7 @@ const Quotation = ({
   };
 
   // 1. 견적서 저장 핸들러
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!quotationData.partner) {
       showToast('거래처가 입력되지 않았습니다.', 'error');
       return;
@@ -418,16 +420,6 @@ const Quotation = ({
       return;
     }
 
-    // 특별단가 자동 저장: 단가가 입력된 모든 품목에 대해 해당 거래처의 특별단가로 자동 저장
-    if (quotationData.partner) {
-      parsedItems.forEach(item => {
-        const prod = products.find(p => p.id === item.productId || p.name === item.name);
-        if (prod && item.price !== undefined && item.price !== null) {
-          autoSaveSpecialPrice(quotationData.partner, prod, item.price, '견적서');
-        }
-      });
-    }
-
     const payload = {
       ...quotationData,
       id: quotationData.id || Date.now(),
@@ -439,9 +431,19 @@ const Quotation = ({
       items: parsedItems
     };
 
-    if (onSave) {
-      onSave(payload);
+    const saved = onSave ? await onSave(payload) : true;
+    if (saved === false) return;
+
+    // 특별단가 자동 저장: 견적서 저장 완료 후 반영
+    if (quotationData.partner) {
+      parsedItems.forEach(item => {
+        const prod = products.find(p => p.id === item.productId || p.name === item.name);
+        if (prod && item.price !== undefined && item.price !== null) {
+          void autoSaveSpecialPrice(quotationData.partner, prod, item.price, '견적서');
+        }
+      });
     }
+
     showToast('견적서가 성공적으로 저장되었습니다.', 'success');
   };
 

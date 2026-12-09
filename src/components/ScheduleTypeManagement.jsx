@@ -3,6 +3,9 @@ import { Settings, Plus, Download, Printer } from 'lucide-react';
 import WindowModal from './WindowModal';
 import { db } from '../firebase';
 import { doc, setDoc, deleteDoc } from 'firebase/firestore';
+import { saveBundle } from '../utils/bundleSyncManager';
+import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
+import { withoutSecrets } from '../auth/sanitize';
 import { playMenuClickSound } from '../utils/audio';
 import './PurchaseInvoice.css';
 import './SalesManagementCommon.css';
@@ -67,23 +70,23 @@ const ScheduleTypeManagement = ({ onClose, scheduleTypes = [], onUpdateTypes, cu
     };
 
     try {
+      const nextTypes = [...(Array.isArray(scheduleTypes) ? scheduleTypes : []), newTypeObj];
       if (isMaster) {
         await setDoc(doc(db, 'master_schedule_types', trimmedName), newTypeObj);
       } else {
-        await setDoc(doc(db, 'companies', companyId, 'schedule_types', trimmedName), newTypeObj);
+        if (!companyId || companyId === 'default') throw new Error('회사 정보를 확인할 수 없습니다.');
+        if (!canWriteBundle(companyId, 'schedule_types')) await prepareSessionScope(currentUser);
+        await saveBundle(companyId, 'schedule_types', withoutSecrets(nextTypes));
       }
 
       if (onUpdateTypes) {
-        onUpdateTypes(prev => {
-          const next = Array.isArray(prev) ? [...prev, newTypeObj] : [newTypeObj];
-          return next;
-        });
+        onUpdateTypes(nextTypes);
       }
       setNewTypeName('');
       setNewTypeColor('#3b82f6');
     } catch (err) {
       console.error("Error adding schedule type:", err);
-      alert('일정 유형 추가에 실패했습니다.');
+      alert('일정 유형 추가에 실패했습니다: ' + (err?.message || ''));
     }
   };
 
@@ -103,18 +106,21 @@ const ScheduleTypeManagement = ({ onClose, scheduleTypes = [], onUpdateTypes, cu
     const companyId = currentUser?.companyId || 'default';
 
     try {
+      const nextTypes = (Array.isArray(scheduleTypes) ? scheduleTypes : []).filter(t => (typeof t === 'object' ? t.name : t) !== typeName);
       if (isMaster) {
         await deleteDoc(doc(db, 'master_schedule_types', typeName));
       } else {
-        await deleteDoc(doc(db, 'companies', companyId, 'schedule_types', typeName));
+        if (!companyId || companyId === 'default') throw new Error('회사 정보를 확인할 수 없습니다.');
+        if (!canWriteBundle(companyId, 'schedule_types')) await prepareSessionScope(currentUser);
+        await saveBundle(companyId, 'schedule_types', withoutSecrets(nextTypes));
       }
 
       if (onUpdateTypes) {
-        onUpdateTypes(prev => prev.filter(t => (typeof t === 'object' ? t.name : t) !== typeName));
+        onUpdateTypes(nextTypes);
       }
     } catch (err) {
       console.error("Error removing schedule type:", err);
-      alert('일정 유형 삭제에 실패했습니다.');
+      alert('일정 유형 삭제에 실패했습니다: ' + (err?.message || ''));
     }
   };
 

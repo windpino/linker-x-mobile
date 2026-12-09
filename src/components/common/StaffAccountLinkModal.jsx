@@ -96,8 +96,10 @@ export default function StaffAccountLinkModal({
       await callAuth('connectStaffAccount', {
         companyId: cid,
         staffId,
+        docId: staffObj._docId || staffId,
         applicantUid: req.uid,
-        applicantEmail: req.applicantEmail
+        applicantEmail: req.applicantEmail,
+        permissions: staffObj.permissions || {}
       });
       alert(`[${staffObj.name}] 직원 카드와 [${req.applicantEmail}] 계정이 성공적으로 연결되었습니다.`);
       if (onConnectSuccess) {

@@ -4,9 +4,8 @@ import WindowModal from './WindowModal';
 import BulkEditor from './BulkEditor';
 import * as XLSX from 'xlsx';
 import { exportToExcel } from '../utils/excelUtils';
-import { db } from '../firebase';
-import { doc, writeBatch } from 'firebase/firestore';
-import { saveBundle } from '../utils/bundleSyncManager';
+import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { withoutSecrets } from '../auth/sanitize';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 import './ExcelManager.css';
 
@@ -187,25 +186,16 @@ const InventoryTransferExcelManager = ({
 
     setIsLoading(true);
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const CHUNK_SIZE = 400;
-
-      for (let i = 0; i < previewTransfers.length; i += CHUNK_SIZE) {
-        const chunk = previewTransfers.slice(i, i + CHUNK_SIZE);
-        const batch = writeBatch(db);
-        chunk.forEach(t => {
-          batch.set(doc(db, 'companies', companyId, 'inventoryTransferHistory', String(t.id)), t);
-        });
-        await batch.commit();
+      const companyId = currentUser?.companyId;
+      if (!companyId || companyId === 'default' || companyId === 'default_company') {
+        throw new Error('회사 정보를 확인할 수 없습니다.');
       }
-
-      const nextTransfers = [...previewTransfers, ...inventoryTransferHistory];
+      const nextTransfers = withoutSecrets(
+        filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...previewTransfers, ...inventoryTransferHistory])
+      );
+      await saveBundle(companyId, 'inventoryTransferHistory', nextTransfers);
       setInventoryTransferHistory(nextTransfers);
-
-      try {
-        await saveBundle(companyId, 'inventoryTransferHistory', nextTransfers);
-        localStorage.setItem(`inventoryTransferHistory_${companyId}`, JSON.stringify(nextTransfers));
-      } catch (e) {}
+      localStorage.setItem(`inventoryTransferHistory_${companyId}`, JSON.stringify(nextTransfers));
 
       alert(`✅ 재고이동 내역 ${previewTransfers.length}건이 성공적으로 등록되었습니다.`);
       setStep('main');
@@ -259,27 +249,21 @@ const InventoryTransferExcelManager = ({
 
     setIsLoading(true);
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const CHUNK_SIZE = 400;
-
-      for (let i = 0; i < targetTransfers.length; i += CHUNK_SIZE) {
-        const chunk = targetTransfers.slice(i, i + CHUNK_SIZE);
-        const batch = writeBatch(db);
-        chunk.forEach(t => {
-          const docId = String(t.id || t._docId);
-          batch.delete(doc(db, 'companies', companyId, 'inventoryTransferHistory', docId));
-        });
-        await batch.commit();
+      const companyId = currentUser?.companyId;
+      if (!companyId || companyId === 'default' || companyId === 'default_company') {
+        throw new Error('회사 정보를 확인할 수 없습니다.');
       }
-
       const targetIdSet = new Set(targetTransfers.map(t => String(t.id || t._docId)));
-      const remaining = inventoryTransferHistory.filter(t => !targetIdSet.has(String(t.id || t._docId)));
+      const remaining = withoutSecrets(
+        filterBundleListForCompany(
+          companyId,
+          'inventoryTransferHistory',
+          inventoryTransferHistory.filter(t => !targetIdSet.has(String(t.id || t._docId)))
+        )
+      );
+      await saveBundle(companyId, 'inventoryTransferHistory', remaining);
       setInventoryTransferHistory(remaining);
-
-      try {
-        await saveBundle(companyId, 'inventoryTransferHistory', remaining);
-        localStorage.setItem(`inventoryTransferHistory_${companyId}`, JSON.stringify(remaining));
-      } catch (e) {}
+      localStorage.setItem(`inventoryTransferHistory_${companyId}`, JSON.stringify(remaining));
 
       alert(`✅ 재고이동 내역 ${targetTransfers.length}건이 성공적으로 삭제되었습니다.`);
     } catch (err) {
@@ -329,20 +313,14 @@ const InventoryTransferExcelManager = ({
         onSave={async (newData) => { 
           setIsLoading(true);
           try {
-            const companyId = currentUser?.companyId || 'default';
-            const batch = writeBatch(db);
-
-            newData.forEach(t => {
-              const docId = String(t.id);
-              batch.set(doc(db, 'companies', companyId, 'inventoryTransferHistory', docId), t, { merge: true });
-            });
-            await batch.commit();
-
-            setInventoryTransferHistory(newData);
-            try {
-              await saveBundle(companyId, 'inventoryTransferHistory', newData);
-              localStorage.setItem(`inventoryTransferHistory_${companyId}`, JSON.stringify(newData));
-            } catch (e) {}
+            const companyId = currentUser?.companyId;
+            if (!companyId || companyId === 'default' || companyId === 'default_company') {
+              throw new Error('회사 정보를 확인할 수 없습니다.');
+            }
+            const cleanData = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', newData));
+            await saveBundle(companyId, 'inventoryTransferHistory', cleanData);
+            setInventoryTransferHistory(cleanData);
+            localStorage.setItem(`inventoryTransferHistory_${companyId}`, JSON.stringify(cleanData));
 
             alert('✅ 재고이동 내역 일괄 수정사항이 성공적으로 저장되었습니다.');
             setIsBulkOpen(false);

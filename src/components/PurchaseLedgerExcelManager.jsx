@@ -4,9 +4,8 @@ import WindowModal from './WindowModal';
 import BulkEditor from './BulkEditor';
 import * as XLSX from 'xlsx';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
-import { db } from '../firebase';
-import { doc, writeBatch } from 'firebase/firestore';
-import { saveBundle } from '../utils/bundleSyncManager';
+import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { withoutSecrets } from '../auth/sanitize';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 import './ExcelManager.css';
 
@@ -78,26 +77,21 @@ const PurchaseLedgerExcelManager = ({ onClose, purchaseInvoices = [], setPurchas
 
     setIsLoading(true);
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const CHUNK_SIZE = 400;
-      for (let i = 0; i < targetInvoices.length; i += CHUNK_SIZE) {
-        const chunk = targetInvoices.slice(i, i + CHUNK_SIZE);
-        const batch = writeBatch(db);
-        chunk.forEach(inv => {
-          const docId = String(inv.id || inv._docId);
-          batch.delete(doc(db, 'companies', companyId, 'purchaseInvoices', docId));
-        });
-        await batch.commit();
+      const companyId = currentUser?.companyId;
+      if (!companyId || companyId === 'default' || companyId === 'default_company') {
+        throw new Error('회사 정보를 확인할 수 없습니다.');
       }
-
       const targetIdSet = new Set(targetInvoices.map(inv => String(inv.id || inv._docId)));
-      const remainingInvoices = purchaseInvoices.filter(inv => !targetIdSet.has(String(inv.id || inv._docId)));
+      const remainingInvoices = withoutSecrets(
+        filterBundleListForCompany(
+          companyId,
+          'purchaseInvoices',
+          purchaseInvoices.filter(inv => !targetIdSet.has(String(inv.id || inv._docId)))
+        )
+      );
+      await saveBundle(companyId, 'purchaseInvoices', remainingInvoices);
       setPurchaseInvoices(remainingInvoices);
-
-      try {
-        await saveBundle(companyId, 'purchaseInvoices', remainingInvoices);
-        localStorage.setItem(`purchaseInvoices_${companyId}`, JSON.stringify(remainingInvoices));
-      } catch (e) {}
+      localStorage.setItem(`purchaseInvoices_${companyId}`, JSON.stringify(remainingInvoices));
 
       alert(`[${periodText}] 매입처원장 데이터 ${targetInvoices.length}건이 성공적으로 삭제되었습니다.\n(남은 데이터: ${remainingInvoices.length}건, 최종재고 유지됨)`);
     } catch (err) {

@@ -3,19 +3,19 @@ import { CreditCard, Printer, Download, Search, Plus, Edit2, Trash2 } from 'luci
 import WindowModal from './WindowModal';
 import AccountRegistration from './AccountRegistration';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
-import { db } from '../firebase';
-import { doc, setDoc, deleteDoc, collection, getDocs } from 'firebase/firestore';
 import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
+import { hasProductWritePermission } from '../utils/productSaveUtils';
+import { withoutSecrets } from '../auth/sanitize';
 import HelpTooltip from './common/HelpTooltip';
 import './Account.css';
 
 const AccountManagement = ({ onClose, accounts = [], setAccounts, currentUser, logOperation }) => {
   const hasWritePermission = () => {
-    if (!currentUser) return true;
-    if (currentUser?.role === 'super_admin' || currentUser?.role === 'admin' || currentUser?.userId === 'admin') return true;
-    if (currentUser?.allowAllEditDelete === true || currentUser?.allowMasterEdit === true) return true;
+    if (!currentUser) return false;
+    if (hasProductWritePermission(currentUser, currentUser?.companyId, canWriteBundle, 'accounts')) return true;
     if (currentUser?.permissions?.['계좌관리'] || currentUser?.permissions?.['기초자료등록'] || currentUser?.permissions?.['입출금관리'] || currentUser?.permissions?.ALL) return true;
-    if (currentUser?.role !== 'viewer' && currentUser?.role !== 'guest') return true;
+    if (currentUser?.allowMasterEdit === true) return true;
     return false;
   };
 
@@ -23,59 +23,14 @@ const AccountManagement = ({ onClose, accounts = [], setAccounts, currentUser, l
   const [editingAccount, setEditingAccount] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Firestore 원격 데이터와 자동 동기화
-  useEffect(() => {
-    let isMounted = true;
-    const syncFirestoreAccounts = async () => {
-      try {
-        const companyId = currentUser?.companyId;
-        if (!companyId || !db || window.__isResettingData) return;
-        if (localStorage.getItem(`bundle_reconciled_accounts_${companyId}`) === 'true' && (!accounts || accounts.length === 0)) {
-          return;
-        }
-        const colRef = collection(db, 'companies', companyId, 'accounts');
-        const snap = await getDocs(colRef);
-        const safeAccounts = filterBundleListForCompany(companyId, 'accounts', Array.isArray(accounts) ? accounts : []);
-        if (!snap.empty && isMounted) {
-          const remoteList = filterBundleListForCompany(
-            companyId,
-            'accounts',
-            snap.docs.map(d => ({
-              ...d.data(),
-              _docId: d.id,
-              id: d.data().id ?? (isNaN(Number(d.id)) ? d.id : Number(d.id))
-            }))
-          );
-
-          const mergedMap = new Map();
-          safeAccounts.forEach(a => {
-            const key = String(a._docId || a.id || a.accountNumber);
-            mergedMap.set(key, a);
-          });
-          remoteList.forEach(a => {
-            const key = String(a._docId || a.id || a.accountNumber);
-            mergedMap.set(key, { ...(mergedMap.get(key) || {}), ...a, companyId });
-          });
-
-          const mergedList = filterBundleListForCompany(companyId, 'accounts', Array.from(mergedMap.values()));
-          if (mergedList.length !== safeAccounts.length) {
-            if (setAccounts) setAccounts(mergedList);
-            await saveBundle(companyId, 'accounts', mergedList).catch(console.warn);
-            try {
-              localStorage.setItem(`accounts_${companyId}`, JSON.stringify(mergedList));
-            } catch (e) {
-              console.warn('localStorage error in syncFirestoreAccounts:', e);
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('Auto sync accounts failed:', err);
-      }
-    };
-
-    syncFirestoreAccounts();
-    return () => { isMounted = false; };
-  }, [currentUser?.companyId]);
+  const ensureAccountWriteScope = async (companyId) => {
+    if (!companyId || companyId === 'default' || companyId === 'default_company') {
+      throw new Error('회사 정보를 확인할 수 없습니다.');
+    }
+    if (!canWriteBundle(companyId, 'accounts') && hasWritePermission()) {
+      await prepareSessionScope(currentUser);
+    }
+  };
 
   const handleAddAccount = () => {
     setEditingAccount(null);
@@ -94,10 +49,7 @@ const AccountManagement = ({ onClose, accounts = [], setAccounts, currentUser, l
     }
     try {
       const companyId = currentUser?.companyId;
-      if (!companyId) {
-        alert('회사 정보를 확인할 수 없습니다.');
-        return;
-      }
+      await ensureAccountWriteScope(companyId);
       const docId = editingAccount?._docId || (editingAccount?.id ? String(editingAccount.id) : String(Date.now()));
       const safeId = editingAccount?.id ?? (isNaN(Number(docId)) ? docId : Number(docId));
       
@@ -110,42 +62,43 @@ const AccountManagement = ({ onClose, accounts = [], setAccounts, currentUser, l
         updatedAt: new Date().toISOString()
       };
 
-      const safeAccounts = Array.isArray(accounts) ? accounts : [];
+      const safeAccounts = filterBundleListForCompany(companyId, 'accounts', Array.isArray(accounts) ? accounts : []);
       const isNew = !editingAccount && !safeAccounts.some(a => String(a._docId || a.id) === String(docId));
-      const nextAccounts = isNew
-        ? [...safeAccounts, finalData]
-        : safeAccounts.map(a => String(a._docId || a.id) === String(docId) ? { ...a, ...finalData } : a);
+      const nextAccounts = withoutSecrets(
+        filterBundleListForCompany(
+          companyId,
+          'accounts',
+          isNew
+            ? [...safeAccounts, finalData]
+            : safeAccounts.map(a => String(a._docId || a.id) === String(docId) ? { ...a, ...finalData } : a)
+        )
+      );
 
-      // 1. React 상태 즉시 반영 (화면에 바로 표시)
+      // 1. 테넌트 서버 번들 우선 영구 저장 후 상태·로컬 동기화
+      await saveBundle(companyId, 'accounts', nextAccounts);
       if (setAccounts) {
         setAccounts(nextAccounts);
       }
-
-      // 2. 번들 및 로컬스토리지 영구 저장
-      await saveBundle(companyId, 'accounts', nextAccounts).catch(err => {
-        console.warn('saveBundle accounts error:', err);
-      });
       try {
         localStorage.setItem(`accounts_${companyId}`, JSON.stringify(nextAccounts));
       } catch (e) {
         console.warn('localStorage accounts write error:', e);
       }
 
-      // 3. Firestore 원격 컬렉션 저장
-      if (db) {
-        await setDoc(doc(db, 'companies', companyId, 'accounts', String(docId)), finalData, { merge: true });
-      }
-
       if (logOperation) {
-        await logOperation({
-          category: isNew ? '등록' : '수정',
-          subCategory: '계좌',
-          type: isNew ? '등록' : '수정',
-          title: isNew ? `계좌 등록 (${finalData.accountAlias})` : `계좌 수정 (${finalData.accountAlias})`,
-          detail: `은행: ${finalData.bankName} | 계좌번호: ${finalData.accountNumber} | 별칭: ${finalData.accountAlias} | 예금주: ${finalData.depositor || '-'}`,
-          user: currentUser?.name || '시스템',
-          targetId: String(docId)
-        });
+        try {
+          await logOperation({
+            category: isNew ? '등록' : '수정',
+            subCategory: '계좌',
+            type: isNew ? '등록' : '수정',
+            title: isNew ? `계좌 등록 (${finalData.accountAlias})` : `계좌 수정 (${finalData.accountAlias})`,
+            detail: `은행: ${finalData.bankName} | 계좌번호: ${finalData.accountNumber} | 별칭: ${finalData.accountAlias} | 예금주: ${finalData.depositor || '-'}`,
+            user: currentUser?.name || '시스템',
+            targetId: String(docId)
+          });
+        } catch (logErr) {
+          console.warn('Account save log warning:', logErr);
+        }
       }
 
       setIsRegistrationOpen(false);
@@ -164,46 +117,43 @@ const AccountManagement = ({ onClose, accounts = [], setAccounts, currentUser, l
     if (!window.confirm('정말 이 계좌를 삭제하시겠습니까?')) return;
     try {
       const companyId = currentUser?.companyId;
-      if (!companyId) {
-        alert('회사 정보를 확인할 수 없습니다.');
-        return;
-      }
+      await ensureAccountWriteScope(companyId);
       const docId = typeof accountOrId === 'object' ? String(accountOrId._docId || accountOrId.id) : String(accountOrId);
-      const safeAccounts = Array.isArray(accounts) ? accounts : [];
+      const safeAccounts = filterBundleListForCompany(companyId, 'accounts', Array.isArray(accounts) ? accounts : []);
       const targetAccount = safeAccounts.find(a => String(a._docId || a.id) === String(docId));
 
-      const nextAccounts = safeAccounts.filter(a => String(a._docId || a.id) !== String(docId));
+      const nextAccounts = withoutSecrets(
+        filterBundleListForCompany(
+          companyId,
+          'accounts',
+          safeAccounts.filter(a => String(a._docId || a.id) !== String(docId))
+        )
+      );
 
-      // 1. React 상태 즉시 반영
+      await saveBundle(companyId, 'accounts', nextAccounts);
       if (setAccounts) {
         setAccounts(nextAccounts);
       }
-
-      // 2. 번들 및 로컬스토리지 반영
-      await saveBundle(companyId, 'accounts', nextAccounts).catch(err => {
-        console.warn('saveBundle accounts error:', err);
-      });
       try {
         localStorage.setItem(`accounts_${companyId}`, JSON.stringify(nextAccounts));
       } catch (e) {
         console.warn('localStorage accounts write error:', e);
       }
 
-      // 3. Firestore 원격 컬렉션 삭제
-      if (db) {
-        await deleteDoc(doc(db, 'companies', companyId, 'accounts', docId));
-      }
-
       if (logOperation) {
-        await logOperation({
-          category: '삭제',
-          subCategory: '계좌',
-          type: '삭제',
-          title: `계좌 삭제 (${targetAccount?.accountAlias || docId})`,
-          detail: `은행: ${targetAccount?.bankName || '-'} | 계좌번호: ${targetAccount?.accountNumber || '-'}`,
-          user: currentUser?.name || '시스템',
-          targetId: String(docId)
-        });
+        try {
+          await logOperation({
+            category: '삭제',
+            subCategory: '계좌',
+            type: '삭제',
+            title: `계좌 삭제 (${targetAccount?.accountAlias || docId})`,
+            detail: `은행: ${targetAccount?.bankName || '-'} | 계좌번호: ${targetAccount?.accountNumber || '-'}`,
+            user: currentUser?.name || '시스템',
+            targetId: String(docId)
+          });
+        } catch (logErr) {
+          console.warn('Account delete log warning:', logErr);
+        }
       }
     } catch (err) {
       console.error('Account delete error:', err);
