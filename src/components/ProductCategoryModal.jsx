@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, X, Trash2, Edit2, Check, ChevronRight, AlertCircle } from 'lucide-react';
 import WindowModal from './WindowModal';
-import { db } from '../firebase';
-import { doc, setDoc, writeBatch } from 'firebase/firestore';
+import { saveBundle, setLocalBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
+import { withoutSecrets } from '../auth/sanitize';
+import { hasProductWritePermission, persistCategoriesCollection } from '../utils/productSaveUtils';
 
 const ProductCategoryModal = ({ onClose, categories = [], setCategories, currentUser }) => {
   const [selectedLargeId, setSelectedLargeId] = useState(null);
@@ -28,10 +30,8 @@ const ProductCategoryModal = ({ onClose, categories = [], setCategories, current
   const mediumCategories = categories.filter(c => String(c.level) === '2' && String(c.parentId) === String(selectedLargeId));
   const smallCategories = categories.filter(c => String(c.level) === '3' && String(c.parentId) === String(selectedMediumId));
 
-  const hasWritePermission = () => {
-    if (currentUser?.role === 'super_admin' || currentUser?.role === 'admin' || currentUser?.userId === 'admin') return true;
-    return currentUser?.allowAllEditDelete === true;
-  };
+  const hasWritePermission = () =>
+    hasProductWritePermission(currentUser, currentUser?.companyId, canWriteBundle, 'categories');
 
   const handleAdd = async (level, parentId) => {
     if (!hasWritePermission()) {
@@ -40,7 +40,7 @@ const ProductCategoryModal = ({ onClose, categories = [], setCategories, current
     }
     if (!newCategoryName.trim()) return;
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
       const nextId = categories.length > 0 ? Math.max(...categories.map(c => Number(c.id) || 0)) + 1 : 1;
       const newCat = { 
         id: nextId, 
@@ -50,11 +50,26 @@ const ProductCategoryModal = ({ onClose, categories = [], setCategories, current
         companyId,
         updatedAt: new Date().toISOString()
       };
-      await setDoc(doc(db, 'companies', companyId, 'categories', String(nextId)), newCat);
+      const nextCategories = [...(categories || []), newCat];
+      const persistRes = await persistCategoriesCollection({
+        companyId,
+        nextCategories,
+        setCategories,
+        currentUser,
+        saveBundleFn: saveBundle,
+        setLocalBundleFn: setLocalBundle,
+        canWriteBundleFn: canWriteBundle,
+        prepareSessionScopeFn: prepareSessionScope,
+        filterFn: filterBundleListForCompany,
+        sanitizer: withoutSecrets
+      });
       setNewCategoryName('');
+      if (!persistRes.syncedRemotely) {
+        alert('현재 화면에는 반영되었으나 서버 동기화에 실패했습니다: ' + (persistRes.syncError?.message || '연결을 확인해 주세요.'));
+      }
     } catch (err) {
       console.error('Add category error:', err);
-      alert('카테고리 추가 중 오류가 발생했습니다.');
+      alert('카테고리 추가 중 오류가 발생했습니다: ' + (err?.message || ''));
     }
   };
 
@@ -66,14 +81,13 @@ const ProductCategoryModal = ({ onClose, categories = [], setCategories, current
       return;
     }
     const targetId = String(id);
-    console.log('handleDelete triggered for ID:', targetId);
     setDeleteConfirmId(targetId);
   };
 
   const executeDelete = async () => {
     if (!deleteConfirmId) return;
     const targetId = deleteConfirmId;
-    const companyId = currentUser?.companyId || 'default';
+    const companyId = currentUser?.companyId;
     
     const getDescendants = (pid, all) => {
       let ids = [];
@@ -86,18 +100,28 @@ const ProductCategoryModal = ({ onClose, categories = [], setCategories, current
     };
 
     const idsToDelete = new Set([targetId, ...getDescendants(targetId, categories)]);
-    console.log('Executing Delete for IDs in Firestore:', Array.from(idsToDelete));
     
     try {
-      const batch = writeBatch(db);
-      idsToDelete.forEach(id => {
-        batch.delete(doc(db, 'companies', companyId, 'categories', String(id)));
+      const nextCategories = (categories || []).filter(c => !idsToDelete.has(String(c.id)));
+      const persistRes = await persistCategoriesCollection({
+        companyId,
+        nextCategories,
+        setCategories,
+        currentUser,
+        saveBundleFn: saveBundle,
+        setLocalBundleFn: setLocalBundle,
+        canWriteBundleFn: canWriteBundle,
+        prepareSessionScopeFn: prepareSessionScope,
+        filterFn: filterBundleListForCompany,
+        sanitizer: withoutSecrets
       });
-      await batch.commit();
       setDeleteConfirmId(null);
+      if (!persistRes.syncedRemotely) {
+        alert('현재 목록에서는 삭제되었으나 서버 동기화에 실패했습니다: ' + (persistRes.syncError?.message || '연결을 확인해 주세요.'));
+      }
     } catch (err) {
       console.error('Delete category error:', err);
-      alert('카테고리 삭제 중 오류가 발생했습니다.');
+      alert('카테고리 삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
     }
   };
 
@@ -106,20 +130,29 @@ const ProductCategoryModal = ({ onClose, categories = [], setCategories, current
       alert('마스터 데이터의 수정/삭제 권한이 없습니다.');
       return;
     }
-    console.log('handleClearAll called');
     if (window.confirm('정말 모든 카테고리를 삭제하시겠습니까?')) {
       try {
-        const companyId = currentUser?.companyId || 'default';
-        const batch = writeBatch(db);
-        categories.forEach(c => {
-          batch.delete(doc(db, 'companies', companyId, 'categories', String(c.id)));
+        const companyId = currentUser?.companyId;
+        const persistRes = await persistCategoriesCollection({
+          companyId,
+          nextCategories: [],
+          setCategories,
+          currentUser,
+          saveBundleFn: saveBundle,
+          setLocalBundleFn: setLocalBundle,
+          canWriteBundleFn: canWriteBundle,
+          prepareSessionScopeFn: prepareSessionScope,
+          filterFn: filterBundleListForCompany,
+          sanitizer: withoutSecrets
         });
-        await batch.commit();
         setSelectedLargeId(null);
         setSelectedMediumId(null);
+        if (!persistRes.syncedRemotely) {
+          alert('현재 목록에서는 삭제되었으나 서버 동기화에 실패했습니다: ' + (persistRes.syncError?.message || '연결을 확인해 주세요.'));
+        }
       } catch (err) {
         console.error('Clear all categories error:', err);
-        alert('카테고리 전체 삭제 중 오류가 발생했습니다.');
+        alert('카테고리 전체 삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
       }
     }
   };
@@ -136,20 +169,32 @@ const ProductCategoryModal = ({ onClose, categories = [], setCategories, current
   const saveEdit = async () => {
     if (!editingName.trim()) return;
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const targetCat = categories.find(c => String(c.id) === String(editingId));
-      if (targetCat) {
-        const updatedCat = { 
-          ...targetCat, 
-          name: editingName.trim(), 
-          updatedAt: new Date().toISOString() 
-        };
-        await setDoc(doc(db, 'companies', companyId, 'categories', String(editingId)), updatedCat);
-      }
+      const companyId = currentUser?.companyId;
+      const nowIso = new Date().toISOString();
+      const nextCategories = (categories || []).map(c =>
+        String(c.id) === String(editingId)
+          ? { ...c, name: editingName.trim(), companyId, updatedAt: nowIso }
+          : c
+      );
+      const persistRes = await persistCategoriesCollection({
+        companyId,
+        nextCategories,
+        setCategories,
+        currentUser,
+        saveBundleFn: saveBundle,
+        setLocalBundleFn: setLocalBundle,
+        canWriteBundleFn: canWriteBundle,
+        prepareSessionScopeFn: prepareSessionScope,
+        filterFn: filterBundleListForCompany,
+        sanitizer: withoutSecrets
+      });
       setEditingId(null);
+      if (!persistRes.syncedRemotely) {
+        alert('현재 화면에는 반영되었으나 서버 동기화에 실패했습니다: ' + (persistRes.syncError?.message || '연결을 확인해 주세요.'));
+      }
     } catch (err) {
       console.error('Edit category error:', err);
-      alert('카테고리 수정 중 오류가 발생했습니다.');
+      alert('카테고리 수정 중 오류가 발생했습니다: ' + (err?.message || ''));
     }
   };
 

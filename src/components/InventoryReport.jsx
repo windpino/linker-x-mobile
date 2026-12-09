@@ -5,8 +5,11 @@ import { exportToExcel } from '../utils/excelUtils';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import ProductCategoryModal from './ProductCategoryModal';
 import { db } from '../firebase';
-import { doc, writeBatch, setDoc } from 'firebase/firestore';
-import { saveBundle } from '../utils/bundleSyncManager';
+import { doc, setDoc } from 'firebase/firestore';
+import { saveBundle, setLocalBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
+import { withoutSecrets } from '../auth/sanitize';
+import { persistProductsCollection } from '../utils/productSaveUtils';
 import { getProductWarehouseInitialStock, getProductTotalInitialStock } from '../utils/productStockUtils';
 import { BatchWarehouseInitialStockModal } from './WarehouseInitialStockModal';
 import { formatMonthDay } from '../utils/dateNavigationUtils';
@@ -134,8 +137,7 @@ const InventoryReport = ({
 
     setIsSavingStocks(true);
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const batch = writeBatch(db);
+      const companyId = currentUser?.companyId;
       const updatedMap = new Map();
 
       productIds.forEach(id => {
@@ -158,31 +160,42 @@ const InventoryReport = ({
 
         const totalInitial = Object.values(currentWhStock).reduce((sum, v) => sum + (Number(v) || 0), 0);
 
-        const updatedProd = {
+        const updatedProd = withoutSecrets({
           ...prod,
           warehouseInitialStock: currentWhStock,
           initialStock: totalInitial,
           companyId,
           updatedAt: new Date().toISOString()
-        };
+        });
 
         updatedMap.set(String(id), updatedProd);
-        batch.set(doc(db, 'companies', companyId, 'products', String(id)), updatedProd, { merge: true });
       });
 
-      await batch.commit();
-
       const nextProducts = products.map(p => updatedMap.get(String(p.id)) || p);
-      if (setProducts) setProducts(nextProducts);
-      await saveBundle(companyId, 'products', nextProducts);
+      const persistRes = await persistProductsCollection({
+        companyId,
+        nextProducts,
+        setProducts,
+        currentUser,
+        saveBundleFn: saveBundle,
+        setLocalBundleFn: setLocalBundle,
+        canWriteBundleFn: canWriteBundle,
+        prepareSessionScopeFn: prepareSessionScope,
+        filterFn: filterBundleListForCompany,
+        sanitizer: withoutSecrets
+      });
 
       if (!specificEdits) {
         setEditedStocks({});
       }
-      alert('기초 재고가 성공적으로 저장되었습니다.');
+      if (!persistRes.syncedRemotely) {
+        alert('기초 재고가 현재 화면에는 반영되었으나 서버 동기화에 실패했습니다: ' + (persistRes.syncError?.message || '연결을 확인해 주세요.'));
+      } else {
+        alert('기초 재고가 성공적으로 저장되었습니다.');
+      }
     } catch (err) {
       console.error('Error saving initial stocks:', err);
-      alert('기초 재고 저장 중 오류가 발생했습니다: ' + err.message);
+      alert('기초 재고 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
       throw err;
     } finally {
       setIsSavingStocks(false);
@@ -191,7 +204,7 @@ const InventoryReport = ({
 
   const handleSaveSingleProductWarehouseStocks = async (productId, newWarehouseStocks) => {
     try {
-      const companyId = currentUser?.companyId || 'default';
+      const companyId = currentUser?.companyId;
       const prod = products.find(p => String(p.id) === String(productId));
       if (!prod) return;
 
@@ -201,27 +214,37 @@ const InventoryReport = ({
       });
       const totalInitial = Object.values(currentWhStock).reduce((sum, v) => sum + (Number(v) || 0), 0);
 
-      const updatedProd = {
+      const updatedProd = withoutSecrets({
         ...prod,
         warehouseInitialStock: currentWhStock,
         initialStock: totalInitial,
         companyId,
         updatedAt: new Date().toISOString()
-      };
-
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'companies', companyId, 'products', String(productId)), updatedProd, { merge: true });
-      await batch.commit();
+      });
 
       const nextProducts = products.map(p => String(p.id) === String(productId) ? updatedProd : p);
-      if (setProducts) setProducts(nextProducts);
-      await saveBundle(companyId, 'products', nextProducts);
+      const persistRes = await persistProductsCollection({
+        companyId,
+        nextProducts,
+        setProducts,
+        currentUser,
+        saveBundleFn: saveBundle,
+        setLocalBundleFn: setLocalBundle,
+        canWriteBundleFn: canWriteBundle,
+        prepareSessionScopeFn: prepareSessionScope,
+        filterFn: filterBundleListForCompany,
+        sanitizer: withoutSecrets
+      });
 
       setSelectedProductForWarehouseModal(null);
-      alert(`[${prod.name}] 창고별 기초 재고가 저장되었습니다.`);
+      if (!persistRes.syncedRemotely) {
+        alert(`[${prod.name}] 창고별 기초 재고가 현재 화면에는 반영되었으나 서버 동기화에 실패했습니다: ` + (persistRes.syncError?.message || '연결을 확인해 주세요.'));
+      } else {
+        alert(`[${prod.name}] 창고별 기초 재고가 저장되었습니다.`);
+      }
     } catch (err) {
       console.error('Error saving single product warehouse stock:', err);
-      alert('기초 재고 저장 중 오류가 발생했습니다: ' + err.message);
+      alert('기초 재고 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
     }
   };
 

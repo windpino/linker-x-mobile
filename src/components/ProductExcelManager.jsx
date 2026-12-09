@@ -4,9 +4,10 @@ import WindowModal from './WindowModal';
 import BulkEditor from './BulkEditor';
 import * as XLSX from 'xlsx';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
-import { db } from '../firebase';
-import { doc, setDoc, writeBatch } from 'firebase/firestore';
-import { saveBundle } from '../utils/bundleSyncManager';
+import { saveBundle, setLocalBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
+import { withoutSecrets } from '../auth/sanitize';
+import { hasProductWritePermission, persistProductsCollection, persistCategoriesCollection } from '../utils/productSaveUtils';
 import './ExcelManager.css';
 
 const ProductExcelManager = ({ onClose, products = [], setProducts, categories = [], setCategories, currentUser }) => {
@@ -25,9 +26,7 @@ const ProductExcelManager = ({ onClose, products = [], setProducts, categories =
   const [previewProducts, setPreviewProducts] = useState([]);
   const fileInputRef = useRef(null);
 
-  const isAdmin = currentUser?.role === 'admin' || 
-                  currentUser?.role === 'super_admin' || 
-                  currentUser?.userId === 'admin' || 
+  const isAdmin = hasProductWritePermission(currentUser, currentUser?.companyId, canWriteBundle, 'products') ||
                   currentUser?.jobTitle === '대표' ||
                   currentUser?.jobTitle === '관리자' ||
                   currentUser?.permissions?.ALL === true;
@@ -52,27 +51,28 @@ const ProductExcelManager = ({ onClose, products = [], setProducts, categories =
 
     setIsLoading(true);
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const CHUNK_SIZE = 400;
-      for (let i = 0; i < products.length; i += CHUNK_SIZE) {
-        const chunk = products.slice(i, i + CHUNK_SIZE);
-        const batch = writeBatch(db);
-        chunk.forEach(p => {
-          const docId = String(p.id || p._docId);
-          batch.delete(doc(db, 'companies', companyId, 'products', docId));
-        });
-        await batch.commit();
-      }
+      const companyId = currentUser?.companyId;
       const count = products.length;
-      setProducts([]);
-      try {
-        await saveBundle(companyId, 'products', []);
-        localStorage.removeItem(`products_${companyId}`);
-      } catch (e) {}
-      alert(`모든 품목 데이터(${count}개)가 성공적으로 삭제되었습니다.`);
+      const persistRes = await persistProductsCollection({
+        companyId,
+        nextProducts: [],
+        setProducts,
+        currentUser,
+        saveBundleFn: saveBundle,
+        setLocalBundleFn: setLocalBundle,
+        canWriteBundleFn: canWriteBundle,
+        prepareSessionScopeFn: prepareSessionScope,
+        filterFn: filterBundleListForCompany,
+        sanitizer: withoutSecrets
+      });
+      if (!persistRes.syncedRemotely) {
+        alert(`품목 ${count}개가 현재 화면에서는 삭제되었으나 서버 동기화에 실패했습니다: ` + (persistRes.syncError?.message || '연결을 확인해 주세요.'));
+      } else {
+        alert(`모든 품목 데이터(${count}개)가 성공적으로 삭제되었습니다.`);
+      }
     } catch (err) {
       console.error('Delete products error:', err);
-      alert('품목 삭제 중 오류가 발생했습니다: ' + err.message);
+      alert('품목 삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
     } finally {
       setIsLoading(false);
     }
@@ -217,29 +217,40 @@ const ProductExcelManager = ({ onClose, products = [], setProducts, categories =
     
     setIsLoading(true);
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const batch = writeBatch(db);
-      const savedNewOnes = newOnes.map(productData => {
-        const productId = String(productData.id || Date.now() + Math.random());
-        const finalData = {
+      const companyId = currentUser?.companyId;
+      const nowIso = new Date().toISOString();
+      const savedNewOnes = newOnes.map((productData, idx) => {
+        const productId = productData.id || (Date.now() + idx);
+        return withoutSecrets({
           ...productData,
-          id: productData.id || productId,
+          id: productId,
           companyId,
-          updatedAt: new Date().toISOString()
-        };
-        batch.set(doc(db, 'companies', companyId, 'products', productId), finalData);
-        return finalData;
+          updatedAt: nowIso
+        });
       });
-      await batch.commit();
 
       const nextProducts = [...products, ...savedNewOnes];
-      setProducts(nextProducts);
-      await saveBundle(companyId, 'products', nextProducts);
-      alert(`✅ 품목 ${savedNewOnes.length}건이 파이어베이스에 성공적으로 등록되었습니다! (중복 ${previewProducts.length - savedNewOnes.length}건 제외)`);
+      const persistRes = await persistProductsCollection({
+        companyId,
+        nextProducts,
+        setProducts,
+        currentUser,
+        saveBundleFn: saveBundle,
+        setLocalBundleFn: setLocalBundle,
+        canWriteBundleFn: canWriteBundle,
+        prepareSessionScopeFn: prepareSessionScope,
+        filterFn: filterBundleListForCompany,
+        sanitizer: withoutSecrets
+      });
+      if (!persistRes.syncedRemotely) {
+        alert(`품목 ${savedNewOnes.length}건이 현재 화면에는 반영되었으나 서버 동기화에 실패했습니다: ` + (persistRes.syncError?.message || '연결을 확인해 주세요.'));
+      } else {
+        alert(`✅ 품목 ${savedNewOnes.length}건이 성공적으로 등록되었습니다! (중복 ${previewProducts.length - savedNewOnes.length}건 제외)`);
+      }
       setStep('main');
     } catch (err) {
       console.error('Import products error:', err);
-      alert('품목 가져오기 중 오류가 발생했습니다: ' + err.message);
+      alert('품목 가져오기 중 오류가 발생했습니다: ' + (err?.message || ''));
     } finally {
       setIsLoading(false);
     }
@@ -277,24 +288,29 @@ const ProductExcelManager = ({ onClose, products = [], setProducts, categories =
         onSave={async (d) => { 
           setIsLoading(true);
           try {
-            const companyId = currentUser?.companyId || 'default';
-            const batch = writeBatch(db);
-            const formattedData = d.map(productData => {
-              const productId = String(productData.id || Date.now() + Math.random());
-              const finalData = {
+            const companyId = currentUser?.companyId;
+            const nowIso = new Date().toISOString();
+            const formattedData = d.map((productData, idx) => {
+              const productId = productData.id || (Date.now() + idx);
+              return withoutSecrets({
                 ...productData,
-                id: productData.id || productId,
+                id: productId,
                 companyId,
-                updatedAt: new Date().toISOString()
-              };
-              batch.set(doc(db, 'companies', companyId, 'products', productId), finalData);
-              return finalData;
+                updatedAt: nowIso
+              });
             });
-            await batch.commit();
-            await saveBundle(companyId, 'products', formattedData);
-
-            // Sync with Products
-            setProducts(formattedData); 
+            const persistRes = await persistProductsCollection({
+              companyId,
+              nextProducts: formattedData,
+              setProducts,
+              currentUser,
+              saveBundleFn: saveBundle,
+              setLocalBundleFn: setLocalBundle,
+              canWriteBundleFn: canWriteBundle,
+              prepareSessionScopeFn: prepareSessionScope,
+              filterFn: filterBundleListForCompany,
+              sanitizer: withoutSecrets
+            });
             
             // Sync new categories with master list
             if (setCategories && categories) {
@@ -302,29 +318,33 @@ const ProductExcelManager = ({ onClose, products = [], setProducts, categories =
               const newCats = [...new Set(formattedData.map(p => p.category))].filter(name => name && !currentCatNames.has(name));
               
               if (newCats.length > 0) {
-                const newCatEntries = newCats.map(name => ({
-                  id: Date.now() + Math.random(),
+                const newCatEntries = newCats.map((name, cIdx) => ({
+                  id: Date.now() + cIdx,
                   name,
                   companyId,
-                  memo: '품목 일괄 편집을 통해 자동 등록됨'
+                  memo: '품목 일괄 편집을 통해 자동 등록됨',
+                  updatedAt: nowIso
                 }));
-                
-                // Write new categories to Firestore too!
-                const catBatch = writeBatch(db);
-                newCatEntries.forEach(cat => {
-                  const catId = String(cat.id);
-                  catBatch.set(doc(db, 'companies', companyId, 'categories', catId), {
-                    ...cat,
-                    companyId
-                  });
-                });
-                await catBatch.commit();
                 const nextCategories = [...categories, ...newCatEntries];
-                setCategories(nextCategories);
-                await saveBundle(companyId, 'categories', nextCategories);
+                await persistCategoriesCollection({
+                  companyId,
+                  nextCategories,
+                  setCategories,
+                  currentUser,
+                  saveBundleFn: saveBundle,
+                  setLocalBundleFn: setLocalBundle,
+                  canWriteBundleFn: canWriteBundle,
+                  prepareSessionScopeFn: prepareSessionScope,
+                  filterFn: filterBundleListForCompany,
+                  sanitizer: withoutSecrets
+                });
               }
             }
-            alert('✅ 품목 일괄 편집 사항이 파이어베이스에 성공적으로 저장되었습니다.');
+            if (!persistRes.syncedRemotely) {
+              alert('품목 일괄 편집 사항이 화면에는 반영되었으나 서버 동기화에 실패했습니다: ' + (persistRes.syncError?.message || '연결을 확인해 주세요.'));
+            } else {
+              alert('✅ 품목 일괄 편집 사항이 성공적으로 저장되었습니다.');
+            }
             setIsBulkOpen(false);
           } catch (err) {
             console.error('Bulk save products error:', err);

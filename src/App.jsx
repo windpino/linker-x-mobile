@@ -1,5 +1,7 @@
 import { getDocs, getDoc } from './auth/tenantFirestore';
-import { clearSessionScope, prepareSessionScope } from './auth/sessionScope';
+import { clearSessionScope, prepareSessionScope, canWriteBundle } from './auth/sessionScope';
+import { withoutSecrets } from './auth/sanitize';
+import { persistProductsCollection, persistCategoriesCollection } from './utils/productSaveUtils';
 import { signOut } from 'firebase/auth';
 import { reauthenticate, callAuth } from './auth/client';
 import { FULL_TENANT_ADMIN_PERMISSIONS, isCompanyAdminIdentity, mergeSafeCurrentUserAfterStaffEdit } from './utils/tenantAdminUtils';
@@ -7311,23 +7313,28 @@ function App({ authSession }) {
           onClose={() => setIsProductBulkOpen(false)}
           onSave={async (updatedData) => {
             try {
-              const companyId = currentUser?.companyId || 'default';
-              const batch = writeBatch(db);
-              const formattedData = updatedData.map(productData => {
-                const productId = String(productData.id || Date.now() + Math.random());
-                const finalData = {
+              const companyId = currentUser?.companyId;
+              const formattedData = updatedData.map((productData, idx) => {
+                const productId = productData.id || (Date.now() + idx);
+                return withoutSecrets({
                   ...productData,
-                  id: productData.id || productId,
+                  id: productId,
                   companyId,
                   updatedAt: new Date().toISOString()
-                };
-                batch.set(doc(db, 'companies', companyId, 'products', productId), finalData);
-                return finalData;
+                });
               });
-              await batch.commit();
-              await saveBundle(companyId, 'products', formattedData);
-
-              setProducts(formattedData);
+              const persistRes = await persistProductsCollection({
+                companyId,
+                nextProducts: formattedData,
+                setProducts,
+                currentUser,
+                saveBundleFn: saveBundle,
+                setLocalBundleFn: null,
+                canWriteBundleFn: canWriteBundle,
+                prepareSessionScopeFn: prepareSessionScope,
+                filterFn: filterBundleListForCompany,
+                sanitizer: withoutSecrets
+              });
 
               // Sync new categories with master list
               if (setCategories && categories) {
@@ -7335,33 +7342,38 @@ function App({ authSession }) {
                 const newCats = [...new Set(formattedData.map(p => p.category))].filter(name => name && !currentCatNames.has(name));
                 
                 if (newCats.length > 0) {
-                  const newCatEntries = newCats.map(name => ({
-                    id: Date.now() + Math.random(),
+                  const newCatEntries = newCats.map((name, cIdx) => ({
+                    id: Date.now() + cIdx,
                     name,
                     companyId,
-                    memo: '품목 일괄 편집을 통해 자동 등록됨'
+                    memo: '품목 일괄 편집을 통해 자동 등록됨',
+                    updatedAt: new Date().toISOString()
                   }));
-                  
-                  const catBatch = writeBatch(db);
-                  newCatEntries.forEach(cat => {
-                    const catId = String(cat.id);
-                    catBatch.set(doc(db, 'companies', companyId, 'categories', catId), {
-                      ...cat,
-                      companyId
-                    });
-                  });
-                  await catBatch.commit();
                   const nextCategories = [...categories, ...newCatEntries];
-                  setCategories(nextCategories);
-                  await saveBundle(companyId, 'categories', nextCategories);
+                  await persistCategoriesCollection({
+                    companyId,
+                    nextCategories,
+                    setCategories,
+                    currentUser,
+                    saveBundleFn: saveBundle,
+                    setLocalBundleFn: null,
+                    canWriteBundleFn: canWriteBundle,
+                    prepareSessionScopeFn: prepareSessionScope,
+                    filterFn: filterBundleListForCompany,
+                    sanitizer: withoutSecrets
+                  });
                 }
               }
 
-              alert('✅ 품목 일괄 편집 사항이 파이어베이스에 성공적으로 저장되었습니다.');
+              if (!persistRes.syncedRemotely) {
+                alert('품목 일괄 편집 사항이 화면에는 반영되었으나 서버 동기화에 실패했습니다: ' + (persistRes.syncError?.message || '연결을 확인해 주세요.'));
+              } else {
+                alert('✅ 품목 일괄 편집 사항이 성공적으로 저장되었습니다.');
+              }
               setIsProductBulkOpen(false);
             } catch (err) {
               console.error('Bulk save products error:', err);
-              alert('품목 일괄 편집 저장 중 오류가 발생했습니다: ' + err.message);
+              alert('품목 일괄 편집 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
             }
           }}
           categories={categories}

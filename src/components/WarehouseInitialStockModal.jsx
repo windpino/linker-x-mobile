@@ -1,9 +1,10 @@
 import React, { useMemo } from 'react';
 import BulkEditor from './BulkEditor';
 import { getProductWarehouseInitialStock } from '../utils/productStockUtils';
-import { db } from '../firebase';
-import { doc, writeBatch } from 'firebase/firestore';
-import { saveBundle } from '../utils/bundleSyncManager';
+import { saveBundle, setLocalBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
+import { withoutSecrets } from '../auth/sanitize';
+import { persistProductsCollection } from '../utils/productSaveUtils';
 
 const WarehouseInitialStockModal = ({
   products = [],
@@ -77,9 +78,8 @@ const WarehouseInitialStockModal = ({
       return;
     }
 
-    const companyId = currentUser?.companyId || 'default';
+    const companyId = currentUser?.companyId;
     const updatedMap = new Map();
-    const rowsToSave = [];
 
     updatedRows.forEach(row => {
       const currentWhStock = {};
@@ -90,50 +90,32 @@ const WarehouseInitialStockModal = ({
       const totalInitial = Object.values(currentWhStock).reduce((sum, v) => sum + (Number(v) || 0), 0);
 
       const orig = (products || []).find(p => String(p.id) === String(row.id)) || row;
-      const updatedProd = {
+      const updatedProd = withoutSecrets({
         ...orig,
         warehouseInitialStock: currentWhStock,
         initialStock: totalInitial,
         companyId,
         updatedAt: new Date().toISOString()
-      };
+      });
       updatedMap.set(String(row.id), updatedProd);
-      rowsToSave.push(updatedProd);
     });
 
-    const totalCount = rowsToSave.length;
-    const chunkSize = 350; // Firestore batch maximum is 500
-    const chunks = [];
-    for (let i = 0; i < totalCount; i += chunkSize) {
-      chunks.push(rowsToSave.slice(i, i + chunkSize));
-    }
-
-    for (let i = 0; i < chunks.length; i++) {
-      const chunk = chunks[i];
-      const batch = writeBatch(db);
-      chunk.forEach(prod => {
-        batch.set(doc(db, 'companies', companyId, 'products', String(prod.id)), prod, { merge: true });
-      });
-
-      const processed = Math.min((i + 1) * chunkSize, totalCount);
-      const percent = Math.round(15 + ((i + 1) / chunks.length) * 65);
-      if (onProgress) {
-        onProgress({
-          percent,
-          message: `서버(Firestore)에 기초재고 저장 중... (${processed}/${totalCount}건)`
-        });
-      }
-      await batch.commit();
-    }
-
-    if (onProgress) onProgress({ percent: 85, message: '로컬 데이터 동기화 중...' });
+    if (onProgress) onProgress({ percent: 60, message: '서버(번들)에 기초재고 저장 중...' });
     const nextProducts = (products || []).map(p => updatedMap.get(String(p.id)) || p);
-    if (setProducts) setProducts(nextProducts);
+    const persistRes = await persistProductsCollection({
+      companyId,
+      nextProducts,
+      setProducts,
+      currentUser,
+      saveBundleFn: saveBundle,
+      setLocalBundleFn: setLocalBundle,
+      canWriteBundleFn: canWriteBundle,
+      prepareSessionScopeFn: prepareSessionScope,
+      filterFn: filterBundleListForCompany,
+      sanitizer: withoutSecrets
+    });
 
-    if (onProgress) onProgress({ percent: 92, message: '오프라인 캐시 및 번들 동기화 중...' });
-    await saveBundle(companyId, 'products', nextProducts);
-
-    if (onProgress) onProgress({ percent: 100, message: '저장 완료!' });
+    if (onProgress) onProgress({ percent: 100, message: persistRes.syncedRemotely ? '저장 완료!' : '로컬 저장 완료(서버 동기화 지연)' });
   };
 
   return (

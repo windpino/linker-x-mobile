@@ -5,9 +5,15 @@ import ProductRegistration from './ProductRegistration';
 import ProductCategoryModal from './ProductCategoryModal';
 import ProductSettingsModal from './ProductSettingsModal';
 import { exportToExcel } from '../utils/excelUtils';
-import { db } from '../firebase';
-import { doc, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
-import { saveBundle } from '../utils/bundleSyncManager';
+import { saveBundle, setLocalBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
+import { withoutSecrets } from '../auth/sanitize';
+import {
+  hasProductWritePermission,
+  buildSanitizedProductSavePayload,
+  upsertProductInList,
+  persistProductsCollection
+} from '../utils/productSaveUtils';
 import HelpTooltip from './common/HelpTooltip';
 import './Product.css';
 
@@ -32,6 +38,7 @@ const DEFAULT_COLUMNS = {
 
 const ProductManagement = ({ onClose, products, setProducts, categories, setCategories, onOpenBulk, currentUser, warehouses = [] }) => {
   const isMobile = true;
+  const isSavingProductRef = useRef(false);
 
   const [colWidths, setColWidths] = useState({
     photo: 80,
@@ -122,10 +129,8 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
     setVisibleColumns(prev => ({ ...prev, [col]: !prev[col] }));
   };
 
-  const hasWritePermission = () => {
-    if (currentUser?.role === 'super_admin' || currentUser?.role === 'admin' || currentUser?.userId === 'admin') return true;
-    return currentUser?.allowAllEditDelete === true;
-  };
+  const hasWritePermission = () =>
+    hasProductWritePermission(currentUser, currentUser?.companyId, canWriteBundle, 'products');
 
   const handleInlineUpdate = async (id, field, value) => {
     if (!hasWritePermission()) {
@@ -133,18 +138,27 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
       return;
     }
     try {
-      const product = products.find(p => p.id === id);
+      const product = (products || []).find(p => String(p.id) === String(id));
       if (!product) return;
-      
-      const companyId = currentUser?.companyId || 'default';
-      const updatedProduct = { ...product, [field]: value, companyId, updatedAt: new Date().toISOString() };
-      await setDoc(doc(db, 'companies', companyId, 'products', String(id)), updatedProduct, { merge: true });
-      const nextProducts = products.map(p => String(p.id) === String(id) ? updatedProduct : p);
-      if (setProducts) setProducts(nextProducts);
-      await saveBundle(companyId, 'products', nextProducts);
+
+      const companyId = currentUser?.companyId;
+      const updatedProduct = withoutSecrets({ ...product, [field]: value, companyId, updatedAt: new Date().toISOString() });
+      const nextProducts = (products || []).map(p => String(p.id) === String(id) ? updatedProduct : p);
+      await persistProductsCollection({
+        companyId,
+        nextProducts,
+        setProducts,
+        currentUser,
+        saveBundleFn: saveBundle,
+        setLocalBundleFn: setLocalBundle,
+        canWriteBundleFn: canWriteBundle,
+        prepareSessionScopeFn: prepareSessionScope,
+        filterFn: filterBundleListForCompany,
+        sanitizer: withoutSecrets
+      });
     } catch (err) {
       console.error('Product inline update error:', err);
-      alert('품목 정보 수정 중 오류가 발생했습니다.');
+      alert('품목 정보 수정 중 오류가 발생했습니다: ' + (err?.message || ''));
     }
   };
 
@@ -171,33 +185,45 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
     }
     
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const batch = writeBatch(db);
+      const companyId = currentUser?.companyId;
       const updatedMap = new Map();
-      
+      const nowIso = new Date().toISOString();
+
       Object.entries(editedStocks).forEach(([id, changes]) => {
-        const product = products.find(p => String(p.id) === String(id));
+        const product = (products || []).find(p => String(p.id) === String(id));
         if (!product) return;
-        
-        const updatedProduct = { 
-          ...product, 
+
+        const updatedProduct = withoutSecrets({
+          ...product,
           ...changes,
           companyId,
-          updatedAt: new Date().toISOString() 
-        };
+          updatedAt: nowIso
+        });
         updatedMap.set(String(id), updatedProduct);
-        batch.set(doc(db, 'companies', companyId, 'products', String(id)), updatedProduct, { merge: true });
       });
-      
-      await batch.commit();
-      const nextProducts = products.map(p => updatedMap.get(String(p.id)) || p);
-      if (setProducts) setProducts(nextProducts);
-      await saveBundle(companyId, 'products', nextProducts);
+
+      const nextProducts = (products || []).map(p => updatedMap.get(String(p.id)) || p);
+      const persistRes = await persistProductsCollection({
+        companyId,
+        nextProducts,
+        setProducts,
+        currentUser,
+        saveBundleFn: saveBundle,
+        setLocalBundleFn: setLocalBundle,
+        canWriteBundleFn: canWriteBundle,
+        prepareSessionScopeFn: prepareSessionScope,
+        filterFn: filterBundleListForCompany,
+        sanitizer: withoutSecrets
+      });
       setEditedStocks({});
-      alert('재고 수량 변경사항이 성공적으로 저장되었습니다.');
+      if (!persistRes.syncedRemotely) {
+        alert('재고 수량이 현재 화면에는 반영되었으나 서버 동기화에 실패했습니다: ' + (persistRes.syncError?.message || '연결을 확인해 주세요.'));
+      } else {
+        alert('재고 수량 변경사항이 성공적으로 저장되었습니다.');
+      }
     } catch (err) {
       console.error('Error saving edited stocks:', err);
-      alert('재고 수량 저장 중 오류가 발생했습니다.');
+      alert('재고 수량 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
     }
   };
 
@@ -211,26 +237,54 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
     setIsRegistrationOpen(true);
   };
 
-  const handleSaveProduct = async (productData) => {
+  const handleSaveProduct = async (productData, forceNew = false) => {
+    if (isSavingProductRef.current) return;
     if (!hasWritePermission()) {
       alert('마스터 데이터의 수정/삭제 권한이 없습니다.');
       return;
     }
+    isSavingProductRef.current = true;
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const productId = editingProduct ? String(editingProduct.id) : String(Date.now());
-      const finalData = { ...productData, id: Number(productId), companyId, updatedAt: new Date().toISOString() };
-      await setDoc(doc(db, 'companies', companyId, 'products', productId), finalData);
-      const nextProducts = editingProduct
-        ? products.map(p => String(p.id) === productId ? finalData : p)
-        : [...products, finalData];
-      if (setProducts) setProducts(nextProducts);
-      await saveBundle(companyId, 'products', nextProducts);
-      alert(editingProduct ? '품목 정보가 수정되었습니다.' : '신규 품목이 등록되었습니다.');
+      const companyId = currentUser?.companyId;
+      const { finalData, isCreatingNew } = buildSanitizedProductSavePayload(
+        companyId,
+        editingProduct,
+        productData,
+        forceNew,
+        withoutSecrets
+      );
+      const nextProducts = upsertProductInList(
+        companyId,
+        products,
+        finalData,
+        isCreatingNew,
+        filterBundleListForCompany,
+        withoutSecrets
+      );
+      const persistRes = await persistProductsCollection({
+        companyId,
+        nextProducts,
+        setProducts,
+        currentUser,
+        saveBundleFn: saveBundle,
+        setLocalBundleFn: setLocalBundle,
+        canWriteBundleFn: canWriteBundle,
+        prepareSessionScopeFn: prepareSessionScope,
+        filterFn: filterBundleListForCompany,
+        sanitizer: withoutSecrets
+      });
+      if (!persistRes.syncedRemotely) {
+        alert('현재 화면에는 반영되었으나 서버 동기화에 실패했습니다: ' + (persistRes.syncError?.message || '네트워크 또는 권한을 확인해 주세요.'));
+      } else {
+        alert(isCreatingNew ? '신규 품목이 등록되었습니다.' : '품목 정보가 수정되었습니다.');
+      }
+      setEditingProduct(null);
       setIsRegistrationOpen(false);
     } catch (err) {
       console.error('Product save error:', err);
-      alert('품목 저장 중 오류가 발생했습니다: ' + err.message);
+      alert('품목 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+    } finally {
+      isSavingProductRef.current = false;
     }
   };
 
@@ -241,14 +295,26 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
     }
     if (!window.confirm('정말 삭제하시겠습니까?')) return;
     try {
-      const companyId = currentUser?.companyId || 'default';
-      await deleteDoc(doc(db, 'companies', companyId, 'products', String(id)));
-      const nextProducts = products.filter(p => String(p.id) !== String(id));
-      if (setProducts) setProducts(nextProducts);
-      await saveBundle(companyId, 'products', nextProducts);
+      const companyId = currentUser?.companyId;
+      const nextProducts = (products || []).filter(p => String(p.id) !== String(id));
+      const persistRes = await persistProductsCollection({
+        companyId,
+        nextProducts,
+        setProducts,
+        currentUser,
+        saveBundleFn: saveBundle,
+        setLocalBundleFn: setLocalBundle,
+        canWriteBundleFn: canWriteBundle,
+        prepareSessionScopeFn: prepareSessionScope,
+        filterFn: filterBundleListForCompany,
+        sanitizer: withoutSecrets
+      });
+      if (!persistRes.syncedRemotely) {
+        alert('현재 목록에서는 삭제되었으나 서버 동기화에 실패했습니다: ' + (persistRes.syncError?.message || '연결을 확인해 주세요.'));
+      }
     } catch (err) {
       console.error('Product delete error:', err);
-      alert('품목 삭제 중 오류가 발생했습니다.');
+      alert('품목 삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
     }
   };
 
@@ -380,16 +446,29 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
       return;
     }
     try {
-      const companyId = currentUser?.companyId || 'default';
-      const batch = writeBatch(db);
-      filteredProducts.forEach(p => {
-        const ref = doc(db, 'companies', companyId, 'products', String(p.id));
-        batch.update(ref, { showInMall: checked, updatedAt: new Date().toISOString() });
+      const companyId = currentUser?.companyId;
+      const nowIso = new Date().toISOString();
+      const targetIds = new Set(filteredProducts.map(p => String(p.id)));
+      const nextProducts = (products || []).map(p =>
+        targetIds.has(String(p.id))
+          ? { ...p, showInMall: checked, companyId, updatedAt: nowIso }
+          : p
+      );
+      await persistProductsCollection({
+        companyId,
+        nextProducts,
+        setProducts,
+        currentUser,
+        saveBundleFn: saveBundle,
+        setLocalBundleFn: setLocalBundle,
+        canWriteBundleFn: canWriteBundle,
+        prepareSessionScopeFn: prepareSessionScope,
+        filterFn: filterBundleListForCompany,
+        sanitizer: withoutSecrets
       });
-      await batch.commit();
     } catch (err) {
       console.error('Bulk mall exposure update error:', err);
-      alert('일괄 노출 변경 중 오류가 발생했습니다.');
+      alert('일괄 노출 변경 중 오류가 발생했습니다: ' + (err?.message || ''));
     }
   };
 
