@@ -37,3 +37,6 @@ Created: 2026-11-16.
 
 ## 2026-11-16 인증 서버 연결 통합
 운영 전체 거부 유지. tenantRead/tenantWrite, 회사별 캐시 경계, 실제 재고 서비스 원본 통합 테스트 추가. 재고/상차/전표 함수 변경 없음. 전환 차단 조건과 후속 테스트는 security/DEPLOYMENT_BLOCKERS.ko.md 참조. 운영 배포·main 병합·계정/결제 변경 미실행.
+
+## 2026-12-12 Mobile menu visibility
+- IN PROGRESS: desktop/mobile visibility implementation and isolated emulator checks complete; end-to-end interface validation and review before deployment remain.

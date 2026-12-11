@@ -1,3 +1,4 @@
+import { isMobileMenuVisible } from '../utils/mobileMenuCatalog';
 import React, { useState, useEffect, useRef } from 'react';
 import { Package, Search, LogOut, ChevronDown, Calendar as CalendarIcon, MessageSquare, Menu, X, LayoutDashboard, Code, Bell, ChevronRight } from 'lucide-react';
 import { playMenuClickSound } from '../utils/audio';
@@ -377,7 +378,7 @@ const Header = ({
 
     const query = searchQuery.toLowerCase().replace(/\s+/g, '');
     const filtered = getMenuItems().filter(item => {
-      if (!item.perm) return false;
+      if (!item.perm || !isMobileMenuVisible(currentUser, item.title)) return false;
       const titleMatch = item.title.toLowerCase().replace(/\s+/g, '').includes(query);
       const categoryMatch = item.category.toLowerCase().replace(/\s+/g, '').includes(query);
       const keywordsMatch = item.keywords ? item.keywords.toLowerCase().replace(/\s+/g, '').includes(query) : false;
@@ -572,7 +573,7 @@ const Header = ({
   const menuGroups = new Map();
   if (isMobileMenuOpen) {
     for (const item of getMenuItems()) {
-      if (!item.perm || typeof item.action !== 'function') continue;
+      if (!item.perm || !isMobileMenuVisible(currentUser, item.title) || typeof item.action !== 'function') continue;
       if (!menuGroups.has(item.category)) menuGroups.set(item.category, []);
       menuGroups.get(item.category).push(item);
     }
@@ -666,7 +667,7 @@ const Header = ({
               <section className="mobile-core-menu">
                 <h2>핵심 업무</h2>
                 <div className="mobile-core-menu-grid">
-                  {MOBILE_CORE_MENUS.filter(item => hasMobileMenuPermission(currentUser, item.permKey)).map(item => (
+                  {MOBILE_CORE_MENUS.filter(item => hasMobileMenuPermission(currentUser, item.permKey) && isMobileMenuVisible(currentUser, ({ sales_order: '수주 등록', loading_check: '상차', inventory_transfer: '재고이동', sales_invoice: '매출 전표', product: '품목등록/관리', partner: '거래처등록/관리' })[item.id])).map(item => (
                     <button
                       key={item.id}
                       type="button"
@@ -706,14 +707,14 @@ const Header = ({
                 </section>
               ))}
 
-              <button
+              {isMobileMenuVisible(currentUser, '모바일 전용 환경설정') && <button
                 type="button"
                 className="mobile-menu-row mobile-menu-settings"
                 data-menu-item="모바일 전용 환경설정"
                 onClick={() => openDrawerItem({ action: onOpenMobileSettings || onOpenSettings })}
               >
                 <span>모바일 전용 환경설정</span><ChevronRight size={15} aria-hidden="true" />
-              </button>
+              </button>}
               <div className="mobile-menu-profile">
                 <span>{currentUser?.name} <small>{currentUser?.jobTitle}</small></span>
                 <button type="button" onClick={() => { setIsMobileMenuOpen(false); onLogout(); }}>

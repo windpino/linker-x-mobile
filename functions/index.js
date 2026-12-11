@@ -1,3 +1,4 @@
+import { selectMobileVisibility } from './mobileVisibilityCore.js';
 import { collectionPolicy, hasCapability, canReadCollection, canWriteCollection, publicBusiness, directoryProjection } from './tenantPolicy.js';
 import { generateVerificationEmailHtml, generateVerificationEmailPlainText } from './emailTemplates.js';
 import { buildClickableVerificationLink, resolveSafeAppOrigin, deliverVerificationEmail } from './emailDelivery.js';
@@ -238,6 +239,7 @@ export const approveMembership = onCall(opts, async req => {
     const permissions = {};
     const allowed = ['orders','loading','delivery','invoices','inventory','catalog','reports'];
     if (data.role === 'tenant_staff') for (const key of allowed) if (req.data?.permissions?.[key] === true) permissions[key] = true;
+    if (data.role === 'tenant_staff') Object.assign(permissions, selectMobileVisibility(req.data?.permissions));
     const membership = {uid:targetUid,companyId:cid,legacyId,userId:profile.exists ? (profile.data().userId || legacyId) : legacyId,role:data.role,status:'active',permissions,approvedBy:actor.uid,approvedAt:FieldValue.serverTimestamp()};
     if (data.role === 'partner') { membership.partnerId = legacyId; membership.contactId = data.contactId; }
     tx.set(membershipRef(targetUid,cid),membership);
@@ -447,7 +449,14 @@ export const updateMembership = onCall(opts,async req=>{
   const platform = isPlatformSuperAdmin(actor.uid, p.data(), req, actor);
   if(!platform&&!(active(m.data())&&m.data().companyId===cid&&m.data().role==='tenant_admin'&&active(c.data())&&['tenant_staff','partner'].includes(target?.role)))throw new HttpsError('permission-denied','대상 권한을 수정할 수 없습니다.');
   if(!target||target.companyId!==cid||!['active','revoked'].includes(req.data?.status))throw new HttpsError('invalid-argument','대상 소속 또는 상태를 확인하세요.');
-  const permissions={};if(target.role==='tenant_staff')for(const key of ['orders','loading','delivery','invoices','inventory','catalog','reports'])if(req.data?.permissions?.[key]===true)permissions[key]=true;
+  const permissions = {};
+  if (target.role === 'tenant_staff') {
+    for (const key of ['orders','loading','delivery','invoices','inventory','catalog','reports']) {
+      const supplied = req.data?.permissions?.[key];
+      if (supplied === true || (supplied === undefined && target.permissions?.[key] === true)) permissions[key] = true;
+    }
+    Object.assign(permissions, selectMobileVisibility(target.permissions), selectMobileVisibility(req.data?.permissions));
+  }
   tx.update(membershipRef(uid,cid),{permissions,status:req.data.status,updatedBy:actor.uid,updatedAt:FieldValue.serverTimestamp()});
   tx.create(db.collection('authAudit').doc(),{actor:actor.uid,target:uid,companyId:cid,action:'updateMembership',at:FieldValue.serverTimestamp()});
  });return {ok:true};
@@ -1051,6 +1060,7 @@ export const connectStaffAccount = onCall(opts, async req => {
     for (const key of ['orders','loading','delivery','invoices','inventory','catalog','reports']) {
       if (rawPerms?.[key] === true) cleanPerms[key] = true;
     }
+    Object.assign(cleanPerms, selectMobileVisibility(rawPerms));
     tx.set(memRef, {
       uid: applicantUid,
       email: applicantEmail,

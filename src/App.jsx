@@ -1,3 +1,4 @@
+import { isMobileMenuVisible } from './utils/mobileMenuCatalog';
 import { getDocs, getDoc } from './auth/tenantFirestore';
 import { clearSessionScope, prepareSessionScope, canWriteBundle } from './auth/sessionScope';
 import { withoutSecrets } from './auth/sanitize';
@@ -5454,7 +5455,7 @@ function App({ authSession }) {
         <MobileHomeFavorites
           menus={[...new Set(favoriteMenus || [])]
             .map(id => ALL_FAVORITE_MENUS.find(menu => menu.id === id))
-            .filter(menu => menu && hasMenuPermission(currentUser, MENU_ID_TO_PERM[menu.id] || menu.name))}
+            .filter(menu => menu && hasMenuPermission(currentUser, MENU_ID_TO_PERM[menu.id] || menu.name) && isMobileMenuVisible(currentUser, ({ inventory_report_1: '일자별 재고이동', inventory_report_2: '최종재고', inventory_report_3: '매입처별 재고', sales_report: '매출보고서' })[menu.id] || menu.name))}
           notice={SYSTEM_NOTICES[currentNoticeIdx]}
           noticeFade={noticeFade}
           onOpenNotice={setSelectedSystemNotice}
