@@ -80,3 +80,10 @@ Next handoff: Antigravity should read AGENTS.md + NEXT_TASKS.md and verify these
   - `npx oxlint src/auth/AuthGate.jsx src/auth/client.js`: 0 errors (19 warnings)
 - Production data touched?: 없음 (클라이언트 인증 흐름만 수정)
 - Outstanding risks and next action: `origin/main` push 완료에 따른 Vercel 자동 배포 및 실환경 이메일 인증·회원사 개설 후 자동 로그인 흐름 확인.
+
+## 2026-12-12 — Mobile menu visibility
+- Branch: feature/mobile-menu-access, uncommitted when recorded.
+- Desktop staff form configures mobile visibility; mobile drawer, search, shortcuts and bottom bar apply it as an additional display restriction. Membership preserves explicit boolean options for known menus.
+- Validation: both emulator-mode Vite builds passed. Isolated Auth and Firestore emulator: 4/4 tests passed for each server implementation; user-interface interaction and deployment not yet validated.
+- Production data touched: no. Existing server-side role checks remain authoritative; mobile re-login required after changing settings.
+- A separate mock preview rendered the actual desktop staff editor. Unchecking the order menu and saving hid it in the preview panel. The preview does not exercise a deployed mobile app.
