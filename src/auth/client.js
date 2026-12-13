@@ -627,7 +627,7 @@ const SERVER_AUTHORITATIVE_CALLS = new Set([
   'tenantDelete'
 ]);
 const REVOCATION_CHECK_CALLS = new Set(['authSession', 'tenantRead', 'tenantWrite', 'tenantDelete']);
-const NON_REVOCATION_DENIAL_PATTERN = /기존 계정 식별자|해당 번들|회사 상태·권한·구독|설정 변경 권한|허용되지 않은|본인의 대시보드|회사 관리자 권한이 필요합니다|해당 목록|동기화 항목|동기화 권한/;
+const NON_REVOCATION_DENIAL_PATTERN = /기존 계정 식별자|해당 번들|회사 상태·권한·구독|설정 변경 권한|허용되지 않은|허용되지 않습니다|서버 연결 경로|재고 설정 권한|회계 설정 권한|본인의 대시보드|회사 관리자 권한이 필요합니다|해당 목록|동기화 항목|동기화 권한/;
 
 export function isCompanyAccessRevocationError(name, code = '', msg = '') {
   if (!REVOCATION_CHECK_CALLS.has(name)) return false;

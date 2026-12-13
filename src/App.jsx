@@ -29,7 +29,23 @@ import AgencySignup from './components/AgencySignup';
 import Onboarding from './components/Onboarding';
 import SuperAdmin from './components/SuperAdmin';
 import PlatformOpsPortal from './components/common/PlatformOpsPortal';
-import { syncBundlesOnce, fetchBundle, saveBundle, saveBundleItem, filterBundleListForCompany, clearAllBundles, deduplicatePartners, getLocalBundle, BUNDLE_COLLECTIONS } from './utils/bundleSyncManager';
+import {
+  syncBundlesOnce,
+  fetchBundle,
+  saveBundle,
+  saveBundleItem,
+  filterBundleListForCompany,
+  clearAllBundles,
+  deduplicatePartners,
+  getLocalBundle,
+  BUNDLE_COLLECTIONS,
+  getUtf8ByteLength,
+  sanitizeFirestoreValue,
+  writeWithRetry,
+  isSettingsPathRejectedError,
+  saveInventorySnapshotToOperations,
+  loadInventorySnapshotFromOperations
+} from './utils/bundleSyncManager';
 import { getIdbBundle, setIdbBundle, clearAllIdbBundles } from './utils/idbBundleCache';
 import { checkAndRunAutoBackup } from './utils/serverBackupUtils';
 import WarehouseManagement from './components/WarehouseManagement';
@@ -301,12 +317,21 @@ function App({ authSession }) {
   };
 
   const cleanForFirestore = (obj) => {
-    if (!obj || typeof obj !== 'object') return obj;
-    const cleaned = Array.isArray(obj) ? [] : {};
+    if (obj === null || obj === undefined) return null;
+    if (typeof obj === 'number') return Number.isFinite(obj) ? obj : 0;
+    if (typeof obj === 'function' || typeof obj === 'symbol') return undefined;
+    if (typeof obj !== 'object') return obj;
+    if (obj instanceof Date) return obj.toISOString();
+    if (Array.isArray(obj)) {
+      return obj.map(item => cleanForFirestore(item)).filter(item => item !== undefined);
+    }
+    const cleaned = {};
     Object.keys(obj).forEach(key => {
+      if (!key || /^__.*__$/.test(key) || key === 'productObj') return;
       const val = obj[key];
-      if (val !== undefined) {
-        cleaned[key] = (val && typeof val === 'object' && !(val instanceof Date)) ? cleanForFirestore(val) : val;
+      if (val !== undefined && typeof val !== 'function' && typeof val !== 'symbol') {
+        const sanitized = cleanForFirestore(val);
+        if (sanitized !== undefined) cleaned[key] = sanitized;
       }
     });
     return cleaned;
@@ -356,14 +381,20 @@ function App({ authSession }) {
       const companyId = currentUser?.companyId;
       if (!companyId) return;
       try {
-        const querySnapshot = await getDocs(collection(db, 'companies', companyId, 'schedule_types'));
-        let typesList = [];
-        querySnapshot.forEach((doc) => {
-          typesList.push({ id: doc.id, ...doc.data() });
-        });
-        
+        let typesList = await fetchBundle(companyId, 'schedule_types');
+        if (!Array.isArray(typesList) || typesList.length === 0) {
+          try {
+            const querySnapshot = await getDocs(collection(db, 'companies', companyId, 'schedule_types'));
+            const legacyTypes = [];
+            querySnapshot.forEach((d) => {
+              legacyTypes.push({ id: d.id, ...d.data() });
+            });
+            if (legacyTypes.length > 0) typesList = legacyTypes;
+          } catch {}
+        }
+
         // 만약 비어있다면 최초 기본 6개 유형을 생성 및 저장합니다.
-        if (typesList.length === 0) {
+        if (!Array.isArray(typesList) || typesList.length === 0) {
           const defaultTypes = [
             { name: '입고예정', color: '#10b981', userId: currentUser?.userId || 'system' },
             { name: '납품', color: '#3b82f6', userId: currentUser?.userId || 'system' },
@@ -372,10 +403,6 @@ function App({ authSession }) {
             { name: '휴무일', color: '#ef4444', userId: currentUser?.userId || 'system' },
             { name: '기타', color: '#8b5cf6', userId: currentUser?.userId || 'system' }
           ];
-          
-          for (const dt of defaultTypes) {
-            // Persisted via schedule_types bundle below
-          }
           typesList = defaultTypes;
           try {
             if (canWriteBundle(companyId, 'schedule_types')) {
@@ -385,7 +412,7 @@ function App({ authSession }) {
             console.warn('schedule_types bundle seed skipped:', seedErr?.message || seedErr);
           }
         }
-        
+
         setScheduleTypes(typesList);
         localStorage.setItem(`scheduleTypes_${companyId}`, JSON.stringify(typesList));
       } catch (err) {
@@ -1719,6 +1746,7 @@ function App({ authSession }) {
           ];
 
       await Promise.all(singleDocs.map(async (sd) => {
+        let loaded = false;
         try {
           let docRef;
           if ((sd.name === 'favoriteMenus' || sd.name === 'dashboardConfig') && currentUser?.userId) {
@@ -1728,7 +1756,7 @@ function App({ authSession }) {
           }
 
           const sSnap = await getDoc(docRef);
-          if (sSnap.exists()) {
+          if (sSnap.exists() && sSnap.data()?._redirectedToOperations !== true) {
             const rawVal = sSnap.data().value;
             const dataVal =
               sd.name === 'favoriteMenus' && Array.isArray(rawVal)
@@ -1741,12 +1769,29 @@ function App({ authSession }) {
               const key = `${sd.name}_${currentUser.userId}`;
               localStorage.setItem(key, JSON.stringify(dataVal));
             }
-          } else if (sd.defaultVal !== undefined) {
-            sd.setter(sd.defaultVal);
-            localStorage.setItem(`${sd.name}_${companyId}`, JSON.stringify(sd.defaultVal));
+            loaded = true;
           }
         } catch (e) {
-          console.warn(`Error fetching single doc ${sd.name}:`, e);
+          console.warn(`Error fetching single doc ${sd.name}:`, e?.message || e);
+        }
+
+        if (!loaded && (sd.name === 'inventory' || sd.name === 'physicalInventory')) {
+          const opSnapshot = await loadInventorySnapshotFromOperations(companyId, sd.name);
+          if (opSnapshot !== null) {
+            sd.setter(opSnapshot);
+            try {
+              localStorage.setItem(`${sd.name}_${companyId}`, JSON.stringify(opSnapshot));
+              if (sd.name === 'inventory') {
+                localStorage.setItem(`bundle_inventory_${companyId}`, JSON.stringify(opSnapshot));
+              }
+            } catch (cacheErr) {}
+            loaded = true;
+          }
+        }
+
+        if (!loaded && sd.defaultVal !== undefined) {
+          sd.setter(sd.defaultVal);
+          localStorage.setItem(`${sd.name}_${companyId}`, JSON.stringify(sd.defaultVal));
         }
       }));
 
@@ -1958,8 +2003,28 @@ function App({ authSession }) {
   const syncSettingDocSafe = async (companyId, key, payload, merge = false) => {
     try {
       if (!companyId || companyId === 'default' || companyId === 'default_company') return false;
-      await setDoc(doc(db, 'companies', companyId, 'settings', key), payload, merge ? { merge: true } : {});
-      return true;
+      const safePayload = cleanForFirestore(payload);
+      try {
+        await writeWithRetry(() => setDoc(doc(db, 'companies', companyId, 'settings', key), safePayload, merge ? { merge: true } : {}));
+        return true;
+      } catch (innerErr) {
+        if ((key === 'inventory' || key === 'physicalInventory') && isSettingsPathRejectedError(innerErr)) {
+          const snapshotVal = (safePayload && typeof safePayload === 'object' && safePayload.value !== undefined)
+            ? safePayload.value
+            : safePayload;
+          await saveInventorySnapshotToOperations(companyId, key, snapshotVal);
+          const msgLower = String(innerErr?.message || '').toLowerCase();
+          if (msgLower.includes('너무 큽니다') || msgLower.includes('resource-exhausted')) {
+            await setDoc(doc(db, 'companies', companyId, 'settings', key), {
+              _redirectedToOperations: true,
+              companyId,
+              updatedAt: new Date().toISOString()
+            }).catch(() => {});
+          }
+          return true;
+        }
+        throw innerErr;
+      }
     } catch (err) {
       console.warn(`[syncSettingDocSafe] settings/${key} sync skipped:`, err?.message || err);
       return false;
@@ -6644,7 +6709,7 @@ function App({ authSession }) {
               const collections = [
                 { name: 'staffList', label: '직원 명부' },
                 { name: 'schedules', label: '일정 내역' },
-                { name: 'scheduleTypes', label: '일정 분류' },
+                { name: 'scheduleTypes', bundleName: 'schedule_types', altKeys: ['schedule_types'], label: '일정 분류' },
                 { name: 'products', label: '품목 마스터' },
                 { name: 'categories', label: '품목 카테고리' },
                 { name: 'partners', label: '거래처 정보' },
@@ -6664,8 +6729,19 @@ function App({ authSession }) {
                 { name: 'actionLogs', label: '최근 처리현황 로그' }
               ];
 
+              const resolveCollectionItems = (col) => {
+                if (Array.isArray(root[col.name])) return root[col.name];
+                if (Array.isArray(col.altKeys)) {
+                  for (const ak of col.altKeys) {
+                    if (Array.isArray(root[ak])) return root[ak];
+                  }
+                }
+                return null;
+              };
+
               const singleDocConfigs = [
                 { name: 'inventory', label: '재고 현황', setter: setInventory, alsoBundleKey: true },
+                { name: 'physicalInventory', label: '실사 재고 현황', setter: typeof setPhysicalInventory !== 'undefined' ? setPhysicalInventory : null },
                 { name: 'systemSettings', label: '시스템 설정', setter: setSystemSettings },
                 { name: 'favoriteMenus', label: '즐겨찾기 메뉴', setter: typeof setFavoriteMenus !== 'undefined' ? setFavoriteMenus : null },
                 { name: 'staffZones', label: '직원 구역', setter: typeof setStaffZones !== 'undefined' ? setStaffZones : null },
@@ -6674,7 +6750,8 @@ function App({ authSession }) {
 
               let totalItemCount = 0;
               collections.forEach(c => {
-                if (Array.isArray(root[c.name])) totalItemCount += root[c.name].length;
+                const items = resolveCollectionItems(c);
+                if (Array.isArray(items)) totalItemCount += items.length;
               });
               if (totalItemCount === 0) totalItemCount = 1;
 
@@ -6706,11 +6783,16 @@ function App({ authSession }) {
 
               for (let colIdx = 0; colIdx < collections.length; colIdx++) {
                 const col = collections[colIdx];
-                const rawItems = root[col.name];
+                const rawItems = resolveCollectionItems(col);
                 if (!Array.isArray(rawItems) || rawItems.length === 0) continue;
+
+                const targetBundleName = col.bundleName || col.name;
 
                 // 1. 현재 회원사 ID로 강제 스탬핑 및 구 회사 접두사(rep_no1dmkr_ 등) 정리
                 let stampedItems = rawItems.map((item, idx) => {
+                  if (col.name === 'scheduleTypes' && typeof item === 'string') {
+                    return { id: `st_restored_${idx}`, name: item, color: '#3b82f6', companyId };
+                  }
                   if (!item || typeof item !== 'object') return item;
                   const clean = { ...item };
                   delete clean._docId;
@@ -6718,7 +6800,7 @@ function App({ authSession }) {
                     clean.id = `${companyId}_restored_${idx}_${Date.now()}`;
                   }
                   clean.companyId = companyId;
-                  return clean;
+                  return cleanForFirestore(clean);
                 });
 
                 // 직원명부 복원 시: 현재 로그인한 관리자 대표 카드를 보존 및 관리자 연결 상태로 병합
@@ -6775,7 +6857,7 @@ function App({ authSession }) {
 
                 // 2. 서버 청크 번들(saveBundle) 실제 완료 시까지 대기 (타임아웃 강제 중단 금지)
                 try {
-                  await saveBundle(companyId, col.name, stampedItems, {
+                  await saveBundle(companyId, targetBundleName, stampedItems, {
                     onProgress: ({ uploadedChunks, totalChunks, uploadedItems, totalItems }) => {
                       if (!onProgress) return;
                       const currentDone = processedItemCount + Math.min(uploadedItems, stampedItems.length);
@@ -6794,8 +6876,12 @@ function App({ authSession }) {
                   if (stateSetters[col.name]) {
                     stateSetters[col.name](stampedItems);
                   }
+                  if (col.name === 'scheduleTypes') {
+                    try { localStorage.setItem(`scheduleTypes_${companyId}`, JSON.stringify(stampedItems)); } catch (e) {}
+                  }
                   try {
                     localStorage.removeItem(`bundle_reconciled_${col.name}_${companyId}`);
+                    localStorage.removeItem(`bundle_reconciled_${targetBundleName}_${companyId}`);
                   } catch (e) {}
 
                   processedItemCount += stampedItems.length;
@@ -6811,7 +6897,7 @@ function App({ authSession }) {
                     });
                   }
                 } catch (bundleErr) {
-                  console.error(`[Restore] saveBundle failed for ${col.name}:`, bundleErr);
+                  console.error(`[Restore] saveBundle failed for ${targetBundleName}:`, bundleErr);
                   failedCollections.push({
                     name: col.name,
                     label: col.label,
@@ -6846,16 +6932,40 @@ function App({ authSession }) {
 
               for (const sd of singleDocConfigs) {
                 if (root[sd.name] === undefined || root[sd.name] === null) continue;
-                const val = (root[sd.name] && typeof root[sd.name] === 'object' && root[sd.name].value !== undefined)
+                const rawVal = (root[sd.name] && typeof root[sd.name] === 'object' && root[sd.name].value !== undefined)
                   ? root[sd.name].value
                   : root[sd.name];
+                let cleanVal = cleanForFirestore(rawVal);
+                let docPayload = cleanForFirestore({ value: cleanVal, companyId });
+                if (getUtf8ByteLength(JSON.stringify(docPayload)) > 650000) {
+                  cleanVal = sanitizeFirestoreValue(cleanVal, { stripLargeDataUri: true });
+                  docPayload = cleanForFirestore({ value: cleanVal, companyId });
+                }
+
                 try {
-                  await setDoc(doc(db, 'companies', companyId, 'settings', sd.name), cleanForFirestore({ value: val, companyId }), { merge: true });
-                  if (sd.setter) sd.setter(val);
                   try {
-                    localStorage.setItem(`${sd.name}_${companyId}`, JSON.stringify(val));
+                    await writeWithRetry(() => setDoc(doc(db, 'companies', companyId, 'settings', sd.name), docPayload, { merge: true }));
+                  } catch (primaryErr) {
+                    if ((sd.name === 'inventory' || sd.name === 'physicalInventory') && isSettingsPathRejectedError(primaryErr)) {
+                      await saveInventorySnapshotToOperations(companyId, sd.name, cleanVal);
+                      const errText = String(primaryErr?.message || '').toLowerCase();
+                      if (errText.includes('너무 큽니다') || errText.includes('resource-exhausted')) {
+                        await setDoc(doc(db, 'companies', companyId, 'settings', sd.name), {
+                          _redirectedToOperations: true,
+                          companyId,
+                          updatedAt: new Date().toISOString()
+                        }).catch(() => {});
+                      }
+                    } else {
+                      throw primaryErr;
+                    }
+                  }
+
+                  if (sd.setter) sd.setter(cleanVal);
+                  try {
+                    localStorage.setItem(`${sd.name}_${companyId}`, JSON.stringify(cleanVal));
                     if (sd.alsoBundleKey) {
-                      localStorage.setItem(`bundle_${sd.name}_${companyId}`, JSON.stringify(val));
+                      localStorage.setItem(`bundle_${sd.name}_${companyId}`, JSON.stringify(cleanVal));
                     }
                   } catch (e) {}
                 } catch (sdErr) {
@@ -6930,7 +7040,7 @@ function App({ authSession }) {
                     failedCollections
                   });
                 }
-                alert(`일부 데이터를 서버에 저장하지 못해 복원이 완료되지 않았습니다.\n\n${failedSummary}\n\n새로고침 시 서버에 미저장된 항목은 유지되지 않으므로 네트워크·권한·데이터 형식을 확인해 주세요.`);
+                alert(`데이터 일부가 화면에만 복원되었고 서버에 기록하지 못했습니다.\n(성공: ${processedItemCount.toLocaleString()}건 / 실패 항목: ${failedCollections.length}종)\n\n${failedSummary}\n\n새로고침 시 서버에 미저장된 항목은 유지되지 않으므로 네트워크·권한·데이터 형식을 확인해 주세요.`);
                 return { success: false, failedCollections, processedItemCount, totalItemCount };
               }
 

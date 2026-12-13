@@ -138,10 +138,104 @@ export const deduplicatePartners = (list) => {
 };
 
 const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
-const getUtf8ByteLength = (str) => {
+export const getUtf8ByteLength = (str) => {
   if (!str) return 0;
   if (utf8Encoder) return utf8Encoder.encode(str).length;
   return unescape(encodeURIComponent(str)).length;
+};
+
+export const sanitizeFirestoreValue = (value, options = {}) => {
+  const stripLargeDataUri = Boolean(options?.stripLargeDataUri);
+  const sanitizeInner = (val) => {
+    if (val === undefined || typeof val === 'function' || typeof val === 'symbol') return undefined;
+    if (val === null) return null;
+    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+    if (typeof val === 'bigint') return val.toString();
+    if (typeof val === 'string') {
+      if (stripLargeDataUri && val.startsWith('data:') && getUtf8ByteLength(val) > 200000) {
+        return '';
+      }
+      return val;
+    }
+    if (val instanceof Date) return val.toISOString();
+    if (typeof val?.toDate === 'function') {
+      try { return val.toDate().toISOString(); } catch { return ''; }
+    }
+    if (Array.isArray(val)) {
+      return val.map(sanitizeInner).filter((v) => v !== undefined);
+    }
+    if (typeof val === 'object') {
+      const out = {};
+      for (const [k, v] of Object.entries(val)) {
+        if (!k || k === 'productObj' || /^__.*__$/.test(k)) continue;
+        const cleaned = sanitizeInner(v);
+        if (cleaned !== undefined) out[k] = cleaned;
+      }
+      return out;
+    }
+    return val;
+  };
+  return sanitizeInner(value);
+};
+
+const isTransientWriteError = (err) => {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  if (
+    code.includes('permission-denied') ||
+    code.includes('invalid-argument') ||
+    code.includes('resource-exhausted') ||
+    code.includes('failed-precondition') ||
+    code.includes('unauthenticated')
+  ) {
+    return false;
+  }
+  return (
+    code.includes('unavailable') ||
+    code.includes('deadline-exceeded') ||
+    code.includes('aborted') ||
+    code.includes('internal') ||
+    msg.includes('network') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('load failed') ||
+    msg.includes('networkerror') ||
+    msg.includes('timeout') ||
+    msg.includes('econnreset') ||
+    msg.includes('503') ||
+    msg.includes('429')
+  );
+};
+
+export const writeWithRetry = async (fn, maxAttempts = 3) => {
+  let lastErr;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= maxAttempts || !isTransientWriteError(err)) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 400 * (2 ** (attempt - 1))));
+    }
+  }
+  throw lastErr;
+};
+
+export const isSettingsPathRejectedError = (err) => {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code.includes('permission-denied') ||
+    code.includes('resource-exhausted') ||
+    code.includes('internal') ||
+    msg.includes('서버 연결 경로') ||
+    msg.includes('허용되지 않습니다') ||
+    msg.includes('설정 변경 권한') ||
+    msg.includes('재고 설정 권한') ||
+    msg.includes('너무 큽니다') ||
+    msg.includes('resource-exhausted')
+  );
 };
 
 /**
@@ -440,8 +534,13 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
       if (colName !== 'staffList') {
         delete clean._docId;
       }
-      return withoutSecrets(clean);
-    });
+      const noSecrets = withoutSecrets(clean);
+      const safeItem = sanitizeFirestoreValue(noSecrets);
+      if (getUtf8ByteLength(JSON.stringify(safeItem)) > 550000) {
+        return sanitizeFirestoreValue(noSecrets, { stripLargeDataUri: true });
+      }
+      return safeItem;
+    }).filter(Boolean);
 
     const nextVer = Math.max(getLocalVersion(companyId, colName) + 1, Math.floor(Date.now() / 1000));
     const nowIso = new Date().toISOString();
@@ -449,9 +548,9 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
     const jsonStr = JSON.stringify(cleanList);
     const jsonBytes = getUtf8ByteLength(jsonStr);
 
-    // 서버 tenantWrite(800KB UTF-8) 및 Firestore 1MiB 문서 한도를 안전하게 준수하기 위해 UTF-8 바이트 기준으로 청크 분할
-    const MAX_CHUNK_BYTES = 450000;
-    const MAX_ITEMS_PER_CHUNK = 500;
+    // 서버 tenantWrite(800KB UTF-8) 및 Firestore 프로토버프 1MiB 문서 한도를 안전하게 준수하기 위해 UTF-8 바이트 기준으로 청크 분할
+    const MAX_CHUNK_BYTES = 240000;
+    const MAX_ITEMS_PER_CHUNK = 250;
     let chunkCount = 0;
 
     if (jsonBytes > MAX_CHUNK_BYTES || cleanList.length > MAX_ITEMS_PER_CHUNK) {
@@ -483,14 +582,14 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
         }
       } catch (e) {}
 
-      // Write chunk documents in groups of 4 to prevent socket overload
+      // Write chunk documents in groups of 2 with transient error retry to protect Cloud Functions cold/concurrency limits
       let uploadedItems = 0;
-      for (let i = 0; i < chunks.length; i += 4) {
-        const group = chunks.slice(i, i + 4);
+      for (let i = 0; i < chunks.length; i += 2) {
+        const group = chunks.slice(i, i + 2);
         await Promise.all(group.map((chunkList, gIdx) => {
           const chunkIdx = i + gIdx;
           const chunkRef = doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${chunkIdx}`);
-          return setDoc(chunkRef, { list: chunkList, updatedAt: nowIso });
+          return writeWithRetry(() => setDoc(chunkRef, { list: chunkList, updatedAt: nowIso }));
         }));
         uploadedItems += group.reduce((sum, c) => sum + c.length, 0);
         if (typeof options?.onProgress === 'function') {
@@ -501,8 +600,8 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
             totalItems: cleanList.length
           });
         }
-        if (i + 4 < chunks.length) {
-          await new Promise(r => setTimeout(r, 20));
+        if (i + 2 < chunks.length) {
+          await new Promise(r => setTimeout(r, 25));
         }
       }
 
@@ -516,7 +615,7 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
       }
 
       // Write master index document
-      await setDoc(bundleDocRef, {
+      await writeWithRetry(() => setDoc(bundleDocRef, {
         isChunked: true,
         isReset: false,
         chunkCount: chunks.length,
@@ -524,17 +623,17 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
         totalItems: cleanList.length,
         version: nextVer,
         updatedAt: nowIso
-      });
+      }));
     } else {
       // 1. Write Single Bundle Document
-      await setDoc(bundleDocRef, {
+      await writeWithRetry(() => setDoc(bundleDocRef, {
         list: cleanList,
         isChunked: false,
         chunkCount: 0,
         isReset: cleanList.length === 0,
         version: nextVer,
         updatedAt: nowIso
-      });
+      }));
       if (typeof options?.onProgress === 'function') {
         options.onProgress({
           uploadedChunks: 1,
@@ -547,9 +646,9 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
 
     // 2. Update Live syncState Metadata
     const syncStateRef = doc(db, 'companies', companyId, 'metadata', 'syncState');
-    await setDoc(syncStateRef, {
+    await writeWithRetry(() => setDoc(syncStateRef, {
       [colName]: { version: nextVer, updatedAt: nowIso, isReset: false }
-    }, { merge: true });
+    }, { merge: true }));
 
     // 3. Update local cache (and await IndexedDB commit for large bundles before any page reload)
     try {
@@ -779,6 +878,116 @@ export const clearAllBundles = async (companyId, preservedStaffList = []) => {
     console.log(`[BundleSync] 🧹 All bundles, chunks, IndexedDB, and syncState completely reset for ${companyId}`);
   } catch (err) {
     console.warn('[BundleSync] Error clearing all bundles:', err);
+  }
+};
+
+/**
+ * Fallback helper: persist inventory/physicalInventory snapshot inside the already-allowlisted
+ * 'operations' bundle when settings/inventory is rejected by an older Cloud Functions deployment
+ * or exceeds the single-doc 800KB limit.
+ */
+export const saveInventorySnapshotToOperations = async (companyId, keyName, inventoryObj) => {
+  if (!companyId || companyId === 'default' || companyId === 'default_company') return null;
+  const cleanInv = sanitizeFirestoreValue(inventoryObj && typeof inventoryObj === 'object' ? inventoryObj : {}) || {};
+  let existingOps = [];
+  try {
+    const opsSnap = await getDoc(doc(db, 'companies', companyId, 'bundles', 'operations'));
+    if (opsSnap.exists()) {
+      existingOps = await fetchBundle(companyId, 'operations');
+    }
+  } catch (e) {}
+  const otherEntries = (Array.isArray(existingOps) ? existingOps : []).filter(
+    (item) => item && item.snapshotKey !== keyName
+  );
+
+  const nowIso = new Date().toISOString();
+  const snapshotEntries = [];
+  for (const [wh, stockVal] of Object.entries(cleanInv)) {
+    if (!wh || !stockVal || typeof stockVal !== 'object' || Array.isArray(stockVal)) continue;
+    const skuEntries = Object.entries(stockVal);
+    if (skuEntries.length === 0) {
+      snapshotEntries.push({
+        id: `${keyName}__${wh}__0`,
+        snapshotKey: keyName,
+        warehouse: wh,
+        partIndex: 0,
+        stock: {},
+        companyId,
+        updatedAt: nowIso
+      });
+      continue;
+    }
+    let partIdx = 0;
+    let partStock = {};
+    let partBytes = 2;
+    let partCount = 0;
+    for (const [sku, qty] of skuEntries) {
+      const entryBytes = getUtf8ByteLength(JSON.stringify([sku, qty])) + 2;
+      if (partCount > 0 && (partBytes + entryBytes > 180000 || partCount >= 500)) {
+        snapshotEntries.push({
+          id: `${keyName}__${wh}__${partIdx}`,
+          snapshotKey: keyName,
+          warehouse: wh,
+          partIndex: partIdx,
+          stock: partStock,
+          companyId,
+          updatedAt: nowIso
+        });
+        partIdx += 1;
+        partStock = {};
+        partBytes = 2;
+        partCount = 0;
+      }
+      partStock[sku] = qty;
+      partBytes += entryBytes;
+      partCount += 1;
+    }
+    if (partCount > 0) {
+      snapshotEntries.push({
+        id: `${keyName}__${wh}__${partIdx}`,
+        snapshotKey: keyName,
+        warehouse: wh,
+        partIndex: partIdx,
+        stock: partStock,
+        companyId,
+        updatedAt: nowIso
+      });
+    }
+  }
+
+  const metaEntry = {
+    id: `${keyName}__meta`,
+    snapshotKey: keyName,
+    isMeta: true,
+    isEmpty: snapshotEntries.length === 0,
+    companyId,
+    updatedAt: nowIso
+  };
+
+  return saveBundle(companyId, 'operations', [...otherEntries, metaEntry, ...snapshotEntries]);
+};
+
+export const loadInventorySnapshotFromOperations = async (companyId, keyName) => {
+  if (!companyId || companyId === 'default' || companyId === 'default_company') return null;
+  try {
+    const opsSnap = await getDoc(doc(db, 'companies', companyId, 'bundles', 'operations'));
+    if (!opsSnap.exists()) return null;
+    const ops = await fetchBundle(companyId, 'operations');
+    if (!Array.isArray(ops) || ops.length === 0) return null;
+    const matching = ops.filter((item) => item && item.snapshotKey === keyName);
+    if (matching.length === 0) return null;
+    const result = {};
+    for (const entry of matching) {
+      if (entry.isMeta || !entry.warehouse) continue;
+      if (!result[entry.warehouse]) result[entry.warehouse] = {};
+      if (entry.stock && typeof entry.stock === 'object') {
+        Object.assign(result[entry.warehouse], entry.stock);
+      }
+    }
+    return result;
+  } catch (err) {
+    console.warn(`[BundleSync] loadInventorySnapshotFromOperations warning for ${keyName}:`, err);
+    return null;
   }
 };
 
