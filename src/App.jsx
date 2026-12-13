@@ -7040,7 +7040,10 @@ function App({ authSession }) {
                     failedCollections
                   });
                 }
-                alert(`데이터 일부가 화면에만 복원되었고 서버에 기록하지 못했습니다.\n(성공: ${processedItemCount.toLocaleString()}건 / 실패 항목: ${failedCollections.length}종)\n\n${failedSummary}\n\n새로고침 시 서버에 미저장된 항목은 유지되지 않으므로 네트워크·권한·데이터 형식을 확인해 주세요.`);
+                const headerMsg = processedItemCount === 0
+                  ? `서버에 데이터를 저장하지 못했습니다.\n(성공: 0건 / 실패 항목: ${failedCollections.length}종)`
+                  : `일부 데이터만 서버에 저장되었고 나머지 항목은 기록하지 못했습니다.\n(성공: ${processedItemCount.toLocaleString()}건 / 실패 항목: ${failedCollections.length}종)`;
+                alert(`${headerMsg}\n\n${failedSummary}\n\n새로고침 시 서버에 미저장된 항목은 유지되지 않으므로 서버 설정·네트워크·권한을 확인해 주세요.`);
                 return { success: false, failedCollections, processedItemCount, totalItemCount };
               }
 

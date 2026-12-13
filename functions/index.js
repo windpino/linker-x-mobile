@@ -455,9 +455,16 @@ export const updateMembership = onCall(opts,async req=>{
 
 async function tenantContext(req){
  const account=await identity(req),cid=id(req.data?.companyId);
- const [m,c]=await Promise.all([membershipRef(account.uid,cid).get(),db.doc(`companies/${cid}`).get()]);
+ const [m,c,p]=await Promise.all([membershipRef(account.uid,cid).get(),db.doc(`companies/${cid}`).get(),platformRef(account.uid).get()]);
  const memData=m.data();
- if(!active(memData)||memData.companyId!==cid||!active(c.data())||!['tenant_admin','tenant_staff'].includes(memData.role))throw new HttpsError('permission-denied','승인된 회사 구성원만 접근할 수 있습니다.');
+ const isSuper=isPlatformSuperAdmin(account.uid,p.exists?p.data():null,req,account);
+ if(!active(memData)||memData.companyId!==cid||!active(c.data())||!['tenant_admin','tenant_staff'].includes(memData.role)){
+  if(isSuper&&active(c.data())){
+   const supportMember={uid:account.uid,companyId:cid,role:'tenant_admin',status:'active',isPlatformAdmin:true,isPlatformSupportMode:true,isCompanyAdmin:true,isMasterAdmin:true,permissions:{ALL:true,orders:true,loading:true,delivery:true,invoices:true,inventory:true,catalog:true,reports:true}};
+   return {uid:account.uid,cid,m:supportMember,company:c.data(),actorName:p.data()?.name||account.displayName||'슈퍼관리자',userId:String(p.data()?.userId||account.uid),isPlatformSupport:true};
+  }
+  throw new HttpsError('permission-denied','승인된 회사 구성원만 접근할 수 있습니다.');
+ }
  let staffData=null;
  if(typeof memData.legacyId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(memData.legacyId)){
   const profile=await db.doc(`companies/${cid}/staffList/${memData.legacyId}`).get();
@@ -545,13 +552,28 @@ export const tenantWrite = onCall(opts,async req=>{
  if(!['set','update'].includes(req.data?.operation))throw new HttpsError('invalid-argument','지원되지 않는 변경입니다.');
  const ref=db.doc(parts.join('/'));
  await db.runTransaction(async tx=>{
-  const [currentMember,currentCompany]=await Promise.all([tx.get(membershipRef(ctx.uid,ctx.cid)),tx.get(db.doc(`companies/${ctx.cid}`))]);
-  if(!active(currentMember.data())||currentMember.data().companyId!==ctx.cid||!active(currentCompany.data()))throw new HttpsError('permission-denied','승인 상태가 변경됐습니다.');
-  const current={...ctx,m:currentMember.data()};checkAccess(current,parts,true);
+  const [currentMember,currentCompany,currentPlatform]=await Promise.all([tx.get(membershipRef(ctx.uid,ctx.cid)),tx.get(db.doc(`companies/${ctx.cid}`)),tx.get(platformRef(ctx.uid))]);
+  if(!active(currentCompany.data()))throw new HttpsError('permission-denied','승인 상태가 변경됐습니다.');
+  let memberPayload=currentMember.data();
+  if(!active(memberPayload)||memberPayload.companyId!==ctx.cid){
+   if(ctx.isPlatformSupport&&isPlatformSuperAdmin(ctx.uid,currentPlatform.exists?currentPlatform.data():null,req)){
+    memberPayload=ctx.m;
+   }else{
+    throw new HttpsError('permission-denied','승인 상태가 변경됐습니다.');
+   }
+  }
+  const current={...ctx,m:memberPayload};checkAccess(current,parts,true);
   if(['staffList','partners'].includes(col)){ const existing=await tx.get(ref);if(existing.exists)for(const key of ['id','userId'])if(safe[key]!==undefined&&existing.data()[key]!==undefined&&String(safe[key])!==String(existing.data()[key]))throw new HttpsError('permission-denied','기존 계정 식별자를 변경할 수 없습니다.'); }
   if(col==='metadata'&&Object.keys(safe).some(k=>!canWriteCollection(current.m,k)))throw new HttpsError('permission-denied','동기화 권한이 변경됐습니다.');
   if(req.data.operation==='update'||parts.length===2)tx.update(ref,safe);else tx.set(ref,safe,{merge:req.data.merge===true});
  });
+ return {ok:true};
+});
+export const tenantDelete = onCall(opts,async req=>{
+ const ctx=await tenantContext(req),parts=legacyPath(req);
+ if(parts.length!==4||parts[2]!=='bundles'||!/_chunk_\d+$/.test(parts[3]))throw new HttpsError('permission-denied','보호된 계정·번들 삭제는 승인된 서버 작업이 필요합니다.');
+ checkAccess(ctx,parts,true);
+ await db.doc(parts.join('/')).delete();
  return {ok:true};
 });
 

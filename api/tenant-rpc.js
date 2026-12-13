@@ -1,0 +1,703 @@
+import { initializeApp, cert, getApps } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { getFirestore } from 'firebase-admin/firestore';
+import {
+  canReadCollection,
+  canWriteCollection,
+  hasCapability,
+  publicBusiness,
+  directoryProjection
+} from '../functions/tenantPolicy.js';
+
+const ADMIN_APP_NAME = 'vercel-tenant-rpc-admin';
+const PLATFORM_ADMIN_UIDS = new Set(['BL1Rp07y5CXPIVJhhiiajfgljN63']);
+const PLATFORM_ADMIN_GOOGLE_EMAILS = new Set(['windpino@gmail.com']);
+const READABLE_SETTINGS = [
+  'systemSettings',
+  'staffZones',
+  'staffJobTitles',
+  'recentActivity',
+  'favoriteMenus',
+  'dashboardConfig',
+  'licenseData',
+  'inventory',
+  'physicalInventory',
+  'cashBookData',
+  'receivablesConfig',
+  'payablesConfig'
+];
+
+const TENANT_ADMIN_SESSION_PERMS = {
+  ALL: true,
+  orders: true, loading: true, delivery: true, invoices: true, inventory: true, catalog: true, reports: true,
+  sales: true, purchase: true, product: true, warehouse: true, partner: true, account: true, schedule: true, report: true,
+  staff: true, settings: true, license: true,
+  '직원관리': true, '직원등록': true, '창고관리': true, '차량관리': true,
+  '거래처등록': true, '거래처관리': true, '거래처등록/관리': true,
+  '품목등록': true, '품목관리': true, '품목등록/관리': true,
+  '특별단가관리': true, '거래처별 특별단가 관리': true,
+  '실재고 입력': true, '재고이동': true, '재고조정 (손실처리)': true, '재고 불일치 현황': true, '재고보고서': true,
+  '일자별 재고현황': true, '최종 재고': true, '매입처별 재고현황': true, '창고별 기초재고 일괄설정': true,
+  '매출전표': true, '매출 전표': true, '매출전표내역': true, '매출원장': true, '매출처 미수금현황': true,
+  '수주': true, '수주 등록': true, '수주목록': true, '견적서': true, '견적서 관리': true,
+  '매입전표': true, '매입전표 등록': true, '매입원장': true, '매입전표 관리': true, '매입처미지급현황': true, '발주': true, '발주 등록': true,
+  '입금전표발행': true, '출금전표발행': true, '계좌관리': true, '입출금보고서': true, '결산보고서': true,
+  '일자별 입출금 현황': true, '계좌별 입출금 현황': true, '금전출납부': true, '경비출금': true,
+  '일정': true, '일정추가': true, '매출보고서': true, '종합매출보고서': true, '수주보고서': true,
+  '전표수정/삭제 보고서': true, '직원 실적 보고서': true, '미수금 보고서': true, '미수금관리': true,
+  '세금신고 지원 보고서': true, '전표 변경 삭제 현황': true, '최근 처리 현황': true, '최근 처리 현황 보고서': true, '최근 처리 이력 삭제 권한': true,
+  '데이터 전체 저장/불러오기/삭제': true, '거래처 엑셀파일로 저장/불러오기/삭제': true,
+  '품목 엑셀파일로 저장/불러오기/삭제': true, '재고이동 내역 저장/불러오기/삭제': true,
+  '매출처원장 저장/불러오기/삭제': true, '매입처원장 저장/불러오기/삭제': true, '구글스프레드시트 연동': true,
+  '거래처몰': true, '환경설정': true, '회사/시스템 환경설정': true, '정품등록': true,
+  '모바일_수주': true, '모바일_상차': true, '모바일_재고이동': true, '모바일_매출전표발행': true, '모바일_상품등록': true, '모바일_거래처등록': true,
+  '상품금액노출': true, '발주_상품금액노출': true, '타창고주문확인': true,
+  '과거일자 전표발행': true, '과거일자 입금전표발행': true, '대시보드 달력 매입매출표기': true, '달력 매입매출표기': true,
+  viewAllInventoryMovements: true, allowSpecialPriceSave: true, allowAllEditDelete: true, viewOtherWarehouseOrders: true,
+  viewRecentActivity: true, deleteRecentActivity: true, allowPastDateSlip: true, allowPastDateDeposit: true,
+  viewCalendarSalesPurchases: true, showPurchasePrice: true
+};
+
+class RpcError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function getAdminInstances() {
+  const existing = getApps().find((a) => a.name === ADMIN_APP_NAME);
+  if (existing) {
+    return { adminAuth: getAuth(existing), adminDb: getFirestore(existing) };
+  }
+
+  let serviceAccount = null;
+  if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    try {
+      serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    } catch {
+      return null;
+    }
+  } else if (
+    process.env.FIREBASE_PROJECT_ID &&
+    process.env.FIREBASE_CLIENT_EMAIL &&
+    process.env.FIREBASE_PRIVATE_KEY
+  ) {
+    serviceAccount = {
+      projectId: process.env.FIREBASE_PROJECT_ID,
+      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+      privateKey: String(process.env.FIREBASE_PRIVATE_KEY).replace(/\\n/g, '\n')
+    };
+  } else if (process.env.FIRESTORE_EMULATOR_HOST && process.env.FIREBASE_AUTH_EMULATOR_HOST) {
+    const app = initializeApp(
+      { projectId: process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || 'demo-linker-auth' },
+      ADMIN_APP_NAME
+    );
+    return { adminAuth: getAuth(app), adminDb: getFirestore(app) };
+  }
+
+  if (!serviceAccount) return null;
+  const app = initializeApp({ credential: cert(serviceAccount) }, ADMIN_APP_NAME);
+  return { adminAuth: getAuth(app), adminDb: getFirestore(app) };
+}
+
+const active = (data) => data?.status === 'active';
+const id = (v) => {
+  if (typeof v !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(v)) {
+    throw new RpcError(400, 'invalid-argument', '잘못된 식별자입니다.');
+  }
+  return v;
+};
+const bundleBase = (name) => String(name || '').replace(/_chunk_\d+$/, '');
+
+function isPlatformSuperAdmin(uid, platformData, decoded, account) {
+  const email = String(decoded?.email || account?.email || '').toLowerCase().trim();
+  const isVerifiedGoogleSuper =
+    PLATFORM_ADMIN_GOOGLE_EMAILS.has(email) &&
+    decoded?.email_verified === true &&
+    account?.emailVerified === true;
+  const hasClaim =
+    decoded?.superAdmin === true ||
+    decoded?.platform_admin === true ||
+    decoded?.role === 'super_admin';
+  return (
+    PLATFORM_ADMIN_UIDS.has(uid) ||
+    isVerifiedGoogleSuper ||
+    hasClaim ||
+    (active(platformData) && ['super_admin', 'platform_admin'].includes(platformData.role))
+  );
+}
+
+function legacyPath(data) {
+  const parts = String(data?.path || '').split('/');
+  if (
+    parts.length < 2 ||
+    parts.length > 4 ||
+    parts[0] !== 'companies' ||
+    parts[1] !== data?.companyId ||
+    parts.some((p) => !p || p === '.' || p === '..')
+  ) {
+    throw new RpcError(400, 'invalid-argument', '회사 내부의 허용된 경로만 사용할 수 있습니다.');
+  }
+  return parts;
+}
+
+function checkAccess(ctx, parts, write = false) {
+  const col = parts[2];
+  const key = parts[3];
+  if (parts.length === 2) {
+    if (write && ctx.m.role !== 'tenant_admin') {
+      throw new RpcError(403, 'permission-denied', '회사 관리자 권한이 필요합니다.');
+    }
+    return;
+  }
+  if (col === 'bundles') {
+    if (!key) throw new RpcError(403, 'permission-denied', '번들 목록 접근은 허용되지 않습니다.');
+    if (!(write ? canWriteCollection(ctx.m, bundleBase(key)) : canReadCollection(ctx.m, bundleBase(key)))) {
+      throw new RpcError(403, 'permission-denied', '해당 번들 권한이 없습니다.');
+    }
+    return;
+  }
+  if (col === 'metadata' && key === 'syncState') return;
+  if (col === 'userDashboardConfig') {
+    const ownKeys = new Set([ctx.uid, ctx.m.legacyId, ctx.userId, ctx.actorName].filter(Boolean).map((v) => String(v).trim()));
+    if (!key || !ownKeys.has(String(key).trim())) {
+      throw new RpcError(403, 'permission-denied', '본인의 대시보드 설정만 접근할 수 있습니다.');
+    }
+    return;
+  }
+  if (col === 'settings' && READABLE_SETTINGS.includes(key)) {
+    if (['inventory', 'physicalInventory'].includes(key)) {
+      if (!hasCapability(ctx.m, write ? ['inventory', 'invoices', 'orders', 'loading', 'delivery'] : ['inventory', 'invoices', 'orders', 'loading', 'delivery', 'reports'])) {
+        throw new RpcError(403, 'permission-denied', '재고 설정 권한이 없습니다.');
+      }
+      return;
+    }
+    if (['cashBookData', 'receivablesConfig', 'payablesConfig'].includes(key)) {
+      if (!hasCapability(ctx.m, ['invoices', 'reports'])) {
+        throw new RpcError(403, 'permission-denied', '회계 설정 권한이 없습니다.');
+      }
+      return;
+    }
+    if (write && ctx.m.role !== 'tenant_admin') {
+      throw new RpcError(403, 'permission-denied', '설정 변경 권한이 없습니다.');
+    }
+    return;
+  }
+  if (['staffList', 'partners'].includes(col) && (write ? canWriteCollection(ctx.m, col) : canReadCollection(ctx.m, col))) {
+    return;
+  }
+  throw new RpcError(403, 'permission-denied', '이 경로는 서버 연결 경로에서 허용되지 않습니다.');
+}
+
+async function resolveTenantContext(adminDb, account, decoded, data) {
+  const cid = id(data?.companyId);
+  const membershipRef = adminDb.doc(`authz/${account.uid}/companies/${cid}`);
+  const platformRef = adminDb.doc(`platformAccess/${account.uid}`);
+  const [mSnap, cSnap, pSnap] = await Promise.all([
+    membershipRef.get(),
+    adminDb.doc(`companies/${cid}`).get(),
+    platformRef.get()
+  ]);
+
+  const companyData = cSnap.data();
+  const isSuper = isPlatformSuperAdmin(account.uid, pSnap.exists ? pSnap.data() : null, decoded, account);
+
+  let memData = mSnap.data();
+  if (!active(memData) || memData.companyId !== cid || !['tenant_admin', 'tenant_staff'].includes(memData.role)) {
+    if (isSuper && active(companyData)) {
+      memData = {
+        uid: account.uid,
+        companyId: cid,
+        role: 'tenant_admin',
+        status: 'active',
+        isPlatformAdmin: true,
+        isPlatformSupportMode: true,
+        isCompanyAdmin: true,
+        isMasterAdmin: true,
+        permissions: TENANT_ADMIN_SESSION_PERMS
+      };
+      return {
+        uid: account.uid,
+        cid,
+        m: memData,
+        company: companyData,
+        actorName: pSnap.data()?.name || account.displayName || '슈퍼관리자',
+        userId: String(pSnap.data()?.userId || account.uid),
+        isPlatformSupport: true
+      };
+    }
+    throw new RpcError(403, 'permission-denied', '승인된 회사 구성원만 접근할 수 있습니다.');
+  }
+
+  if (!active(companyData)) {
+    throw new RpcError(403, 'permission-denied', '승인된 회사 구성원만 접근할 수 있습니다.');
+  }
+
+  let staffData = null;
+  if (typeof memData.legacyId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(memData.legacyId)) {
+    const profile = await adminDb.doc(`companies/${cid}/staffList/${memData.legacyId}`).get();
+    if (profile.exists) staffData = profile.data() || {};
+  }
+  if (!staffData) {
+    const q = await adminDb.collection(`companies/${cid}/staffList`).where('linkedUid', '==', account.uid).limit(1).get();
+    if (!q.empty) staffData = q.docs[0].data() || {};
+  }
+  if (!staffData) {
+    if (memData.role === 'tenant_admin') {
+      return {
+        uid: account.uid,
+        cid,
+        m: memData,
+        company: companyData,
+        actorName: companyData?.ceo || account.displayName || '관리자',
+        userId: String(memData?.userId || ''),
+        isPlatformSupport: false
+      };
+    }
+    throw new RpcError(412, 'failed-precondition', '연결된 직원 문서가 없습니다.');
+  }
+  return {
+    uid: account.uid,
+    cid,
+    m: memData,
+    company: companyData,
+    actorName: staffData.name,
+    userId: String(staffData?.userId || memData?.userId || ''),
+    isPlatformSupport: false
+  };
+}
+
+function buildSessionUser(uid, cid, membership, profile, company = null, accountEmail = '') {
+  const safe = {};
+  for (const key of ['id', 'userId', 'name', 'jobTitle', 'warehouse', 'phone', 'email', 'zone']) {
+    if (profile?.[key] !== undefined) safe[key] = profile[key];
+  }
+  const isTenantAdminRole = membership.role === 'tenant_admin';
+  const repEmail = String(company?.representativeEmail || company?.email || '').toLowerCase().trim();
+  const userEmail = String(accountEmail || profile?.linkedEmail || profile?.email || '').toLowerCase().trim();
+  const isRepresentative = Boolean(
+    isTenantAdminRole && (
+      (company?.ownerUid && String(company.ownerUid) === String(uid)) ||
+      (repEmail && userEmail && repEmail === userEmail) ||
+      profile?.isRepresentative === true
+    )
+  );
+  const resolvedJobTitle = isRepresentative
+    ? (['대표', '대표자', '대표이사'].includes(safe.jobTitle) ? safe.jobTitle : '대표')
+    : (isTenantAdminRole ? (safe.jobTitle || '관리자') : safe.jobTitle);
+
+  const staffPermissions = {
+    ...(membership.permissions || {}),
+    sales: ['orders', 'loading', 'delivery', 'invoices'].some((k) => membership.permissions?.[k] === true),
+    purchase: membership.permissions?.invoices === true,
+    product: membership.permissions?.catalog === true,
+    warehouse: membership.permissions?.catalog === true,
+    partner: membership.permissions?.orders === true,
+    account: membership.permissions?.invoices === true,
+    schedule: membership.permissions?.orders === true,
+    report: membership.permissions?.reports === true
+  };
+
+  return {
+    ...safe,
+    ...(resolvedJobTitle ? { jobTitle: resolvedJobTitle } : {}),
+    ...(userEmail && !safe.email ? { email: userEmail } : {}),
+    id: safe.id || membership.legacyId || uid,
+    userId: safe.userId || membership.legacyId || uid,
+    authUid: uid,
+    companyId: cid,
+    legacyId: membership.legacyId,
+    partnerId: membership.partnerId || null,
+    role: ({ tenant_admin: 'admin', tenant_staff: 'staff', partner: 'partner', platform_admin: 'super_admin' })[membership.role],
+    authRole: membership.role,
+    isTenantAdmin: isTenantAdminRole,
+    isCompanyAdmin: isTenantAdminRole,
+    isMasterAdmin: isTenantAdminRole,
+    isAdmin: isTenantAdminRole,
+    isRepresentative,
+    ...(repEmail || (isRepresentative && userEmail) ? { representativeEmail: repEmail || userEmail } : {}),
+    permissions: isTenantAdminRole ? { ...TENANT_ADMIN_SESSION_PERMS, ...(membership.permissions || {}) } : staffPermissions,
+    ...(isTenantAdminRole ? {
+      allowAllEditDelete: true,
+      allowSpecialPriceSave: true,
+      allowPastDateSlip: true,
+      allowPastDateDeposit: true,
+      viewAllInventoryMovements: true,
+      viewOtherWarehouseOrders: true,
+      viewRecentActivity: true,
+      deleteRecentActivity: true,
+      viewCalendarSalesPurchases: true,
+      showPurchasePrice: true,
+      restrictPartnerSearch: false
+    } : {}),
+    status: 'active',
+    isPlatformAdmin: membership.role === 'platform_admin'
+  };
+}
+
+async function handleAuthSession(adminDb, account, decoded, data) {
+  const cid = id(data?.companyId);
+  const pSnap = await adminDb.doc(`platformAccess/${account.uid}`).get();
+  const pData = pSnap.exists ? pSnap.data() : null;
+  const isSuper = isPlatformSuperAdmin(account.uid, pData, decoded, account);
+
+  if (cid === 'linker_x_hq') {
+    const isOps = active(pData) && ['support', 'subscription', 'developer', 'super_admin', 'platform_admin'].includes(pData.role);
+    if (!isSuper && !isOps) {
+      throw new RpcError(403, 'permission-denied', '플랫폼 운영팀 권한이 필요합니다.');
+    }
+    return {
+      authUid: account.uid,
+      companyId: 'linker_x_hq',
+      companyName: '링커엑스(Linker X) 본사 운영팀',
+      role: isSuper ? 'super_admin' : pData.role,
+      authRole: isSuper ? 'platform_admin' : 'platform_ops',
+      isPlatformAdmin: isSuper,
+      isPlatformStaff: true,
+      name: pData?.name || account.displayName || '운영자',
+      email: account.email,
+      permissions: pData?.permissions || {},
+      status: 'active'
+    };
+  }
+
+  const [mSnap, cSnap] = await Promise.all([
+    adminDb.doc(`authz/${account.uid}/companies/${cid}`).get(),
+    adminDb.doc(`companies/${cid}`).get()
+  ]);
+  const membership = mSnap.data();
+  const companyData = cSnap.data();
+
+  if (!active(membership) || !active(companyData) || membership.companyId !== cid) {
+    if (isSuper && active(companyData)) {
+      return {
+        authUid: account.uid,
+        id: account.uid,
+        userId: pData?.userId || account.email || account.uid,
+        companyId: cid,
+        companyName: companyData?.name || cid,
+        role: 'super_admin',
+        authRole: 'platform_admin',
+        isPlatformAdmin: true,
+        isPlatformSupportMode: true,
+        isTenantAdmin: true,
+        isCompanyAdmin: true,
+        isMasterAdmin: true,
+        isAdmin: true,
+        name: pData?.name || account.displayName || '슈퍼관리자',
+        email: account.email,
+        permissions: { ...TENANT_ADMIN_SESSION_PERMS },
+        status: 'active'
+      };
+    }
+    throw new RpcError(403, 'permission-denied', '회사 소속 승인 또는 사용 상태를 확인해 주세요.');
+  }
+
+  const kind = membership.role === 'partner' ? 'partners' : 'staffList';
+  let profile = null;
+  if (typeof membership.legacyId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(membership.legacyId)) {
+    const snap = await adminDb.doc(`companies/${cid}/${kind}/${membership.legacyId}`).get();
+    if (snap.exists) profile = snap.data();
+  }
+  if (!profile && kind === 'staffList') {
+    const q = await adminDb.collection(`companies/${cid}/staffList`).where('linkedUid', '==', account.uid).limit(1).get();
+    if (!q.empty) profile = q.docs[0].data();
+  }
+  if (!profile && membership.role === 'tenant_admin') {
+    profile = { id: account.uid, userId: membership.userId || account.uid, name: companyData?.ceo || account.displayName || '관리자', email: account.email };
+  }
+  if (!profile) {
+    throw new RpcError(412, 'failed-precondition', '연결된 업무 계정이 없습니다.');
+  }
+  return buildSessionUser(account.uid, cid, membership, profile, companyData, account.email || '');
+}
+
+async function handleGetMyWorkspaces(adminDb, account, decoded) {
+  const uid = account.uid;
+  const email = String(account.email || '').toLowerCase().trim();
+  const workspaces = [];
+
+  const pSnap = await adminDb.doc(`platformAccess/${uid}`).get();
+  const pData = pSnap.exists ? pSnap.data() : null;
+  const isSuper = isPlatformSuperAdmin(uid, pData, decoded, account);
+  const isOps = active(pData) && ['support', 'subscription', 'developer', 'super_admin', 'platform_admin'].includes(pData.role);
+  if (isSuper || isOps) {
+    const role = isSuper ? 'super_admin' : pData.role;
+    workspaces.push({
+      companyId: 'linker_x_hq',
+      companyName: '링커엑스(Linker X) 본사 운영팀',
+      role,
+      authRole: isSuper ? 'platform_admin' : 'platform_ops',
+      isPlatformStaff: true,
+      isSuperAdmin: isSuper,
+      type: 'platform_ops',
+      roleLabel: role === 'super_admin' ? '최고 운영 관리자 (슈퍼관리자)' : '운영팀 담당자'
+    });
+  }
+
+  const membershipsSnap = await adminDb.collection(`authz/${uid}/companies`).where('status', '==', 'active').limit(20).get();
+  for (const docSnap of membershipsSnap.docs) {
+    const mem = docSnap.data();
+    const compDoc = await adminDb.doc(`companies/${mem.companyId}`).get();
+    const compData = compDoc.data();
+    if (active(compData)) {
+      const isPartner = mem.role === 'partner';
+      let partnerName = '';
+      if (isPartner && mem.partnerId) {
+        const partnerDoc = await adminDb.doc(`companies/${mem.companyId}/partners/${mem.partnerId}`).get();
+        partnerName = partnerDoc.data()?.name || mem.partnerId;
+      }
+      workspaces.push({
+        companyId: mem.companyId,
+        companyName: compData.name || mem.companyId,
+        role: mem.role === 'tenant_admin' ? 'admin' : isPartner ? 'partner' : 'staff',
+        authRole: mem.role,
+        isTenantAdmin: mem.role === 'tenant_admin',
+        type: isPartner ? 'partner_order' : 'company_work',
+        roleLabel: mem.role === 'tenant_admin' ? '회사 관리자 (Admin)' : isPartner ? `거래처 주문 (${partnerName || '고객사'})` : '직원 (Staff)',
+        partnerId: mem.partnerId || null,
+        partnerName: partnerName || null
+      });
+    }
+  }
+
+  let pendingInvitations = [];
+  if (email) {
+    const invSnap = await adminDb.collection('invitations')
+      .where('targetEmail', '==', email)
+      .where('status', '==', 'pending')
+      .limit(10)
+      .get();
+    pendingInvitations = invSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  }
+
+  return { workspaces, pendingInvitations, isPlatformAdmin: isSuper };
+}
+
+async function handleTenantRead(adminDb, account, decoded, data) {
+  const ctx = await resolveTenantContext(adminDb, account, decoded, data);
+  const parts = legacyPath(data);
+  checkAccess(ctx, parts, false);
+  const path = parts.join('/');
+  const col = parts[2];
+
+  const project = (raw, docId) => {
+    let result = publicBusiness(raw);
+    if (['staffList', 'partners'].includes(col)) {
+      result = directoryProjection(col, { ...raw, _docId: docId, companyId: ctx.cid }, ctx.m, ctx.actorName);
+    }
+    if (col === 'bundles') {
+      const base = bundleBase(parts[3]);
+      const list = raw?.list || raw?.items;
+      if (Array.isArray(list)) {
+        const projected = list
+          .map((x) => directoryProjection(base, { ...x, companyId: ctx.cid }, ctx.m, ctx.actorName))
+          .filter(Boolean);
+        result = { ...result, list: projected };
+        if (Array.isArray(raw?.items)) result.items = projected;
+      }
+    }
+    if (col === 'metadata' && result && typeof result === 'object') {
+      result = Object.fromEntries(Object.entries(result).filter(([k]) => canReadCollection(ctx.m, k)));
+    }
+    return result;
+  };
+
+  if (parts.length === 3) {
+    const snap = await adminDb.collection(path).limit(2001).get();
+    if (snap.size > 2000) {
+      throw new RpcError(429, 'resource-exhausted', '분할 조회가 필요한 데이터입니다.');
+    }
+    return {
+      docs: snap.docs.map((d) => ({ id: d.id, data: project(d.data(), d.id) })).filter((d) => d.data !== null)
+    };
+  }
+  const snapshot = await adminDb.doc(path).get();
+  if (!snapshot.exists) return { exists: false, id: parts.at(-1) };
+  const value = project(snapshot.data(), snapshot.id);
+  return { exists: value !== null, id: snapshot.id, data: value };
+}
+
+async function handleTenantWrite(adminDb, account, decoded, data) {
+  const ctx = await resolveTenantContext(adminDb, account, decoded, data);
+  const parts = legacyPath(data);
+  checkAccess(ctx, parts, true);
+  if (parts.length % 2 !== 0) {
+    throw new RpcError(400, 'invalid-argument', '문서 경로가 필요합니다.');
+  }
+  const col = parts[2];
+  const input = data?.data;
+  if (!input || Array.isArray(input) || typeof input !== 'object') {
+    throw new RpcError(400, 'invalid-argument', '문서 객체가 필요합니다.');
+  }
+  if (Buffer.byteLength(JSON.stringify(input), 'utf8') > 800000) {
+    throw new RpcError(413, 'resource-exhausted', '요청 데이터가 너무 큽니다.');
+  }
+  let safe = publicBusiness(input);
+  if (col === 'metadata') {
+    if (Object.keys(safe).some((k) => !canWriteCollection(ctx.m, k))) {
+      throw new RpcError(403, 'permission-denied', '허용되지 않은 동기화 항목입니다.');
+    }
+  }
+  if (col === 'bundles' && Array.isArray(safe.list)) {
+    safe.list = safe.list.map((item) => ({ ...item, companyId: ctx.cid }));
+  }
+  if (['staffList', 'partners'].includes(col)) {
+    safe = { ...safe, companyId: ctx.cid };
+  }
+  if (parts.length === 2) {
+    const allowed = ['name', 'address', 'phone', 'managerContact', 'ceo', 'ceoName', 'businessNo', 'updatedAt'];
+    if (Object.keys(safe).some((k) => !allowed.includes(k))) {
+      throw new RpcError(403, 'permission-denied', '회사 상태·권한·구독 변경은 이 경로에서 허용되지 않습니다.');
+    }
+  }
+  if (!['set', 'update'].includes(data?.operation)) {
+    throw new RpcError(400, 'invalid-argument', '지원되지 않는 변경입니다.');
+  }
+
+  const ref = adminDb.doc(parts.join('/'));
+  const membershipRef = adminDb.doc(`authz/${ctx.uid}/companies/${ctx.cid}`);
+  const companyRef = adminDb.doc(`companies/${ctx.cid}`);
+  const platformRef = adminDb.doc(`platformAccess/${ctx.uid}`);
+
+  await adminDb.runTransaction(async (tx) => {
+    const [currentMemberSnap, currentCompanySnap, currentPlatformSnap] = await Promise.all([
+      tx.get(membershipRef),
+      tx.get(companyRef),
+      tx.get(platformRef)
+    ]);
+    const currentCompany = currentCompanySnap.data();
+    if (!active(currentCompany)) {
+      throw new RpcError(403, 'permission-denied', '승인 상태가 변경됐습니다.');
+    }
+
+    let currentMember = currentMemberSnap.data();
+    const isSuper = isPlatformSuperAdmin(ctx.uid, currentPlatformSnap.exists ? currentPlatformSnap.data() : null, decoded, account);
+    if (!active(currentMember) || currentMember.companyId !== ctx.cid) {
+      if (isSuper) {
+        currentMember = ctx.m;
+      } else {
+        throw new RpcError(403, 'permission-denied', '승인 상태가 변경됐습니다.');
+      }
+    }
+
+    const current = { ...ctx, m: currentMember };
+    checkAccess(current, parts, true);
+    if (['staffList', 'partners'].includes(col)) {
+      const existing = await tx.get(ref);
+      if (existing.exists) {
+        for (const key of ['id', 'userId']) {
+          if (safe[key] !== undefined && existing.data()[key] !== undefined && String(safe[key]) !== String(existing.data()[key])) {
+            throw new RpcError(403, 'permission-denied', '기존 계정 식별자를 변경할 수 없습니다.');
+          }
+        }
+      }
+    }
+    if (col === 'metadata' && Object.keys(safe).some((k) => !canWriteCollection(current.m, k))) {
+      throw new RpcError(403, 'permission-denied', '동기화 권한이 변경됐습니다.');
+    }
+    if (data.operation === 'update' || parts.length === 2) {
+      tx.update(ref, safe);
+    } else {
+      tx.set(ref, safe, { merge: data.merge === true });
+    }
+  });
+
+  return { ok: true };
+}
+
+async function handleTenantDelete(adminDb, account, decoded, data) {
+  const ctx = await resolveTenantContext(adminDb, account, decoded, data);
+  const parts = legacyPath(data);
+  if (parts.length !== 4 || parts[2] !== 'bundles' || !/_chunk_\d+$/.test(parts[3])) {
+    throw new RpcError(403, 'permission-denied', '보호된 계정·번들 삭제는 승인된 서버 작업이 필요합니다.');
+  }
+  checkAccess(ctx, parts, true);
+  await adminDb.doc(parts.join('/')).delete();
+  return { ok: true };
+}
+
+export default async function handler(req, res) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return res.status(405).json({ ok: false, error: { code: 'invalid-argument', message: 'Method Not Allowed' } });
+  }
+
+  const authHeader = String(req.headers?.authorization || '');
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const idToken = match?.[1]?.trim();
+  if (!idToken) {
+    return res.status(401).json({ ok: false, error: { code: 'unauthenticated', message: '로그인이 필요합니다.' } });
+  }
+
+  const instances = getAdminInstances();
+  if (!instances) {
+    return res.status(503).json({
+      ok: false,
+      status: 'not_configured',
+      error: {
+        code: 'unavailable',
+        reason: 'FIREBASE_ADMIN_NOT_CONFIGURED',
+        message: '서버 관리자 인증키(FIREBASE_SERVICE_ACCOUNT_JSON)가 설정되지 않았습니다.'
+      }
+    });
+  }
+
+  try {
+    const { adminAuth, adminDb } = instances;
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    const account = await adminAuth.getUser(decoded.uid);
+    if (account.disabled || !account.emailVerified || decoded.email_verified !== true) {
+      return res.status(403).json({
+        ok: false,
+        error: { code: 'permission-denied', message: '이메일 인증이 필요합니다.' }
+      });
+    }
+
+    let body = req.body;
+    if (typeof body === 'string') {
+      try { body = JSON.parse(body); } catch { body = {}; }
+    }
+    body = body && typeof body === 'object' ? body : {};
+    const name = String(body.name || '');
+    const data = body.data && typeof body.data === 'object' ? body.data : {};
+
+    let result;
+    if (name === 'tenantRead') {
+      result = await handleTenantRead(adminDb, account, decoded, data);
+    } else if (name === 'tenantWrite') {
+      result = await handleTenantWrite(adminDb, account, decoded, data);
+    } else if (name === 'tenantDelete') {
+      result = await handleTenantDelete(adminDb, account, decoded, data);
+    } else if (name === 'authSession') {
+      result = await handleAuthSession(adminDb, account, decoded, data);
+    } else if (name === 'getMyWorkspaces') {
+      result = await handleGetMyWorkspaces(adminDb, account, decoded);
+    } else {
+      throw new RpcError(404, 'not-found', `지원되지 않는 서버 RPC 요청입니다: ${name}`);
+    }
+
+    return res.status(200).json({ ok: true, result });
+  } catch (err) {
+    if (err instanceof RpcError) {
+      return res.status(err.status).json({
+        ok: false,
+        error: { code: err.code, message: err.message }
+      });
+    }
+    const errCode = String(err?.code || '');
+    if (errCode.startsWith('auth/')) {
+      return res.status(401).json({
+        ok: false,
+        error: { code: 'unauthenticated', message: '인증 세션이 만료되었습니다. 다시 로그인해 주세요.' }
+      });
+    }
+    console.error('[api/tenant-rpc] error:', err);
+    return res.status(500).json({
+      ok: false,
+      error: { code: 'internal', message: err?.message || '서버 처리 중 오류가 발생했습니다.' }
+    });
+  }
+}

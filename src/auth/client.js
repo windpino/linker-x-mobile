@@ -600,9 +600,13 @@ export function cleanLocalCompanyData(cid) {
 }
 
 const unavailableCloudFunctions = new Set();
+let vercelTenantRpcUnavailable = false;
+let vercelTenantRpcNotConfigured = false;
 
 export function resetUnavailableCloudFunctions() {
   unavailableCloudFunctions.clear();
+  vercelTenantRpcUnavailable = false;
+  vercelTenantRpcNotConfigured = false;
 }
 
 const SERVER_AUTHORITATIVE_CALLS = new Set([
@@ -652,6 +656,83 @@ const NO_FALLBACK_CALLS = new Set([
   'handoverStaffResponsibilities'
 ]);
 
+const VERCEL_TENANT_RPC_CALLS = new Set([
+  'tenantRead',
+  'tenantWrite',
+  'tenantDelete',
+  'authSession',
+  'getMyWorkspaces'
+]);
+
+async function callVercelTenantRpc(name, data) {
+  if (
+    typeof window === 'undefined' ||
+    typeof fetch !== 'function' ||
+    authTargetMode !== 'production' ||
+    Boolean(window.__mockFirebaseUser) ||
+    !VERCEL_TENANT_RPC_CALLS.has(name) ||
+    vercelTenantRpcUnavailable
+  ) {
+    return { handled: false };
+  }
+
+  const currentUser = auth.currentUser;
+  if (!currentUser || typeof currentUser.getIdToken !== 'function') {
+    return { handled: false };
+  }
+
+  try {
+    const idToken = await currentUser.getIdToken();
+    const res = await fetch('/api/tenant-rpc', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`
+      },
+      body: JSON.stringify({ name, data: data || {} })
+    });
+
+    const payload = await res.json().catch(() => ({}));
+    if (res.ok && payload?.ok === true) {
+      return { handled: true, result: payload.result };
+    }
+
+    if (
+      res.status === 404 ||
+      res.status === 503 ||
+      payload?.status === 'not_configured' ||
+      payload?.error?.reason === 'FIREBASE_ADMIN_NOT_CONFIGURED'
+    ) {
+      vercelTenantRpcUnavailable = true;
+      if (payload?.status === 'not_configured' || payload?.error?.reason === 'FIREBASE_ADMIN_NOT_CONFIGURED') {
+        vercelTenantRpcNotConfigured = true;
+      }
+      return { handled: false };
+    }
+
+    const rpcCode = `functions/${payload?.error?.code || 'internal'}`;
+    const rpcMsg = payload?.error?.message || `서버 요청 오류 (${res.status})`;
+    if (
+      isCompanyAccessRevocationError(name, rpcCode, rpcMsg) &&
+      data?.companyId &&
+      data.companyId !== 'linker_x_hq'
+    ) {
+      window.dispatchEvent(new CustomEvent('lx:company-access-revoked', {
+        detail: { companyId: data.companyId, code: rpcCode, reason: rpcMsg }
+      }));
+    }
+    const rpcErr = new Error(rpcMsg);
+    rpcErr.code = rpcCode;
+    throw rpcErr;
+  } catch (err) {
+    if (err?.code && String(err.code).startsWith('functions/')) {
+      throw err;
+    }
+    console.warn(`[callAuth] /api/tenant-rpc '${name}' transport warning:`, err?.message || err);
+    return { handled: false };
+  }
+}
+
 export async function callAuth(name, data) { 
   const hasMockUser = typeof window !== 'undefined' && Boolean(window.__mockFirebaseUser);
   const shouldCallServer = NO_FALLBACK_CALLS.has(name) || (!hasMockUser && (
@@ -681,7 +762,7 @@ export async function callAuth(name, data) {
       }
 
       // When Cloud Functions is not deployed yet in production (404 / not-found) or temporarily unavailable,
-      // gracefully fall back to unified Firestore client handler so tenant creation, workspace access, and login never fail.
+      // try Vercel Serverless /api/tenant-rpc first, then fall back to unified Firestore client handler.
       if (
         !code ||
         code === 'functions/not-found' || 
@@ -699,13 +780,23 @@ export async function callAuth(name, data) {
         msg.includes('CORS') ||
         msg.includes('fetch')
       ) {
-        if (code === 'functions/not-found' || msg.includes('404') || msg.includes('NOT_FOUND')) {
+        if (code === 'functions/not-found' || msg.includes('404') || msg.includes('NOT_FOUND') || msg.includes('CORS')) {
           unavailableCloudFunctions.add(name);
         }
-        console.warn(`[callAuth] Cloud Function '${name}' is not deployed or returned ${code || msg}. Gracefully falling back to unified Firestore client handler.`);
+        console.warn(`[callAuth] Cloud Function '${name}' is unavailable (${code || msg}). Trying /api/tenant-rpc or client fallback.`);
       } else {
         throw err;
       }
+    }
+  }
+
+  // Vercel Serverless API bridge (/api/tenant-rpc): securely executes tenant RPC via Firebase Admin SDK
+  // when Firebase Cloud Functions is not deployed (e.g., Spark free plan).
+  if (!hasMockUser && authTargetMode === 'production' && VERCEL_TENANT_RPC_CALLS.has(name) && !vercelTenantRpcUnavailable) {
+    const rpcRes = await callVercelTenantRpc(name, data);
+    if (rpcRes.handled) {
+      unavailableCloudFunctions.add(name);
+      return rpcRes.result;
     }
   }
 
@@ -2415,15 +2506,24 @@ export async function callAuth(name, data) {
         });
       }
       if (name === 'tenantWrite') {
-        return await executeTenantFirestoreWrite({
-          currentUser,
-          companyId: cid,
-          path: data?.path,
-          operation: data?.operation || 'set',
-          data: data?.data,
-          merge: data?.merge === true,
-          membership
-        });
+        try {
+          return await executeTenantFirestoreWrite({
+            currentUser,
+            companyId: cid,
+            path: data?.path,
+            operation: data?.operation || 'set',
+            data: data?.data,
+            merge: data?.merge === true,
+            membership
+          });
+        } catch (writeErr) {
+          if (vercelTenantRpcNotConfigured && String(writeErr?.code || writeErr?.message || '').toLowerCase().includes('permission')) {
+            const cfgErr = new Error('서버 쓰기 백엔드(Firebase Cloud Functions 또는 Vercel FIREBASE_SERVICE_ACCOUNT_JSON)가 설정되지 않아 운영 Firestore 보안 규칙에 의해 차단되었습니다.');
+            cfgErr.code = 'permission-denied';
+            throw cfgErr;
+          }
+          throw writeErr;
+        }
       }
       return await executeTenantFirestoreDelete({
         currentUser,
