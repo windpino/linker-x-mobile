@@ -317,35 +317,62 @@ export const getLocalBundle = (companyId, colName) => {
   }
 };
 
+const runWithConcurrency = async (items, limit, worker) => {
+  const queue = Array.isArray(items) ? [...items] : [];
+  if (queue.length === 0) return;
+  const workerCount = Math.max(1, Math.min(limit, queue.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (queue.length > 0) {
+        const nextItem = queue.shift();
+        if (nextItem !== undefined) {
+          await worker(nextItem);
+        }
+      }
+    })
+  );
+};
+
 /**
  * Save bundle data and version to localStorage (and IndexedDB for large datasets)
  */
-export const setLocalBundle = (companyId, colName, list, version = null) => {
+export const setLocalBundle = (companyId, colName, list, version = null, options = {}) => {
   if (!companyId || companyId === 'default' || companyId === 'default_company') return;
   try {
-    const safeList = filterBundleListForCompany(companyId, colName, Array.isArray(list) ? list : []);
-    const serialized = JSON.stringify(safeList);
+    const safeList = options?.skipFilter
+      ? (Array.isArray(list) ? list : [])
+      : filterBundleListForCompany(companyId, colName, Array.isArray(list) ? list : []);
+    const serialized = typeof options?.preSerialized === 'string' ? options.preSerialized : JSON.stringify(safeList);
     if (safeList.length === 0) {
       removeIdbBundle(companyId, colName);
       localStorage.setItem(`bundle_${colName}_${companyId}`, '[]');
       localStorage.setItem(`${colName}_${companyId}`, '[]');
-    } else if (colName === 'salesInvoices' || serialized.length >= 3000000) {
+    } else if (colName === 'salesInvoices' || serialized.length >= 2000000) {
       // Store large bundles or salesInvoices safely in IndexedDB
-      setIdbBundle(companyId, colName, safeList);
+      if (!options?.skipIdbWrite) {
+        setIdbBundle(companyId, colName, safeList);
+      }
       try {
         localStorage.removeItem(`bundle_${colName}_${companyId}`);
         localStorage.removeItem(`${colName}_${companyId}`);
       } catch (e) {}
     } else {
       localStorage.setItem(`bundle_${colName}_${companyId}`, serialized);
-      localStorage.setItem(`${colName}_${companyId}`, serialized);
+      // Avoid blocking mobile main thread with duplicate multi-hundred-KB localStorage writes
+      if (serialized.length < 250000) {
+        localStorage.setItem(`${colName}_${companyId}`, serialized);
+      } else {
+        try { localStorage.removeItem(`${colName}_${companyId}`); } catch (e) {}
+      }
     }
     if (version !== null) {
       localStorage.setItem(`bundle_ver_${colName}_${companyId}`, String(version));
     }
   } catch (e) {
     console.warn(`[BundleSync] Error caching bundle for ${colName}:`, e);
-    setIdbBundle(companyId, colName, list || []);
+    if (!options?.skipIdbWrite) {
+      setIdbBundle(companyId, colName, list || []);
+    }
     try {
       if (version !== null) {
         localStorage.setItem(`bundle_ver_${colName}_${companyId}`, String(version));
@@ -457,7 +484,10 @@ export const fetchBundle = async (companyId, colName) => {
       }
 
       const version = Number(data.version || 1);
-      setLocalBundle(companyId, colName, list, version);
+      try {
+        localStorage.setItem(`bundle_chunks_${colName}_${companyId}`, String(data.isChunked ? Number(data.chunkCount || 0) : 0));
+      } catch (e) {}
+      setLocalBundle(companyId, colName, list, version, { skipFilter: true });
       return list;
     }
 
@@ -573,19 +603,23 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
       }
       chunkCount = chunks.length;
 
-      // Read existing chunkCount if any to prune surplus chunks
-      let oldChunkCount = 0;
-      try {
-        const oldSnap = await getDoc(bundleDocRef);
-        if (oldSnap.exists() && oldSnap.data()?.isChunked) {
-          oldChunkCount = Number(oldSnap.data().chunkCount) || 0;
-        }
-      } catch (e) {}
+      // Reuse cached chunkCount if available to avoid an extra Firestore getDoc round-trip before saving
+      const chunkCountKey = `bundle_chunks_${colName}_${companyId}`;
+      const cachedOldChunks = localStorage.getItem(chunkCountKey);
+      let oldChunkCount = cachedOldChunks !== null ? Number(cachedOldChunks) || 0 : 0;
+      if (cachedOldChunks === null) {
+        try {
+          const oldSnap = await getDoc(bundleDocRef);
+          if (oldSnap.exists() && oldSnap.data()?.isChunked) {
+            oldChunkCount = Number(oldSnap.data().chunkCount) || 0;
+          }
+        } catch (e) {}
+      }
 
-      // Write chunk documents in groups of 2 with transient error retry to protect Cloud Functions cold/concurrency limits
+      // Write chunk documents in parallel groups of 4 with transient error retry
       let uploadedItems = 0;
-      for (let i = 0; i < chunks.length; i += 2) {
-        const group = chunks.slice(i, i + 2);
+      for (let i = 0; i < chunks.length; i += 4) {
+        const group = chunks.slice(i, i + 4);
         await Promise.all(group.map((chunkList, gIdx) => {
           const chunkIdx = i + gIdx;
           const chunkRef = doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${chunkIdx}`);
@@ -600,9 +634,6 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
             totalItems: cleanList.length
           });
         }
-        if (i + 2 < chunks.length) {
-          await new Promise(r => setTimeout(r, 25));
-        }
       }
 
       // Delete surplus chunks if new chunk count is smaller
@@ -614,26 +645,40 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
         await Promise.all(delPromises).catch(console.warn);
       }
 
-      // Write master index document
-      await writeWithRetry(() => setDoc(bundleDocRef, {
-        isChunked: true,
-        isReset: false,
-        chunkCount: chunks.length,
-        chunkSize: MAX_ITEMS_PER_CHUNK,
-        totalItems: cleanList.length,
-        version: nextVer,
-        updatedAt: nowIso
-      }));
+      // Write master index document + syncState metadata in parallel
+      const syncStateRef = doc(db, 'companies', companyId, 'metadata', 'syncState');
+      await Promise.all([
+        writeWithRetry(() => setDoc(bundleDocRef, {
+          isChunked: true,
+          isReset: false,
+          chunkCount: chunks.length,
+          chunkSize: MAX_ITEMS_PER_CHUNK,
+          totalItems: cleanList.length,
+          version: nextVer,
+          updatedAt: nowIso
+        })),
+        writeWithRetry(() => setDoc(syncStateRef, {
+          [colName]: { version: nextVer, updatedAt: nowIso, isReset: false }
+        }, { merge: true }))
+      ]);
+      try { localStorage.setItem(chunkCountKey, String(chunks.length)); } catch (e) {}
     } else {
-      // 1. Write Single Bundle Document
-      await writeWithRetry(() => setDoc(bundleDocRef, {
-        list: cleanList,
-        isChunked: false,
-        chunkCount: 0,
-        isReset: cleanList.length === 0,
-        version: nextVer,
-        updatedAt: nowIso
-      }));
+      // 1. Write Single Bundle Document + Live syncState Metadata in parallel (cuts write latency ~50%)
+      const syncStateRef = doc(db, 'companies', companyId, 'metadata', 'syncState');
+      await Promise.all([
+        writeWithRetry(() => setDoc(bundleDocRef, {
+          list: cleanList,
+          isChunked: false,
+          chunkCount: 0,
+          isReset: cleanList.length === 0,
+          version: nextVer,
+          updatedAt: nowIso
+        })),
+        writeWithRetry(() => setDoc(syncStateRef, {
+          [colName]: { version: nextVer, updatedAt: nowIso, isReset: false }
+        }, { merge: true }))
+      ]);
+      try { localStorage.setItem(`bundle_chunks_${colName}_${companyId}`, '0'); } catch (e) {}
       if (typeof options?.onProgress === 'function') {
         options.onProgress({
           uploadedChunks: 1,
@@ -644,18 +689,17 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
       }
     }
 
-    // 2. Update Live syncState Metadata
-    const syncStateRef = doc(db, 'companies', companyId, 'metadata', 'syncState');
-    await writeWithRetry(() => setDoc(syncStateRef, {
-      [colName]: { version: nextVer, updatedAt: nowIso, isReset: false }
-    }, { merge: true }));
-
-    // 3. Update local cache (and await IndexedDB commit for large bundles before any page reload)
+    // 2. Update local cache without re-filtering or re-serializing
     try {
       localStorage.removeItem(`bundle_reconciled_${colName}_${companyId}`);
     } catch (e) {}
-    setLocalBundle(companyId, colName, cleanList, nextVer);
-    if (colName === 'salesInvoices' || jsonStr.length >= 3000000) {
+    const storeInIdb = colName === 'salesInvoices' || jsonStr.length >= 2000000;
+    setLocalBundle(companyId, colName, cleanList, nextVer, {
+      skipFilter: true,
+      preSerialized: jsonStr,
+      skipIdbWrite: storeInIdb
+    });
+    if (storeInIdb) {
       await setIdbBundle(companyId, colName, cleanList);
     }
     return { version: nextVer, count: cleanList.length, chunkCount };
@@ -717,23 +761,23 @@ export const syncBundlesOnce = async (companyId, onBundleChange, targetCollectio
 
     if (!snapshot.exists()) {
       if (onlyIfOutdated) return;
-      // Initial fetch if metadata doesn't exist yet
-      for (const colName of targetCollections) {
+      // Initial fetch in parallel batches of 6 (replaces 19-collection sequential waterfall)
+      await runWithConcurrency(targetCollections, 6, async (colName) => {
         const list = await fetchBundle(companyId, colName);
         if (onBundleChange) onBundleChange(colName, list);
-      }
+      });
       return;
     }
 
     const syncData = snapshot.data() || {};
     const colsToCheck = targetCollections || BUNDLE_COLLECTIONS;
 
-    for (const colName of colsToCheck) {
+    await runWithConcurrency(colsToCheck, 6, async (colName) => {
       const serverColState = syncData[colName];
       const localVer = getLocalVersion(companyId, colName);
 
       if (!serverColState) {
-        if (onlyIfOutdated && localVer > 0) continue;
+        if (onlyIfOutdated && localVer > 0) return;
         const list = await fetchBundle(companyId, colName);
         if (list && list.length > 0) {
           if (onBundleChange) onBundleChange(colName, list);
@@ -747,14 +791,14 @@ export const syncBundlesOnce = async (companyId, onBundleChange, targetCollectio
             onBundleChange(colName, []);
           }
         }
-        continue;
+        return;
       }
 
       const serverVer = Number(serverColState.version || 0);
 
       // If memory state is already hydrated and server version hasn't changed, skip re-parsing local storage / IDB
       if (onlyIfOutdated && localVer >= serverVer && localVer > 0) {
-        continue;
+        return;
       }
 
       // Special handling for large collections (e.g. salesInvoices) stored in IndexedDB:
@@ -763,12 +807,12 @@ export const syncBundlesOnce = async (companyId, onBundleChange, targetCollectio
         if (idbList && Array.isArray(idbList) && idbList.length > 0 && localVer >= serverVer) {
           console.log(`[BundleSync] ⚡ Loaded ${idbList.length} items from IndexedDB for [${colName}]`);
           if (onBundleChange) onBundleChange(colName, idbList);
-          continue;
+          return;
         } else {
           console.log(`[BundleSync] 🔄 Syncing chunked bundle from Firestore for [${colName}] (Local v${localVer} -> Server v${serverVer})...`);
           const updatedList = await fetchBundle(companyId, colName);
           if (onBundleChange) onBundleChange(colName, updatedList);
-          continue;
+          return;
         }
       }
 
@@ -811,7 +855,7 @@ export const syncBundlesOnce = async (companyId, onBundleChange, targetCollectio
           }
         }
       }
-    }
+    });
   } catch (err) {
     console.warn('[BundleSync] syncBundlesOnce error:', err?.message || err);
   }

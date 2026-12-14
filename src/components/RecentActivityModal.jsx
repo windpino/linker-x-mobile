@@ -4,6 +4,9 @@ import WindowModal from './WindowModal';
 import { exportToExcel } from '../utils/excelUtils';
 import { DateNavButton, DateInputWithArrows, addDays } from '../utils/dateNavigationUtils';
 
+const formatFastTime = (d) =>
+  `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+
 const extractDateTime = (item) => {
   let dateStr = item.date || '';
   let timeStr = item.time || item.processedAt || '';
@@ -13,14 +16,14 @@ const extractDateTime = (item) => {
     const d = new Date(ts);
     if (!isNaN(d.getTime())) {
       if (!dateStr) dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      if (!timeStr) timeStr = d.toLocaleTimeString('ko-KR', { hour12: false });
+      if (!timeStr) timeStr = formatFastTime(d);
       ts = d.getTime();
     }
   } else if (typeof ts === 'number' && ts > 1000000000000) {
     const d = new Date(ts);
     if (!isNaN(d.getTime())) {
       if (!dateStr) dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      if (!timeStr) timeStr = d.toLocaleTimeString('ko-KR', { hour12: false });
+      if (!timeStr) timeStr = formatFastTime(d);
     }
   }
 
@@ -28,13 +31,14 @@ const extractDateTime = (item) => {
     const d = new Date(item.id);
     if (!isNaN(d.getTime())) {
       if (!dateStr) dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      if (!timeStr) timeStr = d.toLocaleTimeString('ko-KR', { hour12: false });
+      if (!timeStr) timeStr = formatFastTime(d);
       if (!ts) ts = item.id;
     }
   }
 
   if (!dateStr) {
-    dateStr = new Date().toISOString().split('T')[0];
+    const now = new Date();
+    dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   }
 
   if (!timeStr) {
@@ -42,7 +46,7 @@ const extractDateTime = (item) => {
   }
 
   if (!ts) {
-    const parsed = new Date(dateStr).getTime();
+    const parsed = Date.parse(dateStr);
     ts = !isNaN(parsed) ? parsed : 0;
   }
 
@@ -72,9 +76,17 @@ const RecentActivityModal = ({
   const [selectedStaff, setSelectedStaff] = useState('전체');
   const [searchTerm, setSearchTerm] = useState('');
   const [dateFilter, setDateFilter] = useState('');
+  const PAGE_SIZE = 60;
   const [selectedActIds, setSelectedActIds] = useState([]);
   const [localRetentionPeriod, setLocalRetentionPeriod] = useState(retentionPeriod || 'none');
   const [isFilterExpanded, setIsFilterExpanded] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [activeCategory, selectedStaff, dateFilter, searchTerm]);
+
+  const selectedActIdSet = useMemo(() => new Set(selectedActIds), [selectedActIds]);
 
   const getTodayStr = () => {
     const d = new Date();
@@ -901,118 +913,142 @@ const RecentActivityModal = ({
                   </td>
                 </tr>
               ) : (
-                filteredActivities.map((act) => {
-                  const isChecked = selectedActIds.includes(act.id);
-                  return (
-                    <tr 
-                      key={act.id} 
-                      onClick={() => handleItemClick(act)}
-                      style={{ 
-                        borderBottom: '1px solid #f1f5f9', 
-                        transition: 'background-color 0.15s',
-                        cursor: onOpenActivity ? 'pointer' : 'default',
-                        backgroundColor: isChecked ? '#f0f9ff' : undefined
-                      }} 
-                      className="hover:bg-slate-50"
-                      title={onOpenActivity ? '클릭 시 해당 등록/처리 창으로 이동합니다' : undefined}
-                    >
-                      {canDelete && (
-                        <td style={{ padding: '8px 8px', textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setSelectedActIds(prev => [...prev, act.id]);
-                              } else {
-                                setSelectedActIds(prev => prev.filter(id => id !== act.id));
-                              }
-                            }}
-                          />
-                        </td>
-                      )}
-                      <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                        <span style={{
-                          display: 'inline-block',
-                          padding: '2px 7px',
-                          borderRadius: '6px',
-                          fontSize: '0.72rem',
-                          fontWeight: 800,
-                          backgroundColor: act.badgeBg,
-                          color: act.badgeColor
-                        }}>
-                          {act.type}
-                        </span>
-                      </td>
-                      <td style={{ padding: '8px 10px', color: '#475569', whiteSpace: 'nowrap' }}>
-                        <div style={{ fontWeight: 700, color: '#334155', fontSize: '0.8rem' }}>{act.displayDate}</div>
-                        <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '1px', fontWeight: 600 }}>{act.displayTime}</div>
-                      </td>
-                      <td style={{ padding: '8px 10px', fontWeight: 700, color: '#334155' }}>
-                        {act.subCategory}
-                      </td>
-                      <td style={{ padding: '8px 10px', fontWeight: 700, color: '#1e293b' }}>
-                        {act.title}
-                      </td>
-                      <td style={{ padding: '8px 10px', color: '#475569', fontSize: '0.75rem' }}>
-                        {act.detail}
-                      </td>
-                      <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                        <span 
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (act.user && act.user !== '시스템') {
-                              setSelectedStaff(act.user);
-                            }
-                          }}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '3px',
-                            color: selectedStaff === act.user ? '#1d4ed8' : (act.user === '시스템' ? '#64748b' : '#1e40af'),
-                            fontWeight: 700,
-                            cursor: act.user && act.user !== '시스템' ? 'pointer' : 'default',
+                <>
+                  {filteredActivities.slice(0, visibleCount).map((act) => {
+                    const isChecked = selectedActIdSet.has(act.id);
+                    return (
+                      <tr 
+                        key={act.id} 
+                        onClick={() => handleItemClick(act)}
+                        style={{ 
+                          borderBottom: '1px solid #f1f5f9', 
+                          transition: 'background-color 0.15s',
+                          cursor: onOpenActivity ? 'pointer' : 'default',
+                          backgroundColor: isChecked ? '#f0f9ff' : undefined
+                        }} 
+                        className="hover:bg-slate-50"
+                        title={onOpenActivity ? '클릭 시 해당 등록/처리 창으로 이동합니다' : undefined}
+                      >
+                        {canDelete && (
+                          <td style={{ padding: '8px 8px', textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedActIds(prev => [...prev, act.id]);
+                                } else {
+                                  setSelectedActIds(prev => prev.filter(id => id !== act.id));
+                                }
+                              }}
+                            />
+                          </td>
+                        )}
+                        <td style={{ padding: '8px 10px', textAlign: 'center' }}>
+                          <span style={{
+                            display: 'inline-block',
                             padding: '2px 7px',
                             borderRadius: '6px',
-                            backgroundColor: selectedStaff === act.user ? '#dbeafe' : (act.user === '시스템' ? '#f1f5f9' : '#eff6ff'),
-                            border: selectedStaff === act.user ? '1px solid #93c5fd' : (act.user === '시스템' ? '1px solid #e2e8f0' : '1px solid #bfdbfe'),
-                            boxShadow: selectedStaff === act.user ? '0 1px 2px rgba(29, 78, 216, 0.15)' : 'none',
-                            transition: 'all 0.15s'
-                          }}
-                          title={act.user && act.user !== '시스템' ? `클릭 시 [${act.user}] 실행 직원 내역만 필터링` : undefined}
-                        >
-                          <User size={12} style={{ flexShrink: 0, color: selectedStaff === act.user ? '#1d4ed8' : (act.user === '시스템' ? '#94a3b8' : '#3b82f6') }} />
-                          <span>{act.user || '미지정'}</span>
-                        </span>
-                      </td>
-                      {canDelete && (
+                            fontSize: '0.72rem',
+                            fontWeight: 800,
+                            backgroundColor: act.badgeBg,
+                            color: act.badgeColor
+                          }}>
+                            {act.type}
+                          </span>
+                        </td>
+                        <td style={{ padding: '8px 10px', color: '#475569', whiteSpace: 'nowrap' }}>
+                          <div style={{ fontWeight: 700, color: '#334155', fontSize: '0.8rem' }}>{act.displayDate}</div>
+                          <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '1px', fontWeight: 600 }}>{act.displayTime}</div>
+                        </td>
+                        <td style={{ padding: '8px 10px', fontWeight: 700, color: '#334155' }}>
+                          {act.subCategory}
+                        </td>
+                        <td style={{ padding: '8px 10px', fontWeight: 700, color: '#1e293b' }}>
+                          {act.title}
+                        </td>
+                        <td style={{ padding: '8px 10px', color: '#475569', fontSize: '0.75rem' }}>
+                          {act.detail}
+                        </td>
                         <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                          <button
+                          <span 
                             onClick={(e) => {
                               e.stopPropagation();
-                              onDeleteActivity(act);
+                              if (act.user && act.user !== '시스템') {
+                                setSelectedStaff(act.user);
+                              }
                             }}
                             style={{
-                              background: 'none',
-                              border: 'none',
-                              color: '#ef4444',
-                              cursor: 'pointer',
                               display: 'inline-flex',
                               alignItems: 'center',
-                              justifyContent: 'center',
-                              padding: '4px',
-                              borderRadius: '4px',
-                              transition: 'all 0.2s'
+                              gap: '3px',
+                              color: selectedStaff === act.user ? '#1d4ed8' : (act.user === '시스템' ? '#64748b' : '#1e40af'),
+                              fontWeight: 700,
+                              cursor: act.user && act.user !== '시스템' ? 'pointer' : 'default',
+                              padding: '2px 7px',
+                              borderRadius: '6px',
+                              backgroundColor: selectedStaff === act.user ? '#dbeafe' : (act.user === '시스템' ? '#f1f5f9' : '#eff6ff'),
+                              border: selectedStaff === act.user ? '1px solid #93c5fd' : (act.user === '시스템' ? '1px solid #e2e8f0' : '1px solid #bfdbfe'),
+                              boxShadow: selectedStaff === act.user ? '0 1px 2px rgba(29, 78, 216, 0.15)' : 'none',
+                              transition: 'all 0.15s'
                             }}
-                            title="최근 처리 내역 삭제 (원본 데이터는 보존됩니다)"
+                            title={act.user && act.user !== '시스템' ? `클릭 시 [${act.user}] 실행 직원 내역만 필터링` : undefined}
                           >
-                            <Trash2 size={14} />
-                          </button>
+                            <User size={12} style={{ flexShrink: 0, color: selectedStaff === act.user ? '#1d4ed8' : (act.user === '시스템' ? '#94a3b8' : '#3b82f6') }} />
+                            <span>{act.user || '미지정'}</span>
+                          </span>
                         </td>
-                      )}
+                        {canDelete && (
+                          <td style={{ padding: '8px 10px', textAlign: 'center' }}>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteActivity(act);
+                              }}
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                color: '#ef4444',
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                padding: '4px',
+                                borderRadius: '4px',
+                                transition: 'all 0.2s'
+                              }}
+                              title="최근 처리 내역 삭제 (원본 데이터는 보존됩니다)"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                  {filteredActivities.length > visibleCount && (
+                    <tr>
+                      <td colSpan={canDelete ? 8 : 6} style={{ padding: '12px', textAlign: 'center', backgroundColor: '#f8fafc' }}>
+                        <button
+                          type="button"
+                          onClick={() => setVisibleCount(prev => prev + PAGE_SIZE)}
+                          style={{
+                            padding: '8px 18px',
+                            borderRadius: '8px',
+                            border: '1px solid #cbd5e1',
+                            backgroundColor: '#ffffff',
+                            color: '#1e40af',
+                            fontSize: '0.82rem',
+                            fontWeight: 800,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          더 보기 (+{Math.min(PAGE_SIZE, filteredActivities.length - visibleCount)}건 / 남은 {filteredActivities.length - visibleCount}건)
+                        </button>
+                      </td>
                     </tr>
-                  );
-                })
+                  )}
+                </>
               )}
             </tbody>
           </table>
