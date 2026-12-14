@@ -3325,36 +3325,33 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
 
       {/* Agency Modal */}
       {isAgencyModalOpen && (
-        <div className="sa-modal-overlay" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 10001 }}>
-          <div style={{ backgroundColor: 'white', borderRadius: '20px', width: '480px', padding: '32px' }}>
-            <h2 style={{ margin: '0 0 24px', fontWeight: 800 }}>회원사 정보 관리</h2>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+        <div className="sa-modal-overlay" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 10001, padding: '12px' }}>
+          <div style={{ backgroundColor: 'white', borderRadius: '18px', width: '620px', maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100vh - 24px)', overflowY: 'auto', padding: '20px 24px', boxShadow: '0 20px 40px rgba(15, 23, 42, 0.18)' }}>
+            <h2 style={{ margin: '0 0 14px', fontSize: '1.15rem', fontWeight: 800, color: '#0f172a' }}>회원사 정보 관리</h2>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 1fr 0.9fr', gap: '10px', alignItems: 'start' }}>
                 <div>
-                  <label style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '4px', display: 'block' }}>회사 ID (로그인 아이디)</label>
+                  <label style={{ fontSize: '0.76rem', color: '#64748b', marginBottom: '3px', display: 'block', fontWeight: 600 }}>회사 ID (로그인 아이디)</label>
                   <input 
                     type="text" 
                     placeholder="회사 ID" 
                     value={agencyForm.id} 
                     onChange={e => setAgencyForm({...agencyForm, id: e.target.value.trim()})} 
                     disabled={!!originalAgencyId}
-                    style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0', backgroundColor: !!originalAgencyId ? '#f8fafc' : 'white' }} 
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #e2e8f0', backgroundColor: !!originalAgencyId ? '#f8fafc' : 'white', fontSize: '0.86rem', boxSizing: 'border-box' }} 
                   />
-                  {!originalAgencyId && <small style={{ fontSize: '0.7rem', color: '#94a3b8' }}>* 공백 없이 입력해 주세요.</small>}
+                  {!originalAgencyId && <small style={{ fontSize: '0.68rem', color: '#94a3b8', display: 'block', marginTop: '2px' }}>* 공백 없이 입력해 주세요.</small>}
                 </div>
                 <div>
-                  <label style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '4px', display: 'block' }}>회원사명</label>
-                  <input type="text" placeholder="회원사명" value={agencyForm.name} onChange={e => setAgencyForm({...agencyForm, name: e.target.value})} style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                  <label style={{ fontSize: '0.76rem', color: '#64748b', marginBottom: '3px', display: 'block', fontWeight: 600 }}>회원사명</label>
+                  <input type="text" placeholder="회원사명" value={agencyForm.name} onChange={e => setAgencyForm({...agencyForm, name: e.target.value})} style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '0.86rem', boxSizing: 'border-box' }} />
                 </div>
-              </div>
-              
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '12px' }}>
                 <div>
-                  <label style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '4px', display: 'block' }}>카테고리</label>
+                  <label style={{ fontSize: '0.76rem', color: '#64748b', marginBottom: '3px', display: 'block', fontWeight: 600 }}>카테고리</label>
                   <select 
                     value={agencyForm.category || ''} 
                     onChange={e => setAgencyForm({...agencyForm, category: e.target.value})} 
-                    style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0', backgroundColor: 'white' }}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #e2e8f0', backgroundColor: 'white', fontSize: '0.86rem', boxSizing: 'border-box' }}
                   >
                     <option value="">카테고리 선택 없음</option>
                     {agencyCategories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
@@ -3362,45 +3359,45 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: originalAgencyId ? '0.85fr 1.15fr 1fr' : '1fr 1fr', gap: '10px' }}>
                 <div>
-                  <label style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '4px', display: 'block' }}>대표자명</label>
-                  <input type="text" placeholder="대표자명" value={agencyForm.ceo} onChange={e => setAgencyForm({...agencyForm, ceo: e.target.value})} style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                  <label style={{ fontSize: '0.76rem', color: '#64748b', marginBottom: '3px', display: 'block', fontWeight: 600 }}>대표자명</label>
+                  <input type="text" placeholder="대표자명" value={agencyForm.ceo} onChange={e => setAgencyForm({...agencyForm, ceo: e.target.value})} style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '0.86rem', boxSizing: 'border-box' }} />
                 </div>
                 <div>
-                  <label style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '4px', display: 'block' }}>이메일 (비즈니스)</label>
-                  <input type="text" placeholder="이메일" value={agencyForm.email} onChange={e => setAgencyForm({...agencyForm, email: e.target.value})} style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                  <label style={{ fontSize: '0.76rem', color: '#64748b', marginBottom: '3px', display: 'block', fontWeight: 600 }}>이메일 (비즈니스)</label>
+                  <input type="text" placeholder="이메일" value={agencyForm.email} onChange={e => setAgencyForm({...agencyForm, email: e.target.value})} style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '0.86rem', boxSizing: 'border-box' }} />
                 </div>
+                {originalAgencyId && (
+                  <div>
+                    <label style={{ fontSize: '0.76rem', color: '#64748b', marginBottom: '3px', display: 'block', fontWeight: 600 }}>담당자 연락처</label>
+                    <input type="text" placeholder="연락처" value={agencyForm.managerContact} onChange={e => setAgencyForm({...agencyForm, managerContact: e.target.value})} style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '0.86rem', boxSizing: 'border-box' }} />
+                  </div>
+                )}
               </div>
 
               {!originalAgencyId && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                   <div>
-                    <label style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '4px', display: 'block' }}>비밀번호</label>
-                    <input type="password" placeholder="비밀번호" value={agencyForm.password} onChange={e => setAgencyForm({...agencyForm, password: e.target.value})} style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                    <label style={{ fontSize: '0.76rem', color: '#64748b', marginBottom: '3px', display: 'block', fontWeight: 600 }}>비밀번호</label>
+                    <input type="password" placeholder="비밀번호" value={agencyForm.password} onChange={e => setAgencyForm({...agencyForm, password: e.target.value})} style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '0.86rem', boxSizing: 'border-box' }} />
                   </div>
                   <div>
-                    <label style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '4px', display: 'block' }}>담당자 연락처</label>
-                    <input type="text" placeholder="연락처" value={agencyForm.managerContact} onChange={e => setAgencyForm({...agencyForm, managerContact: e.target.value})} style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                    <label style={{ fontSize: '0.76rem', color: '#64748b', marginBottom: '3px', display: 'block', fontWeight: 600 }}>담당자 연락처</label>
+                    <input type="text" placeholder="연락처" value={agencyForm.managerContact} onChange={e => setAgencyForm({...agencyForm, managerContact: e.target.value})} style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '0.86rem', boxSizing: 'border-box' }} />
                   </div>
-                </div>
-              )}
-              {originalAgencyId && (
-                <div>
-                  <label style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '4px', display: 'block' }}>담당자 연락처</label>
-                  <input type="text" placeholder="연락처" value={agencyForm.managerContact} onChange={e => setAgencyForm({...agencyForm, managerContact: e.target.value})} style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
                 </div>
               )}
 
               <div>
-                <label style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '4px', display: 'block' }}>서비스 만료일</label>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <label style={{ fontSize: '0.76rem', color: '#64748b', marginBottom: '3px', display: 'block', fontWeight: 600 }}>서비스 만료일</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flex: '1 1 240px' }}>
                     <DateNavButton direction="prev" onClick={() => setAgencyForm({...agencyForm, expiryDate: addDays(agencyForm.expiryDate || new Date().toISOString().split('T')[0], -1)})} />
-                    <input type="date" value={agencyForm.expiryDate} onChange={e => setAgencyForm({...agencyForm, expiryDate: e.target.value})} style={{ flex: 1, padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                    <input type="date" value={agencyForm.expiryDate} onChange={e => setAgencyForm({...agencyForm, expiryDate: e.target.value})} style={{ flex: 1, padding: '8px 10px', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '0.86rem' }} />
                     <DateNavButton direction="next" onClick={() => setAgencyForm({...agencyForm, expiryDate: addDays(agencyForm.expiryDate || new Date().toISOString().split('T')[0], 1)})} />
                   </div>
-                  <div style={{ display: 'flex', gap: '8px' }}>
+                  <div style={{ display: 'flex', gap: '6px', flex: '1 1 220px' }}>
                     {[
                       { label: '1달', months: 1 },
                       { label: '3달', months: 3 },
@@ -3417,9 +3414,9 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
                           setAgencyForm({...agencyForm, expiryDate: newDate.toISOString().split('T')[0]});
                         }}
                         style={{
-                          flex: 1, padding: '8px', fontSize: '0.75rem', fontWeight: 600,
+                          flex: 1, padding: '8px 6px', fontSize: '0.75rem', fontWeight: 600,
                           backgroundColor: '#f8fafc', color: '#334155', border: '1px solid #e2e8f0',
-                          borderRadius: '6px', cursor: 'pointer', transition: 'all 0.2s'
+                          borderRadius: '8px', cursor: 'pointer', transition: 'all 0.2s', whiteSpace: 'nowrap'
                         }}
                         onMouseEnter={e => { e.target.style.backgroundColor = '#f1f5f9'; e.target.style.borderColor = '#cbd5e1'; }}
                         onMouseLeave={e => { e.target.style.backgroundColor = '#f8fafc'; e.target.style.borderColor = '#e2e8f0'; }}
@@ -3431,9 +3428,9 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: '10px', marginTop: '12px' }}>
-                <button onClick={handleSaveAgency} style={{ flex: 1, padding: '14px', backgroundColor: '#3b82f6', color: 'white', border: 'none', borderRadius: '12px', fontWeight: 700, cursor: 'pointer' }}>저장하기</button>
-                <button onClick={() => { setIsAgencyModalOpen(false); setOriginalAgencyId(null); }} style={{ flex: 1, padding: '14px', backgroundColor: '#f1f5f9', color: '#64748b', border: 'none', borderRadius: '12px', cursor: 'pointer' }}>닫기</button>
+              <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
+                <button onClick={handleSaveAgency} style={{ flex: 1, padding: '11px', backgroundColor: '#3b82f6', color: 'white', border: 'none', borderRadius: '10px', fontWeight: 700, fontSize: '0.92rem', cursor: 'pointer' }}>저장하기</button>
+                <button onClick={() => { setIsAgencyModalOpen(false); setOriginalAgencyId(null); }} style={{ flex: 1, padding: '11px', backgroundColor: '#f1f5f9', color: '#64748b', border: 'none', borderRadius: '10px', fontWeight: 600, fontSize: '0.92rem', cursor: 'pointer' }}>닫기</button>
               </div>
             </div>
           </div>
