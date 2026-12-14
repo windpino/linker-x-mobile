@@ -21,7 +21,7 @@ import { printMobileReceipt } from '../utils/receiptPrinter';
 import { buildSalesInvoiceReceiptData } from '../utils/thermalPrinter/escposRaster';
 import { printReceiptData, classifyPrinterError } from '../utils/thermalPrinter/bluetoothPrinter';
 
-const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInvoices = [], editingInvoice = null, onOpenLedger, onDeleteInvoice, onPrintTaxInvoice, zIndex, selectedDate, currentUser, warehouses = [], specialPrices = [], setSpecialPrices, inventory = [], warnNoStock = true, saveMode = 'auto', themeColor: propThemeColor }) => {
+const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInvoices = [], editingInvoice = null, onOpenLedger, onOpenDepositSlip, onDeleteInvoice, onPrintTaxInvoice, zIndex, selectedDate, currentUser, warehouses = [], specialPrices = [], setSpecialPrices, inventory = [], warnNoStock = true, saveMode = 'auto', themeColor: propThemeColor }) => {
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [showReceiptSignature, setShowReceiptSignature] = useState(() => {
     try {
@@ -221,68 +221,16 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   const [editingPaymentSlipId, setEditingPaymentSlipId] = useState(null);
   const [tempPaymentState, setTempPaymentState] = useState(null);
 
-  const openPaymentModal = (slipOrEvent = null) => {
-    if (!invoiceData.partner) {
-      alert('거래처를 먼저 선택해주세요.');
-      return;
-    }
-
-    const isRealSlip = slipOrEvent && 
-      typeof slipOrEvent === 'object' && 
-      !slipOrEvent.nativeEvent && 
-      !slipOrEvent._reactName && 
-      !slipOrEvent.target && 
-      (slipOrEvent.id !== undefined || slipOrEvent.cash !== undefined);
-
-    const slipToEdit = isRealSlip ? slipOrEvent : null;
-
-    if (slipToEdit) {
-      setEditingPaymentSlipId(slipToEdit.id);
-      const slipTotal = (Number(slipToEdit.totalAmount) || 0) + (Number(slipToEdit.discount) || 0);
-      const defaultFullTotal = (previousBalance > 0 ? previousBalance : 0) + (totalAmount > 0 ? totalAmount : 0);
-      const targetTotal = slipTotal > 0 ? slipTotal : (defaultFullTotal > 0 ? defaultFullTotal : 0);
-      setTempPaymentState({
-        date: slipToEdit.date || invoiceData.date,
-        targetTotal: targetTotal,
-        payments: {
-          cash: Number(slipToEdit.cash) || 0,
-          account: Number(slipToEdit.account) || 0,
-          card: Number(slipToEdit.card) || 0,
-          bill: Number(slipToEdit.bill) || 0
-        },
-        discount: Number(slipToEdit.discount) || 0,
-        memo: slipToEdit.memo || ''
+  const launchSeparateDepositSlip = () => {
+    if (onOpenDepositSlip) {
+      onOpenDepositSlip({
+        partner: invoiceData.partner || '',
+        date: invoiceData.date || todayStr,
+        manager: invoiceData.manager || currentUser?.name || '',
+        warehouse: invoiceData.warehouse || userWH,
+        isEdit: false
       });
-      setIsPaymentModalOpen(true);
-      return;
     }
-
-    setEditingPaymentSlipId(null);
-    const currentItems = Array.isArray(invoiceData.items) ? invoiceData.items : [];
-    const currentTotal = currentItems.reduce((sum, item) => sum + (Number(item?.total) || 0), 0);
-    const curPrevBalance = previousBalance > 0 ? previousBalance : 0;
-    const curReceived = Number(invoiceData.receivedAmount) || 0;
-    const curDiscount = Number(invoiceData.discount) || 0;
-
-    // 전미수를 포함한 전체 금액 (이전 미수금 + 금회 총액 - 기입금액 - 할인액)
-    const fullTargetTotal = Math.max(0, curPrevBalance + currentTotal - curReceived - curDiscount);
-    const targetTotal = fullTargetTotal > 0 ? fullTargetTotal : (curPrevBalance + currentTotal);
-
-    const initialCash = targetTotal;
-
-    setTempPaymentState({
-      date: invoiceData.date || format(new Date(), 'yyyy-MM-dd'),
-      targetTotal: targetTotal,
-      payments: {
-        cash: initialCash,
-        account: 0,
-        card: 0,
-        bill: 0
-      },
-      discount: 0,
-      memo: isDepositOnly ? '입금전표' : '수금'
-    });
-    setIsPaymentModalOpen(true);
   };
 
   const editingInvoicePropRef = useRef(null);
@@ -667,16 +615,8 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
       return;
     }
     const hasItems = Array.isArray(invoiceData.items) && invoiceData.items.length > 0;
-    const hasReceived = (Number(invoiceData.receivedAmount) || 0) > 0;
-    const hasPaymentList = Array.isArray(invoiceData.paymentList) && invoiceData.paymentList.length > 0;
-    const hasPayments = Boolean(invoiceData.payments && (
-      (Number(invoiceData.payments.cash) || 0) > 0 ||
-      (Number(invoiceData.payments.account) || 0) > 0 ||
-      (Number(invoiceData.payments.card) || 0) > 0 ||
-      (Number(invoiceData.payments.bill) || 0) > 0
-    ));
-    if (!hasItems && !hasReceived && !hasPaymentList && !hasPayments) {
-      alert('품목 또는 입금액을 입력해주세요.');
+    if (!hasItems && !isDepositOnly) {
+      alert('품목을 1개 이상 추가해주세요.');
       return;
     }
 
@@ -1346,10 +1286,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                       </button>
                     )}
                     <button
-                      onClick={() => { setIsMenuOpen(false); openPaymentModal(null); }}
+                      onClick={() => { setIsMenuOpen(false); launchSeparateDepositSlip(); }}
                       style={{ padding: '8px 14px', background: 'none', border: 'none', textAlign: 'left', fontSize: '0.82rem', fontWeight: 600, color: '#1e293b', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
                     >
-                      <Wallet size={14} color="#10b981" /> 입금 입력
+                      <Wallet size={14} color="#10b981" /> 입금전표 발행
                     </button>
                     <button
                       onClick={() => { setIsMenuOpen(false); setShowReceiptModal(true); }}
@@ -1993,7 +1933,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
 
             <button
               type="button"
-              onClick={() => openPaymentModal(null)}
+              onClick={launchSeparateDepositSlip}
               style={{
                 height: '42px',
                 borderRadius: '6px',
@@ -2061,180 +2001,6 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
           </div>
 
 
-        {isPaymentModalOpen && tempPaymentState && (
-          <div style={{
-            position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-            backgroundColor: 'rgba(0,0,0,0.4)', zIndex: 10001, display: 'flex',
-            alignItems: 'center', justifyContent: 'center'
-          }}>
-            <div style={{
-              background: 'white', borderRadius: '16px', width: '420px', maxWidth: '92vw',
-              padding: '20px 22px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-                <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px', fontSize: '1.05rem', fontWeight: 800 }}>
-                  <Wallet color="#10b981" />
-                  {editingPaymentSlipId 
-                    ? '✏️ 수금전표 수정' 
-                    : ((!invoiceData.items || invoiceData.items.length === 0) ? '💰 입금전표 발행 (수금/입금 입력)' : '💰 수금전표 발행 (수금 입력)')}
-                </h3>
-                <button onClick={() => { setIsPaymentModalOpen(false); setEditingPaymentSlipId(null); }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}>
-                  <X size={20} />
-                </button>
-              </div>
-
-              <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '10px', marginBottom: '16px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 600 }}>전미수금 (이전 미수금):</span>
-                  <span style={{ fontSize: '0.95rem', fontWeight: 700, color: '#ef4444' }}>
-                    {previousBalance.toLocaleString()}원
-                  </span>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 600 }}>당일 출고금액 (금일 합계):</span>
-                  <span style={{ fontSize: '1.05rem', fontWeight: 800, color: themeColor }}>
-                    {totalAmount.toLocaleString()}원
-                  </span>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px dashed #cbd5e1', paddingTop: '6px' }}>
-                  <span style={{ fontSize: '0.85rem', color: '#0f172a', fontWeight: 700 }}>수금 대상 총액 (기준):</span>
-                  <span style={{ fontSize: '1.05rem', fontWeight: 800, color: '#059669' }}>
-                    {(tempPaymentState.targetTotal || 0).toLocaleString()}원
-                  </span>
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gap: '10px' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label style={{ fontSize: '0.78rem', color: '#475569', fontWeight: 700, display: 'block', marginBottom: '4px' }}>수금 일자</label>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
-                      <DateNavButton
-                        direction="prev"
-                        size={11}
-                        style={{ width: '20px', height: '20px', minWidth: '20px' }}
-                        onClick={() => {
-                          const cur = tempPaymentState.date || invoiceData.date;
-                          const newDate = addDays(cur, -1);
-                          if (!canIssuePastDateDeposit && newDate < todayStr) {
-                            alert('과거일자 입금전표발행 권한이 없습니다.');
-                            return;
-                          }
-                          setTempPaymentState(prev => ({ ...prev, date: newDate }));
-                        }}
-                      />
-                      <input 
-                        type="date"
-                        value={tempPaymentState.date || invoiceData.date}
-                        min={!canIssuePastDateDeposit ? todayStr : undefined}
-                        onChange={(e) => {
-                          const newDate = e.target.value;
-                          if (!canIssuePastDateDeposit && newDate < todayStr) {
-                            alert('과거일자 입금전표발행 권한이 없습니다. 당일 또는 미래일자만 선택할 수 있습니다.');
-                            return;
-                          }
-                          setTempPaymentState(prev => ({ ...prev, date: newDate }));
-                        }}
-                        style={{ flex: 1, minWidth: 0, padding: '6px 4px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 700, fontSize: '0.78rem' }}
-                      />
-                      <DateNavButton
-                        direction="next"
-                        size={11}
-                        style={{ width: '20px', height: '20px', minWidth: '20px' }}
-                        onClick={() => {
-                          const cur = tempPaymentState.date || invoiceData.date;
-                          const newDate = addDays(cur, 1);
-                          setTempPaymentState(prev => ({ ...prev, date: newDate }));
-                        }}
-                      />
-                    </div>
-                  </div>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label style={{ fontSize: '0.78rem', color: '#ef4444', fontWeight: 700, display: 'block', marginBottom: '4px' }}>현장 할인 (D.C)</label>
-                    <input
-                      type="text"
-                      value={tempPaymentState.discount ? tempPaymentState.discount.toLocaleString() : ''}
-                      onChange={(e) => handlePaymentChange('discount', e.target.value)}
-                      placeholder="0"
-                      onFocus={(e) => e.target.select()}
-                      style={{ fontSize: '0.95rem', fontWeight: 700, color: '#ef4444', backgroundColor: '#fff5f5', textAlign: 'right' }}
-                    />
-                  </div>
-                </div>
-
-                <div style={{ borderTop: '1px solid #f1f5f9', margin: '2px 0' }}></div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                  {[
-                    { id: 'cash', label: '현금 수금 (입금)', color: '#047857' },
-                    { id: 'account', label: '계좌 이체', color: themeColor },
-                    { id: 'card', label: '카드 결제', color: '#ef4444' },
-                    { id: 'bill', label: '어음 수금', color: '#f59e0b' },
-                  ].map(item => (
-                    <div key={item.id} className="form-group" style={{ marginBottom: 0 }}>
-                      <label style={{ fontSize: '0.78rem', color: item.color, fontWeight: 700, display: 'block', marginBottom: '4px' }}>{item.label}</label>
-                      <input
-                        type="text"
-                        value={tempPaymentState?.payments?.[item.id] ? tempPaymentState.payments[item.id].toLocaleString() : ''}
-                        onChange={(e) => handlePaymentChange(item.id, e.target.value)}
-                        placeholder="0"
-                        onFocus={(e) => e.target.select()}
-                        style={{ fontSize: '0.95rem', fontWeight: 600, textAlign: 'right' }}
-                      />
-                    </div>
-                  ))}
-                </div>
-
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 700, display: 'block', marginBottom: '4px' }}>수금 비고 / 메모</label>
-                  <input 
-                    type="text"
-                    value={tempPaymentState.memo || ''}
-                    placeholder="수금 메모 입력"
-                    onChange={(e) => setTempPaymentState({ ...tempPaymentState, memo: e.target.value })}
-                    style={{ width: '100%', padding: '6px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 600, fontSize: '0.85rem' }}
-                  />
-                </div>
-
-                <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', padding: '8px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#166534' }}>입금 합계 (현금+계좌+카드+어음):</span>
-                  <div style={{ textAlign: 'right' }}>
-                    <span style={{ fontSize: '1rem', fontWeight: 800, color: '#15803d' }}>
-                      {((Number(tempPaymentState?.payments?.cash) || 0) + 
-                        (Number(tempPaymentState?.payments?.account) || 0) + 
-                        (Number(tempPaymentState?.payments?.card) || 0) + 
-                        (Number(tempPaymentState?.payments?.bill) || 0)).toLocaleString()}원
-                    </span>
-                    {(Number(tempPaymentState?.discount) || 0) > 0 && (
-                      <span style={{ fontSize: '0.75rem', color: '#dc2626', marginLeft: '6px', fontWeight: 700 }}>
-                        (할인 -{Number(tempPaymentState.discount).toLocaleString()}원)
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ marginTop: '20px', display: 'flex', gap: '8px' }}>
-                <button 
-                  type="button"
-                  onClick={() => { setIsPaymentModalOpen(false); setEditingPaymentSlipId(null); }}
-                  style={{ flex: 1, padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', color: '#64748b', fontWeight: 700, cursor: 'pointer', fontSize: '0.85rem' }}
-                >
-                  취소
-                </button>
-                <button 
-                  className="btn-primary" 
-                  style={{ flex: 2, backgroundColor: '#10b981', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '10px', borderRadius: '6px', fontSize: '0.85rem', fontWeight: 700 }}
-                  onClick={handleSavePaymentModal}
-                >
-                  {editingPaymentSlipId 
-                    ? '수금전표 수정 완료' 
-                    : '💰 입금 저장'}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
         </div>
       </WindowModal>
 

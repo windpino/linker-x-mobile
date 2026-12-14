@@ -78,6 +78,7 @@ import BulkEditor from './components/BulkEditor';
 import EditDeleteReport from './components/EditDeleteReport';
 import CashBook from './components/CashBook';
 import DepositSlipManagement from './components/DepositSlipManagement';
+import DepositSlipModal from './components/DepositSlipModal';
 import WithdrawalSlipManagement from './components/WithdrawalSlipManagement';
 import ExpenseRegistration from './components/ExpenseRegistration';
 import StaffPerformanceReport from './components/StaffPerformanceReport';
@@ -467,6 +468,8 @@ function App({ authSession }) {
   const [isPurchaseOrderOpen, setIsPurchaseOrderOpen] = useState(false);
   const [isSalesInvoiceOpen, setIsSalesInvoiceOpen] = useState(false);
   const [editingInvoice, setEditingInvoice] = useState(null);
+  const [isDepositSlipOpen, setIsDepositSlipOpen] = useState(false);
+  const [editingDepositSlip, setEditingDepositSlip] = useState(null);
   const [isSalesLedgerOpen, setIsSalesLedgerOpen] = useState(false);
   const [salesLedgerInitialPartner, setSalesLedgerInitialPartner] = useState('');
   const [salesLedgerInitialDate, setSalesLedgerInitialDate] = useState('');
@@ -474,51 +477,86 @@ function App({ authSession }) {
   const [salesInvoiceListInitialDate, setSalesInvoiceListInitialDate] = useState(null);
 
   const openSalesInvoice = (invoice = null) => {
-    setEditingInvoice(invoice);
-    setIsSalesInvoiceOpen(true);
-    setActiveSalesModal('invoice');
-    setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('focusWindow', { detail: '매출전표' }));
-      window.dispatchEvent(new CustomEvent('focusWindow', { detail: '입금전표' }));
-    }, 50);
-  };
-  const openDepositSlip = (slipOrDate = null) => {
-    let invoice = null;
-    if (slipOrDate && slipOrDate.id) {
-      invoice = {
-        ...slipOrDate,
-        items: slipOrDate.items || [],
-        isDepositOnly: true,
-        memo: slipOrDate.memo || '입금전표',
-        payments: slipOrDate.payments || { cash: 0, account: 0, card: 0, bill: 0 }
-      };
-    } else {
-      const dateStr = (slipOrDate && slipOrDate.date)
-        ? slipOrDate.date
-        : (slipOrDate instanceof Date ? format(slipOrDate, 'yyyy-MM-dd') : format(selectedDate || new Date(), 'yyyy-MM-dd'));
-      const initialManager = currentUser?.name || staffList[0]?.name || '';
-      const initialWarehouse = getStaffWarehouse(initialManager, staffList, warehouses, currentUser);
-      invoice = {
-        id: Date.now(),
-        date: dateStr,
-        partner: '',
-        warehouse: initialWarehouse,
-        manager: initialManager,
-        items: [],
-        receivedAmount: 0,
-        payments: { cash: 0, account: 0, card: 0, bill: 0 },
-        discount: 0,
-        creator: currentUser?.name || '시스템',
-        isDepositOnly: true,
-        memo: '입금전표'
-      };
+    const isPureDeposit = Boolean(
+      invoice && (
+        invoice.isDepositOnly ||
+        (!invoice.items?.length && (
+          Number(invoice.receivedAmount || 0) > 0 ||
+          invoice.memo === '입금전표' ||
+          invoice.type === 'deposit'
+        ))
+      )
+    );
+    if (isPureDeposit) {
+      openDepositSlip(invoice);
+      return;
     }
     setEditingInvoice(invoice);
     setIsSalesInvoiceOpen(true);
     setActiveSalesModal('invoice');
     setTimeout(() => {
       window.dispatchEvent(new CustomEvent('focusWindow', { detail: '매출전표' }));
-      window.dispatchEvent(new CustomEvent('focusWindow', { detail: '입금전표' }));
+    }, 50);
+  };
+  const openDepositSlip = (slipOrContext = null) => {
+    let initialSlip = null;
+    if (slipOrContext && (slipOrContext.id || slipOrContext.invoiceId || slipOrContext.slipId || slipOrContext.rawInvoice)) {
+      const raw = slipOrContext.rawInvoice || slipOrContext;
+      const safeItems = Array.isArray(raw.items) ? raw.items : [];
+      initialSlip = {
+        ...raw,
+        id: raw.id || slipOrContext.invoiceId || Date.now(),
+        invoiceId: slipOrContext.invoiceId || raw.id,
+        slipId: slipOrContext.slipId || null,
+        rawInvoice: raw,
+        isEdit: slipOrContext.isEdit !== undefined ? slipOrContext.isEdit : Boolean(raw.id || slipOrContext.invoiceId),
+        date: raw.date || slipOrContext.date || format(selectedDate || new Date(), 'yyyy-MM-dd'),
+        partner: raw.partner || slipOrContext.partner || '',
+        warehouse: raw.warehouse || slipOrContext.warehouse || getStaffWarehouse(currentUser?.name || '', staffList, warehouses, currentUser),
+        manager: raw.manager || slipOrContext.manager || currentUser?.name || staffList[0]?.name || '',
+        items: safeItems,
+        receivedAmount: Number(raw.receivedAmount || slipOrContext.totalAmount) || 0,
+        payments: raw.payments || {
+          cash: Number(slipOrContext.cash || 0),
+          account: Number(slipOrContext.account || 0),
+          card: Number(slipOrContext.card || 0),
+          bill: Number(slipOrContext.bill || 0)
+        },
+        paymentList: Array.isArray(raw.paymentList) ? raw.paymentList : [],
+        discount: Number(raw.discount || slipOrContext.discount) || 0,
+        selectedAccount: raw.selectedAccount || slipOrContext.selectedAccount || '',
+        creator: raw.creator || currentUser?.name || '시스템',
+        isDepositOnly: safeItems.length === 0,
+        memo: raw.memo || slipOrContext.memo || '입금전표'
+      };
+    } else {
+      const dateStr = (slipOrContext && slipOrContext.date)
+        ? slipOrContext.date
+        : (slipOrContext instanceof Date ? format(slipOrContext, 'yyyy-MM-dd') : format(selectedDate || new Date(), 'yyyy-MM-dd'));
+      const initialManager = (slipOrContext && slipOrContext.manager) || currentUser?.name || staffList[0]?.name || '';
+      const initialWarehouse = (slipOrContext && slipOrContext.warehouse) || getStaffWarehouse(initialManager, staffList, warehouses, currentUser);
+      initialSlip = {
+        id: null,
+        isEdit: false,
+        date: dateStr,
+        partner: (slipOrContext && slipOrContext.partner) ? slipOrContext.partner : '',
+        warehouse: initialWarehouse,
+        manager: initialManager,
+        items: [],
+        receivedAmount: 0,
+        payments: { cash: 0, account: 0, card: 0, bill: 0 },
+        paymentList: [],
+        discount: 0,
+        creator: currentUser?.name || '시스템',
+        isDepositOnly: true,
+        memo: '입금전표'
+      };
+    }
+    setEditingDepositSlip(initialSlip);
+    setIsDepositSlipOpen(true);
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('focusWindow', { detail: '입금전표 발행' }));
+      window.dispatchEvent(new CustomEvent('focusWindow', { detail: '입금전표 수정' }));
     }, 50);
   };
   const openSalesInvoiceList = () => {
@@ -684,6 +722,7 @@ function App({ authSession }) {
       if (typeof isPurchaseLedgerOpen !== 'undefined' && isPurchaseLedgerOpen) count++;
       if (typeof isPurchaseOrderOpen !== 'undefined' && isPurchaseOrderOpen) count++;
       if (typeof isSalesInvoiceOpen !== 'undefined' && isSalesInvoiceOpen) count++;
+      if (typeof isDepositSlipOpen !== 'undefined' && isDepositSlipOpen) count++;
       if (typeof isSalesLedgerOpen !== 'undefined' && isSalesLedgerOpen) count++;
       if (typeof isSalesInvoiceListOpen !== 'undefined' && isSalesInvoiceListOpen) count++;
       if (typeof isSalesOrderOpen !== 'undefined' && isSalesOrderOpen) count++;
@@ -742,6 +781,7 @@ function App({ authSession }) {
       if (typeof isScheduleDetailOpen !== 'undefined' && isScheduleDetailOpen) { setIsScheduleDetailOpen(false); setSelectedScheduleForDetail(null); return true; }
       if (typeof isScheduleRegistrationOpen !== 'undefined' && isScheduleRegistrationOpen) { setIsScheduleRegistrationOpen(false); return true; }
       if (typeof isScheduleListOpen !== 'undefined' && isScheduleListOpen) { setIsScheduleListOpen(false); return true; }
+      if (typeof isDepositSlipOpen !== 'undefined' && isDepositSlipOpen) { setIsDepositSlipOpen(false); setEditingDepositSlip(null); return true; }
       if (typeof isSalesInvoiceOpen !== 'undefined' && isSalesInvoiceOpen) { setIsSalesInvoiceOpen(false); return true; }
       if (typeof isSalesInvoiceListOpen !== 'undefined' && isSalesInvoiceListOpen) { setIsSalesInvoiceListOpen(false); return true; }
       if (typeof isSalesLedgerOpen !== 'undefined' && isSalesLedgerOpen) { setIsSalesLedgerOpen(false); return true; }
@@ -1921,7 +1961,7 @@ function App({ authSession }) {
     isWarehouseManagerOpen || isStaffManagerOpen || isInventoryTransferOpen ||
     isPartnerManagerOpen || isProductManagerOpen || isAccountManagerOpen ||
     isScheduleListOpen || isScheduleRegistrationOpen || isTypeManagementOpen ||
-    isPurchaseInvoiceOpen || isPurchaseOrderOpen || isSalesInvoiceOpen ||
+    isPurchaseInvoiceOpen || isPurchaseOrderOpen || isSalesInvoiceOpen || isDepositSlipOpen ||
     isSalesOrderOpen || isOrderListOpen || isCashReportOpen || isSalesReportOpen ||
     isOrderReportOpen || isInventoryReportOpen || isReceivablesReportOpen ||
     isRecentActivityModalOpen || isCashBookOpen || isDepositSlipManagementOpen || isWithdrawalSlipManagementOpen ||
@@ -3212,8 +3252,17 @@ function App({ authSession }) {
       await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
 
       // 2. 화면 전환, 모달 닫기 및 UI 상태 반영
+      const isSavedDepositSlip = Boolean(
+        finalData.isDepositOnly ||
+        invData.type === 'deposit' ||
+        (!Array.isArray(finalData.items) || finalData.items.length === 0)
+      );
       if (isSilent) {
-        setEditingInvoice(finalData);
+        if (!isSavedDepositSlip) {
+          setEditingInvoice(finalData);
+        }
+      } else if (isSavedDepositSlip) {
+        showToast('입금전표가 정상적으로 발행(저장)되었습니다.', 'success');
       } else {
         const returnToOrderList = salesInvoiceSource === 'orderList' || Boolean(orderToUpdate || invData.orderId || invData.salesOrderId || invData.isFromOrder);
         setSalesInvoiceSource(null);
@@ -3239,10 +3288,12 @@ function App({ authSession }) {
       if (!isSilent) {
         logOperation({
           category: isEditSale ? '변경' : '전표등록',
-          subCategory: '매출전표',
+          subCategory: isSavedDepositSlip ? '입금전표' : '매출전표',
           type: isEditSale ? '수정' : '등록',
-          title: `매출전표 ${isEditSale ? '수정' : '등록'} (${finalData.partner || '미지정'})`,
-          detail: `전표일자: ${finalData.date} | 출고창고: ${finalData.warehouse} | 품목: ${(finalData.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-'} | 합계: ${(finalData.totalAmount || 0).toLocaleString()}원`,
+          title: `${isSavedDepositSlip ? '입금전표' : '매출전표'} ${isEditSale ? '수정' : '등록'} (${finalData.partner || '미지정'})`,
+          detail: isSavedDepositSlip
+            ? `입금일자: ${finalData.date} | 입금액: ${(finalData.receivedAmount || 0).toLocaleString()}원 | 할인: ${(finalData.discount || 0).toLocaleString()}원`
+            : `전표일자: ${finalData.date} | 출고창고: ${finalData.warehouse} | 품목: ${(finalData.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-'} | 합계: ${(finalData.totalAmount || 0).toLocaleString()}원`,
           user: currentUser?.name || finalData.creator || '시스템',
           targetId: String(id)
         }).catch(console.warn);
@@ -6310,6 +6361,7 @@ function App({ authSession }) {
         salesInvoices={salesInvoices}
         editingInvoice={editingInvoice}
         onOpenLedger={openSalesLedger}
+        onOpenDepositSlip={openDepositSlip}
         onDeleteInvoice={handleDeleteSalesInvoice}
         onPrintTaxInvoice={(invoice, isTaxFree) => setPrintingTaxInvoice({ invoice, isTaxFree })}
         onSave={handleSaveSalesInvoice}
@@ -6711,6 +6763,24 @@ function App({ authSession }) {
           onOpenPurchaseInvoice={(inv) => {
             openPurchaseInvoice(inv);
           }}
+        />
+      )}
+      {isDepositSlipOpen && (
+        <DepositSlipModal
+          onClose={() => { setIsDepositSlipOpen(false); setEditingDepositSlip(null); }}
+          initialData={editingDepositSlip}
+          salesInvoices={salesInvoices}
+          partners={partners}
+          accounts={accounts}
+          staffList={staffList}
+          warehouses={warehouses}
+          currentUser={currentUser}
+          companySettings={companySettings}
+          onSave={handleSaveSalesInvoice}
+          onDeleteInvoice={handleDeleteSalesInvoice}
+          onOpenLedger={openSalesLedger}
+          onOpenDepositSlipManagement={() => setIsDepositSlipManagementOpen(true)}
+          zIndex={10200}
         />
       )}
       {isDepositSlipManagementOpen && (
