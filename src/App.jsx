@@ -3924,57 +3924,47 @@ function App({ authSession }) {
     }
   };
 
-  // 담당자 로그인 시 확인되지 않은 일정 및 메시지 팝업 상태
-  const [unconfirmedSchedules, setUnconfirmedSchedules] = useState([]);
-  const checkedScheduleUserRef = React.useRef(null);
+  // 담당자별 읽지 않은 일정 알림 상태 (상단 종 배지 카운트 + 클릭 시 알림 창 표시)
+  const [isScheduleNoticeOpen, setIsScheduleNoticeOpen] = useState(false);
+  const [scheduleReadVersion, setScheduleReadVersion] = useState(0);
 
-  React.useEffect(() => {
-    if (!currentUser || !currentUser.name || !schedules || schedules.length === 0) return;
-
-    const currentUserId = String(currentUser.userId || currentUser.name);
-    if (checkedScheduleUserRef.current === currentUserId) return;
+  const unreadScheduleNotifications = useMemo(() => {
+    if (!currentUser || !currentUser.name || !Array.isArray(schedules) || schedules.length === 0) return [];
 
     const companyId = currentUser.companyId || 'default';
-    const storageKey = `confirmed_schedules_${companyId}_${currentUser.name}`;
-    let confirmedIds = [];
-    try {
-      confirmedIds = JSON.parse(localStorage.getItem(storageKey) || '[]');
-    } catch (e) {
-      confirmedIds = [];
-    }
+    const keysToCheck = [
+      `confirmed_schedules_${companyId}_${currentUser.name}`,
+      currentUser.userId ? `confirmed_schedules_${companyId}_${currentUser.userId}` : null
+    ].filter(Boolean);
+    const confirmedSet = new Set();
+    keysToCheck.forEach((k) => {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(k) || '[]');
+        if (Array.isArray(parsed)) parsed.forEach((id) => confirmedSet.add(String(id)));
+      } catch (e) {}
+    });
 
     const todayStr = format(new Date(), 'yyyy-MM-dd');
-    // 담당자에게 해당되는 일정 중 아직 확인하지 않은 일정/메시지 탐색
-    const unconfirmed = schedules.filter(s => {
-      // 1. 이미 확인한 일정(viewers에 포함되었거나 로컬스토리지 확인목록에 있는 경우)은 제외
+    const unconfirmed = schedules.filter((s) => {
       const viewers = s.viewers || [];
       if (viewers.includes(currentUser.name)) return false;
-      if (confirmedIds.includes(String(s.id))) return false;
-
-      // 2. 공유 범위(모두에게 / 선택된 직원) 기준 알림 대상 확인
+      if (confirmedSet.has(String(s.id))) return false;
       if (!shouldNotifyUserForSchedule(s, currentUser)) return false;
 
-      // 3. 오늘 이후(진행/예정) 일정이거나 최근 7일 이내 등록된 일정
       const sEnd = s.endDate || s.startDate || s.date;
-      const isRecentOrUpcoming = (sEnd && sEnd >= todayStr) || 
-        (s.createdAt && (Date.now() - new Date(s.createdAt).getTime() < 7 * 86400000)) ||
-        (s.id && (Date.now() - Number(s.id) < 7 * 86400000));
+      const isRecentOrUpcoming =
+        (sEnd && sEnd >= todayStr) ||
+        (s.createdAt && Date.now() - new Date(s.createdAt).getTime() < 7 * 86400000) ||
+        (s.id && Date.now() - Number(s.id) < 7 * 86400000);
       return isRecentOrUpcoming;
     });
 
-    if (unconfirmed.length > 0) {
-      const sorted = [...unconfirmed].sort((a, b) => {
-        const timeA = new Date(a.startDate || a.date || a.createdAt).getTime() || Number(a.id) || 0;
-        const timeB = new Date(b.startDate || b.date || b.createdAt).getTime() || Number(b.id) || 0;
-        return timeA - timeB; // 다가오는 일정을 먼저 표시
-      });
-      setUnconfirmedSchedules(sorted);
-    } else {
-      setUnconfirmedSchedules([]);
-    }
-
-    checkedScheduleUserRef.current = currentUserId;
-  }, [currentUser, schedules]);
+    return [...unconfirmed].sort((a, b) => {
+      const timeA = new Date(a.startDate || a.date || a.createdAt).getTime() || Number(a.id) || 0;
+      const timeB = new Date(b.startDate || b.date || b.createdAt).getTime() || Number(b.id) || 0;
+      return timeA - timeB;
+    });
+  }, [currentUser, schedules, scheduleReadVersion]);
 
   const markSchedulesAsConfirmed = async (schedulesToConfirm) => {
     if (!schedulesToConfirm || schedulesToConfirm.length === 0) return;
@@ -3999,6 +3989,8 @@ function App({ authSession }) {
       console.error(e);
     }
 
+    setScheduleReadVersion(v => v + 1);
+
     setSchedules(prev => {
       const next = prev.map(s => {
         const match = schedulesToConfirm.find(sc => String(sc.id) === String(s.id));
@@ -4017,22 +4009,22 @@ function App({ authSession }) {
   const handleConfirmScheduleNotice = async (sch) => {
     if (!sch) return;
     await markSchedulesAsConfirmed([sch]);
-    // 미확인 목록에서 제거
-    setUnconfirmedSchedules(prev => prev.filter(s => String(s.id) !== String(sch.id)));
+    if (unreadScheduleNotifications.length <= 1) {
+      setIsScheduleNoticeOpen(false);
+    }
   };
 
   const handleCloseScheduleNotice = async () => {
-    // 닫을 때도 확인된 것으로 영구 저장하여 재로그인 시 다시 나타나지 않음
-    if (unconfirmedSchedules && unconfirmedSchedules.length > 0) {
-      await markSchedulesAsConfirmed(unconfirmedSchedules);
+    if (unreadScheduleNotifications.length > 0) {
+      await markSchedulesAsConfirmed(unreadScheduleNotifications);
     }
-    setUnconfirmedSchedules([]);
+    setIsScheduleNoticeOpen(false);
   };
 
   const handleConfirmAllScheduleNotices = async (listToConfirm) => {
     if (!listToConfirm || listToConfirm.length === 0) return;
     await markSchedulesAsConfirmed(listToConfirm);
-    setUnconfirmedSchedules([]);
+    setIsScheduleNoticeOpen(false);
   };
 
   const handleActivityAction = (act) => {
@@ -5642,6 +5634,14 @@ function App({ authSession }) {
           onOpenPlatformManager={() => setCurrentView('super_admin')}
           onOpenPartnerSpecialPriceManager={() => setIsPartnerSpecialPriceManagerOpen(true)}
           onOpenRecentActivityReport={() => setIsRecentActivityModalOpen(true)}
+          unreadScheduleCount={unreadScheduleNotifications.length}
+          onOpenScheduleNotifications={() => {
+            if (unreadScheduleNotifications.length > 0) {
+              setIsScheduleNoticeOpen(true);
+            } else {
+              showToast('확인하지 않은 새 일정 알림이 없습니다.', 'info');
+            }
+          }}
           onOpenWidgetModal={() => setIsWidgetModalOpen(true)}
           onOpenCalendarModal={() => setIsCalendarModalOpen(true)}
           onToggleMobileDrawer={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
@@ -6201,9 +6201,9 @@ function App({ authSession }) {
         />
       )}
       
-      {unconfirmedSchedules && unconfirmedSchedules.length > 0 && (
+      {isScheduleNoticeOpen && unreadScheduleNotifications.length > 0 && (
         <NewScheduleNoticeModal
-          noticeSchedules={unconfirmedSchedules}
+          noticeSchedules={unreadScheduleNotifications}
           currentUser={currentUser}
           onClose={handleCloseScheduleNotice}
           onConfirm={handleConfirmScheduleNotice}

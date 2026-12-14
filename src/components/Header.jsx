@@ -19,6 +19,8 @@ const Header = ({
   onOpenPartnerSpecialPriceManager, onOpenInventoryMismatch, onOpenPhysicalInventory,
   onOpenWarehouseInitialStockBatch,
   onOpenRecentActivityReport,
+  onOpenScheduleNotifications,
+  unreadScheduleCount = 0,
   onOpenWidgetModal, onOpenCalendarModal, onToggleMobileDrawer,
   settings,
   isDevModeEnabled = false,
@@ -607,13 +609,38 @@ const Header = ({
       <div className="mobile-topbar-actions">
         <button
           type="button"
-          aria-label="알림 및 최근 내역"
+          aria-label={unreadScheduleCount > 0 ? `읽지 않은 일정 알림 ${unreadScheduleCount}건` : '일정 알림'}
+          style={{ position: 'relative' }}
           onClick={() => {
             playMenuClickSound();
-            onOpenRecentActivityReport?.();
+            onOpenScheduleNotifications?.();
           }}
         >
           <Bell size={22} aria-hidden="true" />
+          {unreadScheduleCount > 0 && (
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                top: '4px',
+                right: '3px',
+                minWidth: '17px',
+                height: '17px',
+                padding: '0 4px',
+                borderRadius: '999px',
+                backgroundColor: '#ef4444',
+                color: '#ffffff',
+                fontSize: '0.65rem',
+                fontWeight: 800,
+                lineHeight: '17px',
+                textAlign: 'center',
+                boxShadow: '0 1px 4px rgba(0, 0, 0, 0.35)',
+                pointerEvents: 'none'
+              }}
+            >
+              {unreadScheduleCount > 99 ? '99+' : unreadScheduleCount}
+            </span>
+          )}
         </button>
         <button
           type="button"
