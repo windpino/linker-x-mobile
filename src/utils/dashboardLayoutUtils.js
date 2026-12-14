@@ -239,16 +239,14 @@ export function normalizeRemoteDashboardConfig(rawData) {
     }
   }
 
-  // Handle legacy flat top-level fields for mode 1
+  // Handle legacy flat top-level fields only when modes['1'] is not already stored
   const hasTopLevelLayoutFields =
     Array.isArray(unwrapped.widgets) ||
     unwrapped.calendarHeight !== undefined ||
     unwrapped.calendarWidthPercent !== undefined ||
-    unwrapped.widgetRowHeight !== undefined ||
-    unwrapped.hasSavedLayout !== undefined ||
-    unwrapped.isDashboardLocked !== undefined;
+    unwrapped.widgetRowHeight !== undefined;
 
-  if (hasTopLevelLayoutFields) {
+  if (hasTopLevelLayoutFields && !modes['1']) {
     const topMode1 = normalizeModeEntry({
       widgets: unwrapped.widgets,
       calendarHeight: unwrapped.calendarHeight,
@@ -263,12 +261,7 @@ export function normalizeRemoteDashboardConfig(rawData) {
     }, 1);
 
     if (topMode1) {
-      const ex1 = modes['1'];
-      const exTime = Date.parse(ex1?.updatedAt || '') || 0;
-      const topTime = Date.parse(topMode1.updatedAt || '') || 0;
-      if (!ex1 || (!ex1.hasSavedLayout && topMode1.hasSavedLayout) || topTime > exTime) {
-        modes['1'] = topMode1;
-      }
+      modes['1'] = topMode1;
     }
   }
 
@@ -349,27 +342,45 @@ export function saveLocalDashboardLayout(user, bundle, storage = (typeof localSt
   }
 }
 
-export function resolveDashboardModeState(savedBundle, mode = 1) {
+export function resolveDashboardModeState(savedBundle, mode = 1, inheritedDimensions = null) {
   const m = normalizeModeNumber(mode);
   const fallback = DEFAULT_DASHBOARD_MODES[m] || DEFAULT_DASHBOARD_MODES[1];
   const normalized = normalizeRemoteDashboardConfig(savedBundle);
   const modeEntry = normalized?.modes?.[String(m)] || null;
+  const fallbackSource = modeEntry
+    ? null
+    : (inheritedDimensions || (normalized?.activeMode ? normalized.modes?.[String(normalized.activeMode)] : null) || null);
 
-  const hasSavedLayout = Boolean(modeEntry?.hasSavedLayout || normalized?.hasSavedLayout);
+  const hasOwnSavedMode = Boolean(modeEntry?.hasSavedLayout);
+  const hasSavedLayout = Boolean(hasOwnSavedMode || normalized?.hasSavedLayout);
   const isDashboardLocked = hasSavedLayout ? true : false;
   const isSidebarCollapsed = typeof modeEntry?.isSidebarCollapsed === 'boolean'
     ? modeEntry.isSidebarCollapsed
-    : (typeof normalized?.isSidebarCollapsed === 'boolean' ? normalized.isSidebarCollapsed : undefined);
+    : (typeof fallbackSource?.isSidebarCollapsed === 'boolean'
+      ? fallbackSource.isSidebarCollapsed
+      : (typeof normalized?.isSidebarCollapsed === 'boolean' ? normalized.isSidebarCollapsed : undefined));
 
   return {
     mode: m,
     widgets: modeEntry?.widgets ? [...modeEntry.widgets] : [...fallback.widgets],
-    calendarHeight: clampCalendarHeight(modeEntry?.calendarHeight, fallback.calendarHeight),
-    calendarWidthPercent: clampCalendarWidthPercent(modeEntry?.calendarWidthPercent, fallback.calendarWidthPercent),
-    widgetRowHeight: clampWidgetRowHeight(modeEntry?.widgetRowHeight, fallback.widgetRowHeight),
+    calendarHeight: clampCalendarHeight(
+      modeEntry?.calendarHeight ?? fallbackSource?.calendarHeight,
+      fallback.calendarHeight
+    ),
+    calendarWidthPercent: clampCalendarWidthPercent(
+      modeEntry?.calendarWidthPercent ?? fallbackSource?.calendarWidthPercent,
+      fallback.calendarWidthPercent
+    ),
+    widgetRowHeight: clampWidgetRowHeight(
+      modeEntry?.widgetRowHeight ?? fallbackSource?.widgetRowHeight,
+      fallback.widgetRowHeight
+    ),
     isDashboardLocked,
     hasSavedLayout,
-    hiddenScheduleTypes: Array.isArray(modeEntry?.hiddenScheduleTypes) ? [...modeEntry.hiddenScheduleTypes] : [...fallback.hiddenScheduleTypes],
+    hasOwnSavedMode,
+    hiddenScheduleTypes: Array.isArray(modeEntry?.hiddenScheduleTypes)
+      ? [...modeEntry.hiddenScheduleTypes]
+      : (Array.isArray(fallbackSource?.hiddenScheduleTypes) ? [...fallbackSource.hiddenScheduleTypes] : [...fallback.hiddenScheduleTypes]),
     allWidgets: Array.isArray(modeEntry?.allWidgets) && modeEntry.allWidgets.length > 0 ? [...modeEntry.allWidgets] : null,
     ...(typeof isSidebarCollapsed === 'boolean' ? { isSidebarCollapsed } : {}),
     modeName: fallback.name
