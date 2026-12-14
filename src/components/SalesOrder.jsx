@@ -679,7 +679,7 @@ const SalesOrder = ({
             boxShadow: '0 1px 3px rgba(0,0,0,0.02)'
           }} ref={searchRef}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontSize: '0.84rem', fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '5px' }}>
+              <span style={{ fontSize: '0.84rem', fontWeight: 800, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '5px' }}>
                 <Package size={15} color={themeColor} /> 간편 주문 입력창
                 <HelpTooltip title="간편 주문 입력" text="품목 약칭과 수량을 연속 입력합니다. (예: 사과10 배5)" size={13} />
               </span>
@@ -799,7 +799,7 @@ const SalesOrder = ({
             gap: '6px',
             boxShadow: '0 1px 3px rgba(0,0,0,0.02)'
           }}>
-            <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '4px' }}>
               <FileText size={14} color="#64748b" /> 비고 (배송 메모 / 특이사항)
             </span>
             <input
