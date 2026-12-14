@@ -661,7 +661,18 @@ const VERCEL_TENANT_RPC_CALLS = new Set([
   'tenantWrite',
   'tenantDelete',
   'authSession',
-  'getMyWorkspaces'
+  'getMyWorkspaces',
+  'registerNewTenantDirect',
+  'getMyRegistrationStatus',
+  'listMembershipRequests',
+  'approveMembership',
+  'listPlatformCompanies',
+  'updatePlatformCompany',
+  'createPlatformCompany',
+  'deleteCompanyPermanently',
+  'getCompanySignupReport',
+  'getSystemConfig',
+  'updateSystemConfig'
 ]);
 
 async function callVercelTenantRpc(name, data) {

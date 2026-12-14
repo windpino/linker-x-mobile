@@ -1,6 +1,6 @@
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import {
   canReadCollection,
   canWriteCollection,
@@ -8,6 +8,19 @@ import {
   publicBusiness,
   directoryProjection
 } from '../functions/tenantPolicy.js';
+import {
+  handleRegisterNewTenantDirect,
+  handleGetMyRegistrationStatus,
+  handleListMembershipRequests,
+  handleApproveMembership,
+  handleListPlatformCompanies,
+  handleUpdatePlatformCompany,
+  handleCreatePlatformCompany,
+  handleDeleteCompanyPermanently,
+  handleGetCompanySignupReport,
+  handleGetSystemConfig,
+  handleUpdateSystemConfig
+} from '../functions/vercelPlatformHandlers.js';
 
 const ADMIN_APP_NAME = 'vercel-tenant-rpc-admin';
 const PLATFORM_ADMIN_UIDS = new Set(['BL1Rp07y5CXPIVJhhiiajfgljN63']);
@@ -664,6 +677,15 @@ export default async function handler(req, res) {
     const name = String(body.name || '');
     const data = body.data && typeof body.data === 'object' ? body.data : {};
 
+    const platformDeps = {
+      isPlatformSuperAdmin,
+      id,
+      RpcError,
+      FieldValue,
+      Timestamp,
+      fullAdminPerms: TENANT_ADMIN_SESSION_PERMS
+    };
+
     let result;
     if (name === 'tenantRead') {
       result = await handleTenantRead(adminDb, account, decoded, data);
@@ -675,6 +697,28 @@ export default async function handler(req, res) {
       result = await handleAuthSession(adminDb, account, decoded, data);
     } else if (name === 'getMyWorkspaces') {
       result = await handleGetMyWorkspaces(adminDb, account, decoded);
+    } else if (name === 'registerNewTenantDirect') {
+      result = await handleRegisterNewTenantDirect(adminDb, account, decoded, data, platformDeps);
+    } else if (name === 'getMyRegistrationStatus') {
+      result = await handleGetMyRegistrationStatus(adminDb, account);
+    } else if (name === 'listMembershipRequests') {
+      result = await handleListMembershipRequests(adminDb, account, decoded, data, platformDeps);
+    } else if (name === 'approveMembership') {
+      result = await handleApproveMembership(adminDb, adminAuth, account, decoded, data, platformDeps);
+    } else if (name === 'listPlatformCompanies') {
+      result = await handleListPlatformCompanies(adminDb, account, decoded, platformDeps);
+    } else if (name === 'updatePlatformCompany') {
+      result = await handleUpdatePlatformCompany(adminDb, account, decoded, data, platformDeps);
+    } else if (name === 'createPlatformCompany') {
+      result = await handleCreatePlatformCompany(adminDb, account, decoded, data, platformDeps);
+    } else if (name === 'deleteCompanyPermanently') {
+      result = await handleDeleteCompanyPermanently(adminDb, account, decoded, data, platformDeps);
+    } else if (name === 'getCompanySignupReport') {
+      result = await handleGetCompanySignupReport(adminDb, account, decoded, data, platformDeps);
+    } else if (name === 'getSystemConfig') {
+      result = await handleGetSystemConfig(adminDb);
+    } else if (name === 'updateSystemConfig') {
+      result = await handleUpdateSystemConfig(adminDb, account, decoded, data, platformDeps);
     } else {
       throw new RpcError(404, 'not-found', `지원되지 않는 서버 RPC 요청입니다: ${name}`);
     }
