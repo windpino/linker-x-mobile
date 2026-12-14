@@ -645,39 +645,35 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
         await Promise.all(delPromises).catch(console.warn);
       }
 
-      // Write master index document + syncState metadata in parallel
+      // Write master index document first, then update syncState metadata so readers never see a newer version before the bundle payload lands
       const syncStateRef = doc(db, 'companies', companyId, 'metadata', 'syncState');
-      await Promise.all([
-        writeWithRetry(() => setDoc(bundleDocRef, {
-          isChunked: true,
-          isReset: false,
-          chunkCount: chunks.length,
-          chunkSize: MAX_ITEMS_PER_CHUNK,
-          totalItems: cleanList.length,
-          version: nextVer,
-          updatedAt: nowIso
-        })),
-        writeWithRetry(() => setDoc(syncStateRef, {
-          [colName]: { version: nextVer, updatedAt: nowIso, isReset: false }
-        }, { merge: true }))
-      ]);
+      await writeWithRetry(() => setDoc(bundleDocRef, {
+        isChunked: true,
+        isReset: false,
+        chunkCount: chunks.length,
+        chunkSize: MAX_ITEMS_PER_CHUNK,
+        totalItems: cleanList.length,
+        version: nextVer,
+        updatedAt: nowIso
+      }));
+      await writeWithRetry(() => setDoc(syncStateRef, {
+        [colName]: { version: nextVer, updatedAt: nowIso, isReset: false }
+      }, { merge: true }));
       try { localStorage.setItem(chunkCountKey, String(chunks.length)); } catch (e) {}
     } else {
-      // 1. Write Single Bundle Document + Live syncState Metadata in parallel (cuts write latency ~50%)
+      // 1. Write Single Bundle Document first, then update Live syncState Metadata
       const syncStateRef = doc(db, 'companies', companyId, 'metadata', 'syncState');
-      await Promise.all([
-        writeWithRetry(() => setDoc(bundleDocRef, {
-          list: cleanList,
-          isChunked: false,
-          chunkCount: 0,
-          isReset: cleanList.length === 0,
-          version: nextVer,
-          updatedAt: nowIso
-        })),
-        writeWithRetry(() => setDoc(syncStateRef, {
-          [colName]: { version: nextVer, updatedAt: nowIso, isReset: false }
-        }, { merge: true }))
-      ]);
+      await writeWithRetry(() => setDoc(bundleDocRef, {
+        list: cleanList,
+        isChunked: false,
+        chunkCount: 0,
+        isReset: cleanList.length === 0,
+        version: nextVer,
+        updatedAt: nowIso
+      }));
+      await writeWithRetry(() => setDoc(syncStateRef, {
+        [colName]: { version: nextVer, updatedAt: nowIso, isReset: false }
+      }, { merge: true }));
       try { localStorage.setItem(`bundle_chunks_${colName}_${companyId}`, '0'); } catch (e) {}
       if (typeof options?.onProgress === 'function') {
         options.onProgress({

@@ -2258,10 +2258,8 @@ function App({ authSession }) {
         };
         const nextHistory = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [newEntry, ...prevHistory]));
 
-        await Promise.all([
-          saveBundle(companyId, 'inventoryTransferHistory', nextHistory),
-          syncSettingDocSafe(companyId, 'inventory', { value: nextInv })
-        ]);
+        await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
+        await saveBundle(companyId, 'inventoryTransferHistory', nextHistory);
 
         inventoryRef.current = nextInv;
         inventoryTransferHistoryRef.current = nextHistory;
@@ -2484,12 +2482,11 @@ function App({ authSession }) {
         );
 
         let nextHistory = prevHistory;
-        const persistTasks = [syncSettingDocSafe(companyId, 'inventory', { value: nextInv })];
+        await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
         if (match) {
           nextHistory = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', prevHistory.filter(h => String(h.id) !== String(match.id))));
-          persistTasks.push(saveBundle(companyId, 'inventoryTransferHistory', nextHistory));
+          await saveBundle(companyId, 'inventoryTransferHistory', nextHistory);
         }
-        await Promise.all(persistTasks);
 
         inventoryRef.current = nextInv;
         setInventory(nextInv);
@@ -2560,18 +2557,19 @@ function App({ authSession }) {
           setInventoryTransferHistory(safeHistory);
         }
 
-        const persistTasks = [];
-        if (result.changedOrders) {
-          persistTasks.push(saveBundle(companyId, 'salesOrders', safeOrders));
-        }
-        if (result.changedHistory) {
-          persistTasks.push(saveBundle(companyId, 'inventoryTransferHistory', safeHistory));
-        }
         if (result.changedInventory) {
-          persistTasks.push(syncSettingDocSafe(companyId, 'inventory', { value: nextInv }));
+          await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
         }
-
-        await Promise.all(persistTasks);
+        const bundleTasks = [];
+        if (result.changedHistory) {
+          bundleTasks.push(saveBundle(companyId, 'inventoryTransferHistory', safeHistory));
+        }
+        if (result.changedOrders) {
+          bundleTasks.push(saveBundle(companyId, 'salesOrders', safeOrders));
+        }
+        if (bundleTasks.length > 0) {
+          await Promise.all(bundleTasks);
+        }
 
         for (const entry of result.logEntries) {
           logOperation(entry).catch(console.warn);
