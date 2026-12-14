@@ -456,12 +456,14 @@ export const updateMembership = onCall(opts,async req=>{
 async function tenantContext(req){
  const account=await identity(req),cid=id(req.data?.companyId);
  const [m,c,p]=await Promise.all([membershipRef(account.uid,cid).get(),db.doc(`companies/${cid}`).get(),platformRef(account.uid).get()]);
+ const email=String(account.email||'').trim();
+ const emailPrefix=email.includes('@')?email.split('@')[0].trim():'';
  const memData=m.data();
  const isSuper=isPlatformSuperAdmin(account.uid,p.exists?p.data():null,req,account);
  if(!active(memData)||memData.companyId!==cid||!active(c.data())||!['tenant_admin','tenant_staff'].includes(memData.role)){
   if(isSuper&&active(c.data())){
    const supportMember={uid:account.uid,companyId:cid,role:'tenant_admin',status:'active',isPlatformAdmin:true,isPlatformSupportMode:true,isCompanyAdmin:true,isMasterAdmin:true,permissions:{ALL:true,orders:true,loading:true,delivery:true,invoices:true,inventory:true,catalog:true,reports:true}};
-   return {uid:account.uid,cid,m:supportMember,company:c.data(),actorName:p.data()?.name||account.displayName||'슈퍼관리자',userId:String(p.data()?.userId||account.uid),isPlatformSupport:true};
+   return {uid:account.uid,cid,m:supportMember,company:c.data(),actorName:p.data()?.name||account.displayName||'슈퍼관리자',userId:String(p.data()?.userId||email||account.uid),email,emailPrefix,extraOwnKeys:[account.displayName,p.data()?.userId].filter(Boolean),isPlatformSupport:true};
   }
   throw new HttpsError('permission-denied','승인된 회사 구성원만 접근할 수 있습니다.');
  }
@@ -476,11 +478,11 @@ async function tenantContext(req){
  }
  if(!staffData){
   if(memData.role==='tenant_admin'){
-   return {uid:account.uid,cid,m:memData,company:c.data(),actorName:c.data()?.ceo||account.displayName||'관리자',userId:String(memData?.userId||'')};
+   return {uid:account.uid,cid,m:memData,company:c.data(),actorName:c.data()?.ceo||account.displayName||'관리자',userId:String(memData?.userId||''),email,emailPrefix,extraOwnKeys:[account.displayName,memData?.userId].filter(Boolean)};
   }
   throw new HttpsError('failed-precondition','연결된 직원 문서가 없습니다.');
  }
- return {uid:account.uid,cid,m:memData,company:c.data(),actorName:staffData.name,userId:String(staffData?.userId||memData?.userId||'')};
+ return {uid:account.uid,cid,m:memData,company:c.data(),actorName:staffData.name,userId:String(staffData?.userId||memData?.userId||''),staffId:staffData?.id||'',email,emailPrefix,extraOwnKeys:[account.displayName,memData?.userId,staffData?.email].filter(Boolean)};
 }
 function legacyPath(req){
  const parts=String(req.data?.path||'').split('/');
@@ -497,6 +499,14 @@ function checkAccess(ctx,parts,write=false){
   if(!(write?canWriteCollection(ctx.m,bundleBase(key)):canReadCollection(ctx.m,bundleBase(key))))throw new HttpsError('permission-denied','해당 번들 권한이 없습니다.');return;
  }
  if(col==='metadata'&&key==='syncState')return;
+ if(col==='userDashboardConfig'){
+  const rawOwn=[ctx.uid,ctx.m?.legacyId,ctx.userId,ctx.actorName,ctx.email,ctx.emailPrefix,ctx.staffId,...(Array.isArray(ctx.extraOwnKeys)?ctx.extraOwnKeys:[])].filter(Boolean).map(v=>String(v).trim());
+  const ownKeys=new Set();
+  for(const v of rawOwn){ownKeys.add(v);ownKeys.add(v.toLowerCase());}
+  const reqKey=String(key||'').trim();
+  if(!reqKey||(!ownKeys.has(reqKey)&&!ownKeys.has(reqKey.toLowerCase())))throw new HttpsError('permission-denied','본인의 대시보드 설정만 접근할 수 있습니다.');
+  return;
+ }
  if(col==='settings'&&readableSettings.includes(key)){
   if(['inventory','physicalInventory'].includes(key)){
    if(!hasCapability(ctx.m,write?['inventory','invoices','orders','loading','delivery']:['inventory','invoices','orders','loading','delivery','reports']))throw new HttpsError('permission-denied','재고 설정 권한이 없습니다.');

@@ -116,6 +116,7 @@ import {
   clampCalendarHeight,
   clampWidgetRowHeight,
   resolveDashboardUserId,
+  getDashboardConfigCandidateDocIds,
   loadLocalDashboardLayout,
   saveLocalDashboardLayout,
   resolveDashboardModeState,
@@ -910,24 +911,29 @@ function App({ authSession }) {
   hiddenScheduleTypesRef.current = hiddenScheduleTypes;
 
   const persistMobileDashboardBundle = (user, bundle, firestorePayload) => {
-    const u = user || currentUser;
-    if (!u) return;
+    const u = user || currentUserRef.current || currentUser;
+    if (!u) return Promise.resolve(false);
     const companyId = u.companyId || 'default';
     const userId = resolveDashboardUserId(u) || 'user';
     saveLocalDashboardLayout(u, bundle);
-    if (companyId !== 'default' && companyId !== 'default_company') {
+    if (companyId !== 'default' && companyId !== 'default_company' && companyId !== 'linker_x_hq') {
       try {
-        setDoc(doc(db, 'companies', companyId, 'userDashboardConfig', String(userId)), firestorePayload, { merge: true })
-          .catch(e => console.warn('Mobile userDashboardConfig sync failed:', e));
+        return setDoc(doc(db, 'companies', companyId, 'userDashboardConfig', String(userId)), firestorePayload, { merge: true })
+          .then(() => true)
+          .catch(e => {
+            console.warn('Mobile userDashboardConfig sync failed:', e);
+            return false;
+          });
       } catch (e) {
         console.warn('Error saving mobile dashboard settings:', e);
       }
     }
+    return Promise.resolve(false);
   };
 
   const commitMobileDashboardLayoutLock = (user, overrides = {}) => {
-    const u = user || currentUser;
-    if (!u) return;
+    const u = user || currentUserRef.current || currentUser;
+    if (!u) return Promise.resolve(false);
     const existingBundle = loadLocalDashboardLayout(u);
     const activeMode = existingBundle?.activeMode || 1;
     const { bundle, firestorePayload } = buildLockedDashboardSnapshot({
@@ -940,21 +946,20 @@ function App({ authSession }) {
         hiddenScheduleTypes: overrides.hiddenScheduleTypes !== undefined ? overrides.hiddenScheduleTypes : hiddenScheduleTypesRef.current
       }
     });
-    persistMobileDashboardBundle(u, bundle, firestorePayload);
+    return persistMobileDashboardBundle(u, bundle, firestorePayload);
   };
 
   const saveMobileDashboardSettings = (user, updates = {}) => {
-    const u = user || currentUser;
-    if (!u) return;
+    const u = user || currentUserRef.current || currentUser;
+    if (!u) return Promise.resolve(false);
     const existingBundle = loadLocalDashboardLayout(u);
     const activeMode = existingBundle?.activeMode || 1;
-    const resolvedExisting = existingBundle ? resolveDashboardModeState(existingBundle, activeMode) : null;
-    const preserveHasSaved = updates.hasSavedLayout !== undefined
+    const shouldMarkSaved = updates.hasSavedLayout !== undefined
       ? Boolean(updates.hasSavedLayout)
-      : Boolean(resolvedExisting?.hasSavedLayout || existingBundle?.hasSavedLayout);
-    const preserveLocked = updates.isDashboardLocked !== undefined
+      : true;
+    const persistedLocked = updates.isDashboardLocked !== undefined
       ? Boolean(updates.isDashboardLocked)
-      : (preserveHasSaved ? Boolean(isDashboardLockedRef.current) : false);
+      : shouldMarkSaved;
 
     const { bundle, firestorePayload } = buildDashboardConfigSnapshot({
       existingBundle,
@@ -965,20 +970,20 @@ function App({ authSession }) {
         widgetRowHeight: updates.widgetRowHeight !== undefined ? updates.widgetRowHeight : widgetRowHeightRef.current,
         hiddenScheduleTypes: updates.hiddenScheduleTypes !== undefined ? updates.hiddenScheduleTypes : hiddenScheduleTypesRef.current
       },
-      isDashboardLocked: preserveLocked,
-      hasSavedLayout: preserveHasSaved
+      isDashboardLocked: persistedLocked,
+      hasSavedLayout: shouldMarkSaved
     });
-    persistMobileDashboardBundle(u, bundle, firestorePayload);
+    return persistMobileDashboardBundle(u, bundle, firestorePayload);
   };
 
   const handleToggleDashboardLock = () => {
     if (!isDashboardLockedRef.current) {
-      commitMobileDashboardLayoutLock(currentUser);
+      commitMobileDashboardLayoutLock(currentUserRef.current);
       setIsDashboardLocked(true);
       showToast('대시보드 달력·위젯 최종 상태가 저장 및 잠금되었습니다. 다음 로그인 시 이 설정으로 유지됩니다.', 'success');
     } else {
       setIsDashboardLocked(false);
-      showToast('대시보드 수정 모드가 열렸습니다. 달력·위젯 크기와 순서를 조정한 뒤 열쇠를 잠그면 최종 상태가 저장됩니다.', 'info');
+      showToast('대시보드 수정 모드가 열렸습니다. 달력·위젯 크기와 순서를 조정하면 자동 저장되며 다음 로그인 시 고정됩니다.', 'info');
     }
   };
 
@@ -991,6 +996,7 @@ function App({ authSession }) {
     const swapped = [...currentList];
     [swapped[idx], swapped[targetIdx]] = [swapped[targetIdx], swapped[idx]];
     setDashboardConfig({ ...dashboardConfigRef.current, widgets: swapped });
+    saveMobileDashboardSettings(currentUserRef.current, { widgets: swapped, hasSavedLayout: true });
   };
   
   const [licenseData, setLicenseData] = useState(() => {
@@ -1113,6 +1119,35 @@ function App({ authSession }) {
     return () => {
       cleanupSound();
       unsubMobileSettings();
+    };
+  }, []);
+
+  // 브라우저/앱 종료·새로고침 시에도 로그인한 사용자의 최종 레이아웃 상태를 로컬에 동기 확정 저장
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const flushLayoutOnHide = () => {
+      const u = currentUserRef.current;
+      if (!u || !u.companyId || u.companyId === 'linker_x_hq') return;
+      const existingBundle = loadLocalDashboardLayout(u);
+      if (!existingBundle?.hasSavedLayout && !isDashboardLockedRef.current) return;
+      const activeMode = existingBundle?.activeMode || 1;
+      const { bundle } = buildLockedDashboardSnapshot({
+        existingBundle,
+        mode: activeMode,
+        state: {
+          widgets: dashboardConfigRef.current?.widgets || [],
+          calendarHeight: calendarHeightRef.current,
+          widgetRowHeight: widgetRowHeightRef.current,
+          hiddenScheduleTypes: hiddenScheduleTypesRef.current
+        }
+      });
+      saveLocalDashboardLayout(u, bundle);
+    };
+    window.addEventListener('pagehide', flushLayoutOnHide);
+    window.addEventListener('beforeunload', flushLayoutOnHide);
+    return () => {
+      window.removeEventListener('pagehide', flushLayoutOnHide);
+      window.removeEventListener('beforeunload', flushLayoutOnHide);
     };
   }, []);
 
@@ -1328,6 +1363,17 @@ function App({ authSession }) {
   }, [authSession]);
 
   const handleLogout = async () => {
+    const logoutUser = currentUserRef.current || currentUser;
+    if (logoutUser?.companyId && logoutUser.companyId !== 'linker_x_hq' && currentView !== 'super_admin' && currentView !== 'login') {
+      try {
+        await Promise.race([
+          commitMobileDashboardLayoutLock(logoutUser),
+          new Promise((resolve) => setTimeout(resolve, 1500))
+        ]);
+      } catch (e) {
+        console.warn('Final mobile dashboard layout save before logout warning:', e);
+      }
+    }
     await signOut(auth);
     clearSessionScope({ purgeCache: true });
     setCurrentUser(null);
@@ -1795,23 +1841,62 @@ function App({ authSession }) {
         }
       }));
 
-      // 사용자별 대시보드 달력/위젯 최종 상태 1회 동기화
-      if (currentUser) {
+      // 사용자별 대시보드 달력/위젯 최종 상태 1회 동기화 (레거시 문서 폴백 포함)
+      const activeUser = currentUserRef.current || currentUser;
+      if (activeUser) {
         try {
-          const userId = resolveDashboardUserId(currentUser) || 'user';
-          const userDashSnap = await getDoc(doc(db, 'companies', companyId, 'userDashboardConfig', String(userId)));
-          const localBundle = loadLocalDashboardLayout(currentUser);
-          const remoteRaw = userDashSnap.exists() ? userDashSnap.data() : null;
+          const candidateDocIds = getDashboardConfigCandidateDocIds(activeUser);
+          const canonicalDocId = candidateDocIds[0] || resolveDashboardUserId(activeUser) || 'user';
+          let remoteRaw = null;
+          let loadedFromLegacyDoc = false;
+
+          for (let i = 0; i < candidateDocIds.length; i++) {
+            const docId = candidateDocIds[i];
+            try {
+              const snap = await getDoc(doc(db, 'companies', companyId, 'userDashboardConfig', String(docId)));
+              if (snap.exists()) {
+                remoteRaw = snap.data();
+                loadedFromLegacyDoc = i > 0;
+                break;
+              }
+            } catch (dashReadErr) {
+              console.warn(`Mobile userDashboardConfig read warning (${docId}):`, dashReadErr?.message || dashReadErr);
+            }
+          }
+
+          const localBundle = loadLocalDashboardLayout(activeUser);
           const mergedBundle = mergeDashboardLayoutBundles(localBundle, remoteRaw);
           if (mergedBundle) {
-            saveLocalDashboardLayout(currentUser, mergedBundle);
-            const modeState = resolveDashboardModeState(mergedBundle, mergedBundle.activeMode || 1);
+            saveLocalDashboardLayout(activeUser, mergedBundle);
+            const targetMode = mergedBundle.activeMode || 1;
+            const modeState = resolveDashboardModeState(mergedBundle, targetMode);
             setDashboardConfig({ widgets: modeState.widgets });
             setCalendarHeight(modeState.calendarHeight || 540);
             setWidgetRowHeight(modeState.widgetRowHeight || 290);
-            setIsDashboardLocked(modeState.isDashboardLocked);
+            if (!onlyIfOutdated) {
+              setIsDashboardLocked(modeState.isDashboardLocked);
+            }
             if (Array.isArray(modeState.hiddenScheduleTypes)) {
               setHiddenScheduleTypes(modeState.hiddenScheduleTypes);
+            }
+
+            const localTs = Date.parse(localBundle?.updatedAt || '') || 0;
+            const remoteTs = Date.parse(remoteRaw?.updatedAt || '') || 0;
+            if ((loadedFromLegacyDoc || (localBundle?.hasSavedLayout && (!remoteRaw || localTs > remoteTs))) && canonicalDocId) {
+              const { firestorePayload } = buildDashboardConfigSnapshot({
+                existingBundle: mergedBundle,
+                mode: targetMode,
+                state: {
+                  widgets: modeState.widgets,
+                  calendarHeight: modeState.calendarHeight || 540,
+                  widgetRowHeight: modeState.widgetRowHeight || 290,
+                  hiddenScheduleTypes: modeState.hiddenScheduleTypes
+                },
+                isDashboardLocked: true,
+                hasSavedLayout: true,
+                nowIso: mergedBundle.updatedAt || new Date().toISOString()
+              });
+              setDoc(doc(db, 'companies', companyId, 'userDashboardConfig', String(canonicalDocId)), firestorePayload, { merge: true }).catch(() => {});
             }
           }
         } catch (dashErr) {
@@ -4030,10 +4115,11 @@ function App({ authSession }) {
     const targetIndex = newWidgets.indexOf(targetWidgetId);
 
     if (draggedIndex !== -1 && targetIndex !== -1) {
-      // Swap the widgets
+      // Swap the widgets & auto-persist user's final layout
       newWidgets[draggedIndex] = targetWidgetId;
       newWidgets[targetIndex] = draggedWidgetId;
       setDashboardConfig({ ...dashboardConfig, widgets: newWidgets });
+      saveMobileDashboardSettings(currentUserRef.current, { widgets: newWidgets, hasSavedLayout: true });
     }
   };
 
@@ -5694,17 +5780,28 @@ function App({ authSession }) {
               <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                 <button
                   type="button"
-                  onClick={() => setWidgetRowHeight(h => clampWidgetRowHeight(h - 20))}
+                  onClick={() => {
+                    const nextH = clampWidgetRowHeight((widgetRowHeightRef.current || 290) - 20);
+                    setWidgetRowHeight(nextH);
+                    saveMobileDashboardSettings(currentUserRef.current, { widgetRowHeight: nextH, hasSavedLayout: true });
+                  }}
                   style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #93c5fd', background: '#fff', color: '#1d4ed8', fontWeight: 800, cursor: 'pointer' }}
                 >-</button>
                 <button
                   type="button"
-                  onClick={() => setWidgetRowHeight(h => clampWidgetRowHeight(h + 20))}
+                  onClick={() => {
+                    const nextH = clampWidgetRowHeight((widgetRowHeightRef.current || 290) + 20);
+                    setWidgetRowHeight(nextH);
+                    saveMobileDashboardSettings(currentUserRef.current, { widgetRowHeight: nextH, hasSavedLayout: true });
+                  }}
                   style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #93c5fd', background: '#fff', color: '#1d4ed8', fontWeight: 800, cursor: 'pointer' }}
                 >+</button>
                 <button
                   type="button"
-                  onClick={() => setWidgetRowHeight(290)}
+                  onClick={() => {
+                    setWidgetRowHeight(290);
+                    saveMobileDashboardSettings(currentUserRef.current, { widgetRowHeight: 290, hasSavedLayout: true });
+                  }}
                   style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid #93c5fd', background: '#dbeafe', color: '#1e40af', fontWeight: 700, cursor: 'pointer', fontSize: '0.72rem' }}
                 >기본값</button>
               </div>
@@ -5767,8 +5864,15 @@ function App({ authSession }) {
               onOpenDashboardSettings={() => setIsDashboardSettingsOpen(true)}
               isDashboardLocked={isDashboardLocked}
               onToggleDashboardLock={handleToggleDashboardLock}
-              onChangeHeight={(nextH) => setCalendarHeight(clampCalendarHeight(nextH, 540))}
-              onResetHeight={() => setCalendarHeight(540)}
+              onChangeHeight={(nextH) => {
+                const clamped = clampCalendarHeight(nextH, 540);
+                setCalendarHeight(clamped);
+                saveMobileDashboardSettings(currentUserRef.current, { calendarHeight: clamped, hasSavedLayout: true });
+              }}
+              onResetHeight={() => {
+                setCalendarHeight(540);
+                saveMobileDashboardSettings(currentUserRef.current, { calendarHeight: 540, hasSavedLayout: true });
+              }}
               schedules={schedules} 
               salesOrders={salesOrders}
               salesInvoices={salesInvoices}

@@ -3,12 +3,14 @@
  * Used identically across PC (DesktopApp) and Mobile (App).
  *
  * Behavior:
- * - First-time user (no saved/locked layout): starts unlocked (`isDashboardLocked: false`)
+ * - First-time user (no saved layout): starts unlocked (`isDashboardLocked: false`)
  *   so the user can adjust calendar height/split width and widget sizes/order.
- * - While unlocked: adjustments stay in live draft state without overwriting the committed layout.
- * - When the user locks (`isDashboardLocked: true`): commits the final state atomically
- *   to both user-scoped localStorage (`lx_dash_layout_${companyId}_${userId}`) and Firestore
- *   (`companies/${companyId}/userDashboardConfig/${userId}`), restoring locked state on next login.
+ * - Every layout adjustment (calendar height/width, widget row height, widget order/selection,
+ *   mode 1/2/3, sidebar collapse, schedule type filter) automatically persists the user's
+ *   final state to user-scoped localStorage (`lx_dash_layout_${companyId}_${userKey}`)
+ *   and Firestore (`companies/${companyId}/userDashboardConfig/${userKey}`).
+ * - On re-login (same browser or another device with the same account), any saved layout
+ *   (`hasSavedLayout: true`) is restored and locked (`isDashboardLocked: true`) automatically.
  */
 
 export const DEFAULT_DASHBOARD_MODES = {
@@ -45,6 +47,7 @@ export const DEFAULT_DASHBOARD_MODES = {
 };
 
 export const DASHBOARD_LAYOUT_STORAGE_PREFIX = 'lx_dash_layout_';
+export const LAST_LOGIN_EMAIL_STORAGE_KEY = 'lx_last_login_email';
 
 export function clampNumber(value, min, max, fallback) {
   if (value === null || value === undefined || value === '') return fallback;
@@ -74,18 +77,105 @@ export function normalizeModeNumber(mode) {
   return (num === 1 || num === 2 || num === 3) ? num : 1;
 }
 
+function cleanUserKeySegment(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s === '.' || s === '..' || s.includes('/')) return '';
+  return s;
+}
+
+/**
+ * Resolves the canonical stable per-user layout identifier.
+ * Prefers immutable Firebase auth UID (`authUid` / `uid`) so staff profile edits,
+ * email/Google sign-in, and SuperAdmin support mode always resolve to one stable key.
+ * Falls back to `userId` / `id` / `email` / `name` when UID is absent.
+ */
 export function resolveDashboardUserId(user) {
   if (!user || typeof user !== 'object') return '';
-  return String(user.userId || user.authUid || user.uid || user.id || user.name || '').trim();
+  const candidates = [
+    user.authUid,
+    user.uid,
+    user.userId,
+    user.id,
+    user.email,
+    user.name
+  ];
+  for (const c of candidates) {
+    const cleaned = cleanUserKeySegment(c);
+    if (cleaned) return cleaned;
+  }
+  return '';
+}
+
+/**
+ * Returns deduplicated candidate document IDs (canonical first, followed by legacy keys)
+ * so previously saved layouts under `userId` or `email` are automatically found and migrated.
+ */
+export function getDashboardConfigCandidateDocIds(user) {
+  if (!user || typeof user !== 'object') return [];
+  const raw = [
+    user.authUid,
+    user.uid,
+    user.userId,
+    user.legacyId,
+    user.id,
+    user.email,
+    user.name
+  ];
+  const out = [];
+  const seen = new Set();
+  for (const c of raw) {
+    const cleaned = cleanUserKeySegment(c);
+    if (cleaned && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      out.push(cleaned);
+    }
+  }
+  return out;
 }
 
 export function getDashboardLayoutStorageKey(user) {
   if (!user || typeof user !== 'object') return null;
-  const companyId = String(user.companyId || '').trim();
+  const companyId = cleanUserKeySegment(user.companyId);
   if (!companyId || companyId === 'default' || companyId === 'default_company') return null;
   const userId = resolveDashboardUserId(user);
   if (!userId) return null;
   return `${DASHBOARD_LAYOUT_STORAGE_PREFIX}${companyId}_${userId}`;
+}
+
+export function getDashboardLayoutCandidateKeys(user) {
+  if (!user || typeof user !== 'object') return [];
+  const companyId = cleanUserKeySegment(user.companyId);
+  if (!companyId || companyId === 'default' || companyId === 'default_company') return [];
+  return getDashboardConfigCandidateDocIds(user).map(
+    (uidKey) => `${DASHBOARD_LAYOUT_STORAGE_PREFIX}${companyId}_${uidKey}`
+  );
+}
+
+export function loadRememberedLoginEmail(storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
+  if (!storage || typeof storage.getItem !== 'function') return '';
+  try {
+    const raw = storage.getItem(LAST_LOGIN_EMAIL_STORAGE_KEY);
+    return typeof raw === 'string' ? raw.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveRememberedLoginEmail(email, remember = true, storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
+  if (!storage || typeof storage.setItem !== 'function' || typeof storage.removeItem !== 'function') return false;
+  try {
+    const cleaned = String(email || '').trim().toLowerCase();
+    if (remember && cleaned && cleaned.includes('@')) {
+      storage.setItem(LAST_LOGIN_EMAIL_STORAGE_KEY, cleaned);
+      return true;
+    }
+    if (!remember) {
+      storage.removeItem(LAST_LOGIN_EMAIL_STORAGE_KEY);
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 function sanitizeWidgetsList(rawWidgets, fallbackWidgets) {
@@ -113,6 +203,7 @@ function normalizeModeEntry(entry, modeNum) {
     hasSavedLayout,
     hiddenScheduleTypes: Array.isArray(entry.hiddenScheduleTypes) ? [...entry.hiddenScheduleTypes] : [],
     allWidgets: Array.isArray(entry.allWidgets) && entry.allWidgets.length > 0 ? [...entry.allWidgets] : null,
+    ...(typeof entry.isSidebarCollapsed === 'boolean' ? { isSidebarCollapsed: entry.isSidebarCollapsed } : {}),
     updatedAt
   };
 }
@@ -167,6 +258,7 @@ export function normalizeRemoteDashboardConfig(rawData) {
       hasSavedLayout: unwrapped.hasSavedLayout ?? Boolean(unwrapped.isDashboardLocked),
       hiddenScheduleTypes: unwrapped.hiddenScheduleTypes,
       allWidgets: unwrapped.allWidgets,
+      isSidebarCollapsed: unwrapped.isSidebarCollapsed,
       updatedAt: unwrapped.updatedAt
     }, 1);
 
@@ -190,8 +282,13 @@ export function normalizeRemoteDashboardConfig(rawData) {
   const updatedAt = typeof unwrapped.updatedAt === 'string' && unwrapped.updatedAt
     ? unwrapped.updatedAt
     : (latestModeTs > 0 ? new Date(latestModeTs).toISOString() : '');
+  const isSidebarCollapsed = typeof unwrapped.isSidebarCollapsed === 'boolean'
+    ? unwrapped.isSidebarCollapsed
+    : (typeof modes[String(activeMode)]?.isSidebarCollapsed === 'boolean'
+      ? modes[String(activeMode)].isSidebarCollapsed
+      : undefined);
 
-  if (Object.keys(modes).length === 0 && !unwrapped.activeMode && !unwrapped.hasSavedLayout) {
+  if (Object.keys(modes).length === 0 && !unwrapped.activeMode && !unwrapped.hasSavedLayout && isSidebarCollapsed === undefined) {
     return null;
   }
 
@@ -199,21 +296,44 @@ export function normalizeRemoteDashboardConfig(rawData) {
     activeMode,
     modes,
     hasSavedLayout,
+    ...(typeof isSidebarCollapsed === 'boolean' ? { isSidebarCollapsed } : {}),
     updatedAt
   };
 }
 
 export function loadLocalDashboardLayout(user, storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
-  const key = getDashboardLayoutStorageKey(user);
-  if (!key || !storage || typeof storage.getItem !== 'function') return null;
-  try {
-    const raw = storage.getItem(key);
-    if (!raw || raw === 'null' || raw === 'undefined') return null;
-    const parsed = JSON.parse(raw);
-    return normalizeRemoteDashboardConfig(parsed);
-  } catch (e) {
-    return null;
+  if (!storage || typeof storage.getItem !== 'function') return null;
+  const candidateKeys = getDashboardLayoutCandidateKeys(user);
+  if (candidateKeys.length === 0) return null;
+
+  let merged = null;
+  let foundCanonical = false;
+  const canonicalKey = candidateKeys[0];
+
+  for (let i = 0; i < candidateKeys.length; i++) {
+    const key = candidateKeys[i];
+    try {
+      const raw = storage.getItem(key);
+      if (!raw || raw === 'null' || raw === 'undefined') continue;
+      const parsed = normalizeRemoteDashboardConfig(JSON.parse(raw));
+      if (!parsed) continue;
+      if (i === 0) foundCanonical = true;
+      merged = merged ? mergeDashboardLayoutBundles(merged, parsed) : parsed;
+    } catch {
+      // ignore corrupted entry
+    }
   }
+
+  // Silently migrate legacy key to canonical key when found under a fallback key
+  if (merged && !foundCanonical && canonicalKey && typeof storage.setItem === 'function') {
+    try {
+      storage.setItem(canonicalKey, JSON.stringify(merged));
+    } catch {
+      // ignore quota error
+    }
+  }
+
+  return merged;
 }
 
 export function saveLocalDashboardLayout(user, bundle, storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
@@ -224,7 +344,7 @@ export function saveLocalDashboardLayout(user, bundle, storage = (typeof localSt
     if (!normalized) return false;
     storage.setItem(key, JSON.stringify(normalized));
     return true;
-  } catch (e) {
+  } catch {
     return false;
   }
 }
@@ -237,6 +357,9 @@ export function resolveDashboardModeState(savedBundle, mode = 1) {
 
   const hasSavedLayout = Boolean(modeEntry?.hasSavedLayout || normalized?.hasSavedLayout);
   const isDashboardLocked = hasSavedLayout ? true : false;
+  const isSidebarCollapsed = typeof modeEntry?.isSidebarCollapsed === 'boolean'
+    ? modeEntry.isSidebarCollapsed
+    : (typeof normalized?.isSidebarCollapsed === 'boolean' ? normalized.isSidebarCollapsed : undefined);
 
   return {
     mode: m,
@@ -248,6 +371,7 @@ export function resolveDashboardModeState(savedBundle, mode = 1) {
     hasSavedLayout,
     hiddenScheduleTypes: Array.isArray(modeEntry?.hiddenScheduleTypes) ? [...modeEntry.hiddenScheduleTypes] : [...fallback.hiddenScheduleTypes],
     allWidgets: Array.isArray(modeEntry?.allWidgets) && modeEntry.allWidgets.length > 0 ? [...modeEntry.allWidgets] : null,
+    ...(typeof isSidebarCollapsed === 'boolean' ? { isSidebarCollapsed } : {}),
     modeName: fallback.name
   };
 }
@@ -288,6 +412,11 @@ export function buildDashboardConfigSnapshot({
   const allWidgets = Array.isArray(state.allWidgets) && state.allWidgets.length > 0
     ? [...state.allWidgets]
     : (Array.isArray(prevMode.allWidgets) && prevMode.allWidgets.length > 0 ? [...prevMode.allWidgets] : null);
+  const isSidebarCollapsed = typeof state.isSidebarCollapsed === 'boolean'
+    ? state.isSidebarCollapsed
+    : (typeof prevMode.isSidebarCollapsed === 'boolean'
+      ? prevMode.isSidebarCollapsed
+      : (typeof normalizedExisting?.isSidebarCollapsed === 'boolean' ? normalizedExisting.isSidebarCollapsed : undefined));
 
   const effectiveHasSaved = Boolean(hasSavedLayout || prevMode.hasSavedLayout || normalizedExisting?.hasSavedLayout);
   const effectiveLocked = Boolean(isDashboardLocked);
@@ -301,6 +430,7 @@ export function buildDashboardConfigSnapshot({
     hasSavedLayout: effectiveHasSaved,
     hiddenScheduleTypes,
     ...(allWidgets ? { allWidgets } : {}),
+    ...(typeof isSidebarCollapsed === 'boolean' ? { isSidebarCollapsed } : {}),
     updatedAt: nowIso
   };
 
@@ -313,6 +443,7 @@ export function buildDashboardConfigSnapshot({
     activeMode: m,
     modes: nextModes,
     hasSavedLayout: effectiveHasSaved,
+    ...(typeof isSidebarCollapsed === 'boolean' ? { isSidebarCollapsed } : {}),
     updatedAt: nowIso
   };
 
@@ -322,6 +453,7 @@ export function buildDashboardConfigSnapshot({
     modes: nextModes,
     hasSavedLayout: effectiveHasSaved,
     isDashboardLocked: effectiveLocked,
+    ...(typeof isSidebarCollapsed === 'boolean' ? { isSidebarCollapsed } : {}),
     updatedAt: nowIso,
     ...(mode1Mirror ? {
       widgets: mode1Mirror.widgets,
@@ -406,10 +538,15 @@ export function mergeDashboardLayoutBundles(localBundle, remoteRaw) {
     }
   }
 
+  const preferredSidebar = preferRemote
+    ? (typeof remoteNorm.isSidebarCollapsed === 'boolean' ? remoteNorm.isSidebarCollapsed : localNorm.isSidebarCollapsed)
+    : (typeof localNorm.isSidebarCollapsed === 'boolean' ? localNorm.isSidebarCollapsed : remoteNorm.isSidebarCollapsed);
+
   return {
     activeMode: preferRemote ? remoteNorm.activeMode : localNorm.activeMode,
     modes: mergedModes,
     hasSavedLayout: Boolean(localSaved || remoteSaved),
+    ...(typeof preferredSidebar === 'boolean' ? { isSidebarCollapsed: preferredSidebar } : {}),
     updatedAt: preferRemote ? (remoteNorm.updatedAt || localNorm.updatedAt) : (localNorm.updatedAt || remoteNorm.updatedAt)
   };
 }

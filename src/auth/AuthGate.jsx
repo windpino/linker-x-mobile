@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState, useRef } from 'react';
 import { onIdTokenChanged } from 'firebase/auth';
 import { auth, db, authTargetMode } from '../firebase';
 import { addDoc, collection, query, where, getDocs, serverTimestamp } from 'firebase/firestore';
+import { loadRememberedLoginEmail, saveRememberedLoginEmail } from '../utils/dashboardLayoutUtils';
 import { login, register, googleLogin, consumeGoogleRedirectResult, hasPlatformSuperAdminPrivilege, linkGoogleAccount, linkExistingEmailAccountWithGoogleCredential, verifyEmail, resetPassword, verifyResetCode, confirmResetPassword, applyEmailVerification, verifyActionCode, refreshIdentity, logout, callAuth, initDongmyeongSampleData, deleteCurrentAccountAndAllData } from './client';
 import { clearLegacyCredentials, withoutSecrets } from './sanitize';
 import './auth.css';
@@ -398,8 +399,8 @@ export default function AuthGate({children}) {
   // 'company_login' | 'workspace_selector' | 'new_tenant_form' | 'existing_tenant_form' | 'awaiting_tenant_approval' | 'awaiting_member_approval' | 'no_application'
   const [verifiedView, setVerifiedView] = useState('company_login');
 
-  const [form, setForm] = useState({
-    email: '',
+  const [form, setForm] = useState(() => ({
+    email: loadRememberedLoginEmail(),
     password: '',
     passwordConfirm: '',
     name: '',
@@ -411,7 +412,7 @@ export default function AuthGate({children}) {
     representativeEmail: '',
     contactId: 'primary',
     role: 'tenant_staff'
-  });
+  }));
   const [requestedCompanyInfo, setRequestedCompanyInfo] = useState({ name: '', email: '', companyId: '' });
   const [showPassword, setShowPassword] = useState(false);
   const [showPasswordConfirm, setShowPasswordConfirm] = useState(false);
@@ -1217,6 +1218,7 @@ export default function AuthGate({children}) {
     setViewMode('login');
     try {
       const cred = await login(email, pw, rememberMe);
+      saveRememberedLoginEmail(email, rememberMe);
       setForm(f => ({ ...f, password: '', passwordConfirm: '' }));
       const activeUser = cred?.user || auth.currentUser;
       if (activeUser && !activeUser.emailVerified && typeof activeUser.reload === 'function') {
@@ -1269,6 +1271,9 @@ export default function AuthGate({children}) {
     showMsg('');
     try {
       const result = await googleLogin(rememberMe);
+      if (result?.user?.email) {
+        saveRememberedLoginEmail(result.user.email, rememberMe);
+      }
       if (result?.redirected) {
         return result;
       }

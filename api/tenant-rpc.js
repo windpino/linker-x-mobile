@@ -174,8 +174,23 @@ function checkAccess(ctx, parts, write = false) {
   }
   if (col === 'metadata' && key === 'syncState') return;
   if (col === 'userDashboardConfig') {
-    const ownKeys = new Set([ctx.uid, ctx.m.legacyId, ctx.userId, ctx.actorName].filter(Boolean).map((v) => String(v).trim()));
-    if (!key || !ownKeys.has(String(key).trim())) {
+    const rawOwn = [
+      ctx.uid,
+      ctx.m?.legacyId,
+      ctx.userId,
+      ctx.actorName,
+      ctx.email,
+      ctx.emailPrefix,
+      ctx.staffId,
+      ...(Array.isArray(ctx.extraOwnKeys) ? ctx.extraOwnKeys : [])
+    ].filter(Boolean).map((v) => String(v).trim());
+    const ownKeys = new Set();
+    for (const v of rawOwn) {
+      ownKeys.add(v);
+      ownKeys.add(v.toLowerCase());
+    }
+    const reqKey = String(key || '').trim();
+    if (!reqKey || (!ownKeys.has(reqKey) && !ownKeys.has(reqKey.toLowerCase()))) {
       throw new RpcError(403, 'permission-denied', '본인의 대시보드 설정만 접근할 수 있습니다.');
     }
     return;
@@ -217,6 +232,9 @@ async function resolveTenantContext(adminDb, account, decoded, data) {
   const companyData = cSnap.data();
   const isSuper = isPlatformSuperAdmin(account.uid, pSnap.exists ? pSnap.data() : null, decoded, account);
 
+  const email = String(account.email || '').trim();
+  const emailPrefix = email.includes('@') ? email.split('@')[0].trim() : '';
+
   let memData = mSnap.data();
   if (!active(memData) || memData.companyId !== cid || !['tenant_admin', 'tenant_staff'].includes(memData.role)) {
     if (isSuper && active(companyData)) {
@@ -237,7 +255,10 @@ async function resolveTenantContext(adminDb, account, decoded, data) {
         m: memData,
         company: companyData,
         actorName: pSnap.data()?.name || account.displayName || '슈퍼관리자',
-        userId: String(pSnap.data()?.userId || account.uid),
+        userId: String(pSnap.data()?.userId || email || account.uid),
+        email,
+        emailPrefix,
+        extraOwnKeys: [account.displayName, pSnap.data()?.userId].filter(Boolean),
         isPlatformSupport: true
       };
     }
@@ -266,6 +287,9 @@ async function resolveTenantContext(adminDb, account, decoded, data) {
         company: companyData,
         actorName: companyData?.ceo || account.displayName || '관리자',
         userId: String(memData?.userId || ''),
+        email,
+        emailPrefix,
+        extraOwnKeys: [account.displayName, memData?.userId].filter(Boolean),
         isPlatformSupport: false
       };
     }
@@ -278,6 +302,10 @@ async function resolveTenantContext(adminDb, account, decoded, data) {
     company: companyData,
     actorName: staffData.name,
     userId: String(staffData?.userId || memData?.userId || ''),
+    staffId: staffData?.id || '',
+    email,
+    emailPrefix,
+    extraOwnKeys: [account.displayName, memData?.userId, staffData?.email].filter(Boolean),
     isPlatformSupport: false
   };
 }

@@ -9,6 +9,7 @@ const PRESERVED_GLOBAL_KEYS = new Set([
   'deleted_company_ids',
   'app_theme',
   'lx_pending_signup_flow',
+  'lx_last_login_email',
   'linkerx_sidebar_collapsed',
   'linkerx_dashboard_mode',
   'currentUser'
