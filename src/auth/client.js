@@ -693,19 +693,38 @@ async function callVercelTenantRpc(name, data) {
   }
 
   try {
-    const idToken = await currentUser.getIdToken();
-    const res = await fetch('/api/tenant-rpc', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`
-      },
-      body: JSON.stringify({ name, data: data || {} })
-    });
+    const sendRpc = async (forceRefresh = false) => {
+      const idToken = await currentUser.getIdToken(forceRefresh);
+      const response = await fetch('/api/tenant-rpc', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({ name, data: data || {} })
+      });
+      const body = await response.json().catch(() => ({}));
+      return { res: response, payload: body };
+    };
 
-    const payload = await res.json().catch(() => ({}));
+    let { res, payload } = await sendRpc(false);
     if (res.ok && payload?.ok === true) {
       return { handled: true, result: payload.result };
+    }
+
+    // ID 토큰 만료/절전 복귀 직후 일시적인 401/unauthenticated는 강제 토큰 갱신 후 1회 재시도
+    if (res.status === 401 || String(payload?.error?.code || '').toLowerCase() === 'unauthenticated') {
+      try {
+        const retried = await sendRpc(true);
+        res = retried.res;
+        payload = retried.payload;
+        if (res.ok && payload?.ok === true) {
+          return { handled: true, result: payload.result };
+        }
+      } catch (refreshErr) {
+        console.warn(`[callAuth] /api/tenant-rpc '${name}' token refresh retry failed:`, refreshErr?.message || refreshErr);
+        return { handled: false };
+      }
     }
 
     if (

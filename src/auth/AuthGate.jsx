@@ -1107,10 +1107,9 @@ export default function AuthGate({children}) {
       const msg = String(err?.message || '').toLowerCase();
       return (
         code.includes('permission-denied') ||
-        code.includes('unauthenticated') ||
         code.includes('failed-precondition') ||
         msg.includes('소속 승인') ||
-        msg.includes('권한') ||
+        msg.includes('퇴사') ||
         msg.includes('해제')
       );
     };
@@ -1131,8 +1130,27 @@ export default function AuthGate({children}) {
     };
 
     const verifyCurrentSession = async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const activeUser = (typeof window !== 'undefined' && window.__mockFirebaseUser) || auth.currentUser;
+      if (!activeUser) return;
+
+      const runAuthSession = () => callAuth('authSession', { companyId: sessionCompanyId });
+
       try {
-        let next = withoutSecrets(await callAuth('authSession', { companyId: sessionCompanyId }));
+        let rawNext;
+        try {
+          rawNext = await runAuthSession();
+        } catch (firstErr) {
+          const firstCode = String(firstErr?.code || '').toLowerCase();
+          if (firstCode.includes('unauthenticated') && typeof activeUser.getIdToken === 'function') {
+            await activeUser.getIdToken(true);
+            rawNext = await runAuthSession();
+          } else {
+            throw firstErr;
+          }
+        }
+        let next = withoutSecrets(rawNext);
         if (sessionCompanyId === 'linker_x_hq' && await hasPlatformSuperAdminPrivilege(auth.currentUser)) {
           next = {
             ...next,
@@ -1154,7 +1172,9 @@ export default function AuthGate({children}) {
           return;
         }
         const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-        if (!isOffline && (isRevocationFailure(err) || String(err?.code || '') === '')) {
+        // 일시적인 네트워크/토큰 오류(err.code 없음 등)로는 강제 로그아웃하지 않고,
+        // 서버가 명확히 소속 해제/권한 거부(permission-denied 등)를 응답한 경우에만 세션 정리
+        if (!isOffline && isRevocationFailure(err)) {
           revokeLocalCompanySession();
         }
       }
@@ -1162,6 +1182,12 @@ export default function AuthGate({children}) {
 
     const handleRevokedEvent = (ev) => {
       const targetCid = ev?.detail?.companyId;
+      const evCode = String(ev?.detail?.code || '').toLowerCase();
+      // 일시적 토큰 만료(unauthenticated)는 재검증(토큰 갱신)을 먼저 시도하고, 실제 권한 거부 시에만 퇴사 처리 안내
+      if (evCode.includes('unauthenticated')) {
+        verifyCurrentSession();
+        return;
+      }
       if (!targetCid || targetCid === sessionCompanyId) {
         revokeLocalCompanySession(ev?.detail?.reason);
       }
@@ -1181,7 +1207,7 @@ export default function AuthGate({children}) {
       document.addEventListener('visibilitychange', handleOnlineOrFocus);
     }
 
-    const timer = setInterval(verifyCurrentSession, 15000);
+    const timer = setInterval(verifyCurrentSession, 60000);
     return () => {
       live = false;
       clearInterval(timer);
