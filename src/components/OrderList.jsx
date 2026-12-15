@@ -1013,9 +1013,9 @@ const OrderList = ({
               flex: 1,
               justifyContent: 'space-between'
             }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
                 <Users size={14} color="#3b82f6" />
-                <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#64748b' }}>
+                <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#64748b', whiteSpace: 'nowrap' }}>
                   담당:
                 </span>
               </div>
@@ -1561,11 +1561,11 @@ const OrderList = ({
                         overflow: 'hidden',
                         flexShrink: 0
                       }}>
-                        {/* 1. Header (메뉴bar: 밝은 배경 및 선명한 글자색) */}
+                        {/* 1. Header (거래처명 영역: 품목 리스트와 명확히 구분되는 배경색) */}
                         <div className="loading-order-card-header" style={{
-                          padding: '8px 12px', 
-                          backgroundColor: '#f8fafc', 
-                          borderBottom: isCollapsed ? 'none' : '1px solid #e2e8f0',
+                          padding: '9px 12px', 
+                          backgroundColor: isCompleted ? '#d1fae5' : '#dbeafe', 
+                          borderBottom: isCollapsed ? 'none' : (isCompleted ? '1.5px solid #6ee7b7' : '1.5px solid #93c5fd'),
                           borderTopLeftRadius: '15px',
                           borderTopRightRadius: '15px',
                           borderBottomLeftRadius: isCollapsed ? '15px' : 0,
@@ -1628,9 +1628,9 @@ const OrderList = ({
                                 fontWeight: 800,
                                 padding: '2px 6px',
                                 borderRadius: '5px',
-                                backgroundColor: '#eff6ff',
-                                color: '#2563eb',
-                                border: '1px solid #bfdbfe',
+                                backgroundColor: '#ffffff',
+                                color: '#1d4ed8',
+                                border: '1px solid #93c5fd',
                                 flexShrink: 0
                               }}>
                                 {partnerObj.sequence}
