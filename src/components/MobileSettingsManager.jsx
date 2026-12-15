@@ -2,10 +2,19 @@ import React, { useState, useEffect } from 'react';
 import { 
   Volume2, VolumeX, Smartphone, Sparkles, Sliders, 
   RotateCcw, Check, Info, Type, Play, Bot, CheckSquare,
-  Printer, Bluetooth, AlertTriangle, CheckCircle2, Trash2
+  Printer, Bluetooth, AlertTriangle, CheckCircle2, Trash2, Minus, Plus
 } from 'lucide-react';
 import WindowModal from './WindowModal';
-import { getMobileSettings, saveMobileSettings, resetMobileSettings, DEFAULT_MOBILE_SETTINGS } from '../utils/mobileSettings';
+import {
+  getMobileSettings,
+  saveMobileSettings,
+  resetMobileSettings,
+  DEFAULT_MOBILE_SETTINGS,
+  MOBILE_FONT_SCALE_MIN,
+  MOBILE_FONT_SCALE_MAX,
+  MOBILE_FONT_SCALE_STEP,
+  clampFontScale
+} from '../utils/mobileSettings';
 import { testSound, playButtonClickSound } from '../utils/audio';
 import { buildSampleReceiptData } from '../utils/thermalPrinter/escposRaster';
 import {
@@ -128,13 +137,11 @@ export default function MobileSettingsManager({ onClose, showToast }) {
     { id: 'soft', name: '소프트 (Soft)' }
   ];
 
-  const fontScales = [
-    { value: 95, label: '95%' },
-    { value: 100, label: '100%' },
-    { value: 105, label: '105%' },
-    { value: 110, label: '110%' },
-    { value: 115, label: '115%' }
-  ];
+  const stepFontScale = (delta) => {
+    const next = clampFontScale((Number(settings.fontScale) || 100) + delta);
+    updateSetting('fontScale', next);
+    playButtonClickSound();
+  };
 
   return (
     <WindowModal title="📱 모바일 환경설정" onClose={onClose} contentPadding="0">
@@ -496,24 +503,63 @@ export default function MobileSettingsManager({ onClose, showToast }) {
           </div>
         </div>
 
-        {/* 3. 글자 크기 */}
+        {/* 3. 글자 크기 (볼륨형 −/+ 조절) */}
         <div className="mobile-settings-card">
-          <div className="mobile-settings-card-header">
-            <Type size={18} color="#d97706" />
-            <h4>글자 크기</h4>
+          <div className="mobile-settings-card-header" style={{ justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Type size={18} color="#d97706" />
+              <h4>글자 크기</h4>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span className="font-scale-badge">{clampFontScale(settings.fontScale)}%</span>
+              {clampFontScale(settings.fontScale) !== 100 && (
+                <button
+                  type="button"
+                  className="font-scale-reset-pill"
+                  onClick={() => {
+                    updateSetting('fontScale', 100);
+                    playButtonClickSound();
+                  }}
+                >
+                  기본
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="mobile-setting-item">
-            <div className="font-scale-group">
-              {fontScales.map(scale => (
-                <button
-                  key={scale.value}
-                  className={`font-scale-btn ${settings.fontScale === scale.value ? 'active' : ''}`}
-                  onClick={() => updateSetting('fontScale', scale.value)}
-                >
-                  {scale.label}
-                </button>
-              ))}
+            <div className="font-scale-stepper">
+              <button
+                type="button"
+                className="font-scale-step-btn"
+                onClick={() => stepFontScale(-MOBILE_FONT_SCALE_STEP)}
+                disabled={clampFontScale(settings.fontScale) <= MOBILE_FONT_SCALE_MIN}
+                aria-label="글자 크기 줄이기"
+              >
+                <Minus size={18} />
+              </button>
+              <input
+                type="range"
+                className="font-scale-slider"
+                min={MOBILE_FONT_SCALE_MIN}
+                max={MOBILE_FONT_SCALE_MAX}
+                step={MOBILE_FONT_SCALE_STEP}
+                value={clampFontScale(settings.fontScale)}
+                onChange={(e) => updateSetting('fontScale', Number(e.target.value))}
+                aria-label="글자 크기 배율"
+              />
+              <button
+                type="button"
+                className="font-scale-step-btn"
+                onClick={() => stepFontScale(MOBILE_FONT_SCALE_STEP)}
+                disabled={clampFontScale(settings.fontScale) >= MOBILE_FONT_SCALE_MAX}
+                aria-label="글자 크기 키우기"
+              >
+                <Plus size={18} />
+              </button>
+            </div>
+            <div className="font-scale-preview">
+              메뉴 · 수주 · 상차 · 12,500원
             </div>
           </div>
         </div>

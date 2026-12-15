@@ -16,7 +16,7 @@ import {
 import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, isSameMonth, isSameDay, addDays, addMonths, subMonths } from 'date-fns';
 import { ko } from 'date-fns/locale';
 import { playMenuClickSound, initGlobalButtonSound } from './utils/audio';
-import { getMobileSettings, subscribeMobileSettings } from './utils/mobileSettings';
+import { getMobileSettings, subscribeMobileSettings, applyMobileFontScale } from './utils/mobileSettings';
 import MobileSettingsManager from './components/MobileSettingsManager';
 import Header from './components/Header';
 import DashboardBanner from './components/DashboardBanner';
@@ -1146,16 +1146,12 @@ function App({ authSession }) {
     // 2. 모바일 독립 설정 실시간 리액티브 구독
     const unsubMobileSettings = subscribeMobileSettings((newSettings) => {
       setMobileSettings(newSettings);
-      if (newSettings?.fontScale) {
-        document.documentElement.style.fontSize = `${newSettings.fontScale}%`;
-      }
+      applyMobileFontScale(newSettings?.fontScale ?? 100);
     });
 
     // 3. 초기 글자 가독성 배율 적용
     const initial = getMobileSettings();
-    if (initial?.fontScale) {
-      document.documentElement.style.fontSize = `${initial.fontScale}%`;
-    }
+    applyMobileFontScale(initial?.fontScale ?? 100);
 
     return () => {
       cleanupSound();
