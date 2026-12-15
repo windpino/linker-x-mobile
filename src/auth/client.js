@@ -658,6 +658,7 @@ const NO_FALLBACK_CALLS = new Set([
 
 const VERCEL_TENANT_RPC_CALLS = new Set([
   'tenantRead',
+  'tenantReadBatch',
   'tenantWrite',
   'tenantDelete',
   'authSession',
@@ -765,6 +766,22 @@ async function callVercelTenantRpc(name, data) {
 
 export async function callAuth(name, data) { 
   const hasMockUser = typeof window !== 'undefined' && Boolean(window.__mockFirebaseUser);
+
+  // In production on Vercel, route tenant RPC calls directly to /api/tenant-rpc FIRST
+  // to avoid wasting 1~3s per function name waiting for un-deployed Firebase Cloud Functions 404/CORS failures.
+  if (
+    !hasMockUser &&
+    authTargetMode === 'production' &&
+    VERCEL_TENANT_RPC_CALLS.has(name) &&
+    !vercelTenantRpcUnavailable
+  ) {
+    const rpcRes = await callVercelTenantRpc(name, data);
+    if (rpcRes.handled) {
+      unavailableCloudFunctions.add(name);
+      return rpcRes.result;
+    }
+  }
+
   const shouldCallServer = NO_FALLBACK_CALLS.has(name) || (!hasMockUser && (
     (authTargetMode === 'production' && !unavailableCloudFunctions.has(name)) ||
     (authTargetMode === 'emulator' && SERVER_AUTHORITATIVE_CALLS.has(name))
@@ -792,7 +809,7 @@ export async function callAuth(name, data) {
       }
 
       // When Cloud Functions is not deployed yet in production (404 / not-found) or temporarily unavailable,
-      // try Vercel Serverless /api/tenant-rpc first, then fall back to unified Firestore client handler.
+      // fall back to unified Firestore client handler.
       if (
         !code ||
         code === 'functions/not-found' || 
@@ -813,21 +830,27 @@ export async function callAuth(name, data) {
         if (code === 'functions/not-found' || msg.includes('404') || msg.includes('NOT_FOUND') || msg.includes('CORS')) {
           unavailableCloudFunctions.add(name);
         }
-        console.warn(`[callAuth] Cloud Function '${name}' is unavailable (${code || msg}). Trying /api/tenant-rpc or client fallback.`);
+        console.warn(`[callAuth] Cloud Function '${name}' is unavailable (${code || msg}). Trying client fallback.`);
       } else {
         throw err;
       }
     }
   }
 
-  // Vercel Serverless API bridge (/api/tenant-rpc): securely executes tenant RPC via Firebase Admin SDK
-  // when Firebase Cloud Functions is not deployed (e.g., Spark free plan).
-  if (!hasMockUser && authTargetMode === 'production' && VERCEL_TENANT_RPC_CALLS.has(name) && !vercelTenantRpcUnavailable) {
-    const rpcRes = await callVercelTenantRpc(name, data);
-    if (rpcRes.handled) {
-      unavailableCloudFunctions.add(name);
-      return rpcRes.result;
-    }
+  // Fallback for tenantReadBatch when /api/tenant-rpc is unavailable (e.g. emulator/dev)
+  if (name === 'tenantReadBatch') {
+    const paths = Array.isArray(data?.paths) ? data.paths : [];
+    const entries = await Promise.all(
+      paths.map(async (p) => {
+        try {
+          const res = await callAuth('tenantRead', { companyId: data?.companyId, path: p });
+          return [p, res];
+        } catch {
+          return [p, { exists: false, id: String(p).split('/').pop() }];
+        }
+      })
+    );
+    return { docs: Object.fromEntries(entries) };
   }
 
   const currentUser = (typeof window !== 'undefined' && window.__mockFirebaseUser) || auth.currentUser;

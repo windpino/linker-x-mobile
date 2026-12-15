@@ -13,6 +13,19 @@ function snapshot(ref,value){
  get:field=>String(field).split('.').reduce((v,k)=>v?.[k],value.data)};
 }
 export async function getDoc(ref){const target=bridged(ref);if(!target)return raw.getDoc(ref);return snapshot(ref,await callAuth('tenantRead',target));}
+export async function getDocsByRefs(refs){
+ const list=Array.isArray(refs)?refs:[];
+ if(list.length===0)return [];
+ const bridgedTargets=list.map(r=>({ref:r,target:bridged(r)}));
+ const companyId=bridgedTargets.find(x=>x.target?.companyId)?.target?.companyId;
+ const allSameCompany=Boolean(companyId)&&bridgedTargets.every(x=>x.target&&x.target.companyId===companyId);
+ if(allSameCompany&&list.length>1){
+  const result=await callAuth('tenantReadBatch',{companyId,paths:bridgedTargets.map(x=>x.target.path)});
+  const docsMap=result?.docs||{};
+  return bridgedTargets.map(({ref,target})=>snapshot(ref,docsMap[target.path]||{exists:false,id:ref.id}));
+ }
+ return Promise.all(list.map(r=>getDoc(r)));
+}
 export async function getDocs(ref){
  const target=bridged(ref);if(!target)return raw.getDocs(ref);
  if(ref.type!=='collection')throw new Error('보호된 직원·거래처 조회는 승인 관리 화면을 사용해 주세요.');

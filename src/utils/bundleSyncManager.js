@@ -1,5 +1,5 @@
 import { canReadBundle, canWriteBundle } from '../auth/sessionScope.js';
-import { getDoc, setDoc, getDocs, deleteDoc } from '../auth/tenantFirestore.js';
+import { getDoc, getDocsByRefs, setDoc, getDocs, deleteDoc } from '../auth/tenantFirestore.js';
 import { withoutSecrets } from '../auth/sanitize.js';
 import { db } from '../firebase.js';
 import { doc, collection, writeBatch } from 'firebase/firestore';
@@ -391,12 +391,12 @@ export const getLocalVersion = (companyId, colName) => {
 /**
  * Fetch a single bundle document from Firestore (supports chunked bundles transparently)
  */
-export const fetchBundle = async (companyId, colName) => {
+export const fetchBundle = async (companyId, colName, prefetchedSnap = null) => {
   if (!canReadBundle(companyId,colName)) return [];
   if (!companyId || !db) return [];
   try {
     const bundleDocRef = doc(db, 'companies', companyId, 'bundles', colName);
-    const snap = await getDoc(bundleDocRef);
+    const snap = prefetchedSnap || await getDoc(bundleDocRef);
 
     if (snap.exists()) {
       const data = snap.data();
@@ -404,12 +404,16 @@ export const fetchBundle = async (companyId, colName) => {
 
       // Support transparent multi-document chunking for large datasets (> 1MB)
       if (data.isChunked && data.chunkCount > 0) {
-        const chunkPromises = [];
+        const chunkRefs = [];
         for (let i = 0; i < data.chunkCount; i++) {
-          const chunkRef = doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${i}`);
-          chunkPromises.push(getDoc(chunkRef));
+          chunkRefs.push(doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${i}`));
         }
-        const chunkSnaps = await Promise.all(chunkPromises);
+        const chunkSnaps = [];
+        for (let offset = 0; offset < chunkRefs.length; offset += 25) {
+          const slice = chunkRefs.slice(offset, offset + 25);
+          const batchSnaps = await getDocsByRefs(slice);
+          chunkSnaps.push(...batchSnaps);
+        }
         rawList = chunkSnaps.flatMap(s => (s.exists() && s.data()?.list) ? s.data().list : []);
       } else {
         rawList = data.list || data.items || [];
@@ -755,11 +759,25 @@ export const syncBundlesOnce = async (companyId, onBundleChange, targetCollectio
     const syncStateRef = doc(db, 'companies', companyId, 'metadata', 'syncState');
     const snapshot = await getDoc(syncStateRef);
 
+    const prefetchBundleSnaps = async (cols) => {
+      const snapMap = new Map();
+      if (!Array.isArray(cols) || cols.length === 0) return snapMap;
+      for (let offset = 0; offset < cols.length; offset += 25) {
+        const slice = cols.slice(offset, offset + 25);
+        const refs = slice.map(colName => doc(db, 'companies', companyId, 'bundles', colName));
+        const snaps = await getDocsByRefs(refs);
+        slice.forEach((colName, idx) => {
+          if (snaps[idx]) snapMap.set(colName, snaps[idx]);
+        });
+      }
+      return snapMap;
+    };
+
     if (!snapshot.exists()) {
       if (onlyIfOutdated) return;
-      // Initial fetch in parallel batches of 6 (replaces 19-collection sequential waterfall)
+      const prefetched = await prefetchBundleSnaps(targetCollections);
       await runWithConcurrency(targetCollections, 6, async (colName) => {
-        const list = await fetchBundle(companyId, colName);
+        const list = await fetchBundle(companyId, colName, prefetched.get(colName) || null);
         if (onBundleChange) onBundleChange(colName, list);
       });
       return;
@@ -768,13 +786,26 @@ export const syncBundlesOnce = async (companyId, onBundleChange, targetCollectio
     const syncData = snapshot.data() || {};
     const colsToCheck = targetCollections || BUNDLE_COLLECTIONS;
 
+    // Pre-identify all outdated/missing collections and fetch them in ONE batched RPC
+    const colsNeedingFetch = colsToCheck.filter((colName) => {
+      const serverColState = syncData[colName];
+      const localVer = getLocalVersion(companyId, colName);
+      if (!serverColState) {
+        return !(onlyIfOutdated && localVer > 0);
+      }
+      const serverVer = Number(serverColState.version || 0);
+      if (onlyIfOutdated && localVer >= serverVer && localVer > 0) return false;
+      return serverVer > localVer || localVer === 0;
+    });
+    const prefetched = await prefetchBundleSnaps(colsNeedingFetch);
+
     await runWithConcurrency(colsToCheck, 6, async (colName) => {
       const serverColState = syncData[colName];
       const localVer = getLocalVersion(companyId, colName);
 
       if (!serverColState) {
         if (onlyIfOutdated && localVer > 0) return;
-        const list = await fetchBundle(companyId, colName);
+        const list = await fetchBundle(companyId, colName, prefetched.get(colName) || null);
         if (list && list.length > 0) {
           if (onBundleChange) onBundleChange(colName, list);
         } else {
@@ -806,7 +837,7 @@ export const syncBundlesOnce = async (companyId, onBundleChange, targetCollectio
           return;
         } else {
           console.log(`[BundleSync] 🔄 Syncing chunked bundle from Firestore for [${colName}] (Local v${localVer} -> Server v${serverVer})...`);
-          const updatedList = await fetchBundle(companyId, colName);
+          const updatedList = await fetchBundle(companyId, colName, prefetched.get(colName) || null);
           if (onBundleChange) onBundleChange(colName, updatedList);
           return;
         }
@@ -815,7 +846,7 @@ export const syncBundlesOnce = async (companyId, onBundleChange, targetCollectio
       // Only fetch from Firestore if local version is outdated or not present!
       if (serverVer > localVer || localVer === 0) {
         console.log(`[BundleSync] 🔄 Syncing outdated bundle [${colName}] (Local v${localVer} -> Server v${serverVer})`);
-        const updatedList = await fetchBundle(companyId, colName);
+        const updatedList = await fetchBundle(companyId, colName, prefetched.get(colName) || null);
         if (updatedList && updatedList.length > 0) {
           if (onBundleChange) onBundleChange(colName, updatedList);
         } else {
