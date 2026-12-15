@@ -6,7 +6,7 @@ import { signOut } from 'firebase/auth';
 import { reauthenticate, callAuth } from './auth/client';
 import { FULL_TENANT_ADMIN_PERMISSIONS, isCompanyAdminIdentity, mergeSafeCurrentUserAfterStaffEdit } from './utils/tenantAdminUtils';
 import { canUserViewSchedule, shouldNotifyUserForSchedule } from './utils/scheduleVisibility';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { 
   AlertTriangle, Package, TrendingUp, ShoppingCart, Users, User, Home, ClipboardList, Star, Settings as SettingsIcon,
   CreditCard, FileInput, FileText, Send, FileOutput, List, BarChart2, Box, DollarSign, Database, UserPlus, Calendar as CalendarIcon, LayoutDashboard,
