@@ -216,3 +216,115 @@ export function applyOrderLoadingChanges({
     logEntries
   };
 }
+
+/**
+ * Coalesces bursts of synchronous optimistic state mutations into a single
+ * debounced persistence flush (bounded by `maxWaitMs`), and guarantees at most
+ * one follow-up flush when new clicks arrive while an earlier flush is in flight.
+ */
+export function createCoalescedFlushController({
+  debounceMs = 150,
+  maxWaitMs = 500,
+  onFlush
+} = {}) {
+  let timerId = null;
+  let firstScheduledAt = 0;
+  let inFlightPromise = null;
+  let pendingAfterFlight = false;
+  let disposed = false;
+  let waitingResolvers = [];
+
+  const clearTimer = () => {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+  };
+
+  const runFlush = () => {
+    clearTimer();
+    firstScheduledAt = 0;
+    pendingAfterFlight = false;
+
+    const cycleResolvers = waitingResolvers;
+    waitingResolvers = [];
+
+    const p = Promise.resolve()
+      .then(() => (typeof onFlush === 'function' ? onFlush() : { ok: true }))
+      .then((res) => {
+        for (const r of cycleResolvers) r.resolve(res);
+        return res;
+      })
+      .catch((err) => {
+        const res = { ok: false, error: err };
+        for (const r of cycleResolvers) r.resolve(res);
+        return res;
+      })
+      .finally(() => {
+        inFlightPromise = null;
+        if (!disposed && pendingAfterFlight) {
+          pendingAfterFlight = false;
+          runFlush();
+        }
+      });
+
+    inFlightPromise = p;
+    return p;
+  };
+
+  const schedule = () => {
+    if (disposed) return Promise.resolve({ ok: true });
+    return new Promise((resolve) => {
+      waitingResolvers.push({ resolve });
+      if (inFlightPromise) {
+        pendingAfterFlight = true;
+        return;
+      }
+
+      const now = Date.now();
+      if (!firstScheduledAt) {
+        firstScheduledAt = now;
+      }
+      const elapsed = now - firstScheduledAt;
+      const remainingMaxWait = Math.max(0, maxWaitMs - elapsed);
+      const delay = Math.min(debounceMs, remainingMaxWait);
+
+      clearTimer();
+      if (delay <= 0) {
+        runFlush();
+      } else {
+        timerId = setTimeout(runFlush, delay);
+      }
+    });
+  };
+
+  const flushNow = () => {
+    if (disposed) return Promise.resolve({ ok: true });
+    clearTimer();
+    firstScheduledAt = 0;
+    if (inFlightPromise) {
+      if (waitingResolvers.length > 0 || pendingAfterFlight) {
+        pendingAfterFlight = true;
+        return new Promise((resolve) => {
+          waitingResolvers.push({ resolve });
+        });
+      }
+      return inFlightPromise;
+    }
+    return runFlush();
+  };
+
+  const isPending = () => timerId !== null || inFlightPromise !== null || pendingAfterFlight || waitingResolvers.length > 0;
+
+  const dispose = () => {
+    disposed = true;
+    clearTimer();
+    firstScheduledAt = 0;
+    pendingAfterFlight = false;
+    const leftover = waitingResolvers;
+    waitingResolvers = [];
+    for (const r of leftover) r.resolve({ ok: true });
+  };
+
+  return { schedule, flushNow, isPending, dispose };
+}

@@ -523,10 +523,12 @@ export const fetchBundle = async (companyId, colName, prefetchedSnap = null) => 
       }, { merge: true }) : Promise.resolve());
 
       setLocalBundle(companyId, colName, list, 1);
+      try { localStorage.setItem(`bundle_chunks_${colName}_${companyId}`, '0'); } catch (e) {}
       return list;
     }
 
     setLocalBundle(companyId, colName, [], 0);
+    try { localStorage.setItem(`bundle_chunks_${colName}_${companyId}`, '0'); } catch (e) {}
     return [];
   } catch (err) {
     console.error(`[BundleSync] Fetch error for ${colName}:`, err);
@@ -534,47 +536,102 @@ export const fetchBundle = async (companyId, colName, prefetchedSnap = null) => 
   }
 };
 
+const prepareBundleCleanList = (companyId, colName, list) => {
+  const targetId = String(companyId);
+  const stamped = (Array.isArray(list) ? list : [])
+    .filter(item => {
+      if (!item || typeof item !== 'object') return false;
+      if (item.companyId && String(item.companyId) !== targetId) return false;
+      const docIdStr = String(item._docId || '');
+      const itemIdStr = String(item.id || '');
+      if (targetId !== 'no1dmkr') {
+        if (docIdStr.startsWith('no1dmkr_') || docIdStr.startsWith('rep_no1dmkr_') || itemIdStr.startsWith('rep_no1dmkr_')) {
+          return false;
+        }
+        if (colName === 'staffList') {
+          const uidLow = String(item.userId || '').toLowerCase().trim();
+          const emailLow = String(item.email || item.linkedEmail || '').toLowerCase().trim();
+          if (uidLow === 'windpino' && emailLow === 'windpino@naver.com') return false;
+        }
+      }
+      return true;
+    })
+    .map(item => ({ ...item, companyId: targetId }));
+
+  return filterBundleListForCompany(targetId, colName, stamped).map(item => {
+    const clean = { ...item, companyId: targetId };
+    if (colName !== 'staffList') {
+      delete clean._docId;
+    }
+    const noSecrets = withoutSecrets(clean);
+    const safeItem = sanitizeFirestoreValue(noSecrets);
+    if (getUtf8ByteLength(JSON.stringify(safeItem)) > 550000) {
+      return sanitizeFirestoreValue(noSecrets, { stripLargeDataUri: true });
+    }
+    return safeItem;
+  }).filter(Boolean);
+};
+
+const writeChunksBatched = async (companyId, colName, chunks, nowIso, totalItems, onProgress) => {
+  const MAX_BATCH_WRITES = 6;
+  const MAX_BATCH_BYTES = 1800000;
+  const batches = [];
+  let currentEntries = [];
+  let currentBytes = 0;
+
+  for (let chunkIdx = 0; chunkIdx < chunks.length; chunkIdx++) {
+    const chunkList = chunks[chunkIdx];
+    const payload = { list: chunkList, updatedAt: nowIso };
+    const entryBytes = getUtf8ByteLength(JSON.stringify(payload));
+    if (
+      currentEntries.length > 0 &&
+      (currentEntries.length >= MAX_BATCH_WRITES || currentBytes + entryBytes > MAX_BATCH_BYTES)
+    ) {
+      batches.push(currentEntries);
+      currentEntries = [];
+      currentBytes = 0;
+    }
+    const chunkRef = doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${chunkIdx}`);
+    currentEntries.push({ ref: chunkRef, data: payload, itemCount: chunkList.length });
+    currentBytes += entryBytes;
+  }
+  if (currentEntries.length > 0) {
+    batches.push(currentEntries);
+  }
+
+  let uploadedChunks = 0;
+  let uploadedItems = 0;
+  for (let i = 0; i < batches.length; i += 2) {
+    const pair = batches.slice(i, i + 2);
+    await Promise.all(
+      pair.map((batchEntries) =>
+        writeWithRetry(() => writeDocsBatch(batchEntries.map(({ ref, data }) => ({ ref, data }))))
+      )
+    );
+    for (const batchEntries of pair) {
+      uploadedChunks += batchEntries.length;
+      uploadedItems += batchEntries.reduce((sum, e) => sum + e.itemCount, 0);
+    }
+    if (typeof onProgress === 'function') {
+      onProgress({
+        uploadedChunks: Math.min(chunks.length, uploadedChunks),
+        totalChunks: chunks.length,
+        uploadedItems,
+        totalItems
+      });
+    }
+  }
+};
+
 /**
- * Save whole list as bundle in a single write operation (Write count: 1 or chunks)
+ * Save whole list as bundle in a single write operation (Write count: 1 or batched chunks)
  * Automatically chunks datasets that exceed ~700KB (Firestore 1MB limit safe).
  */
 export const saveBundle = async (companyId, colName, list, options = {}) => {
   if (!canWriteBundle(companyId,colName)) throw new Error('해당 번들 쓰기 권한이 없습니다.');
   if (!companyId || companyId === 'default' || companyId === 'default_company' || !db) return null;
   try {
-    const targetId = String(companyId);
-    const stamped = (Array.isArray(list) ? list : [])
-      .filter(item => {
-        if (!item || typeof item !== 'object') return false;
-        if (item.companyId && String(item.companyId) !== targetId) return false;
-        const docIdStr = String(item._docId || '');
-        const itemIdStr = String(item.id || '');
-        if (targetId !== 'no1dmkr') {
-          if (docIdStr.startsWith('no1dmkr_') || docIdStr.startsWith('rep_no1dmkr_') || itemIdStr.startsWith('rep_no1dmkr_')) {
-            return false;
-          }
-          if (colName === 'staffList') {
-            const uidLow = String(item.userId || '').toLowerCase().trim();
-            const emailLow = String(item.email || item.linkedEmail || '').toLowerCase().trim();
-            if (uidLow === 'windpino' && emailLow === 'windpino@naver.com') return false;
-          }
-        }
-        return true;
-      })
-      .map(item => ({ ...item, companyId: targetId }));
-
-    const cleanList = filterBundleListForCompany(targetId, colName, stamped).map(item => {
-      const clean = { ...item, companyId: targetId };
-      if (colName !== 'staffList') {
-        delete clean._docId;
-      }
-      const noSecrets = withoutSecrets(clean);
-      const safeItem = sanitizeFirestoreValue(noSecrets);
-      if (getUtf8ByteLength(JSON.stringify(safeItem)) > 550000) {
-        return sanitizeFirestoreValue(noSecrets, { stripLargeDataUri: true });
-      }
-      return safeItem;
-    }).filter(Boolean);
+    const cleanList = prepareBundleCleanList(companyId, colName, list);
 
     const nextVer = Math.max(getLocalVersion(companyId, colName) + 1, Math.floor(Date.now() / 1000));
     const nowIso = new Date().toISOString();
@@ -620,25 +677,7 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
       }
       chunkCount = chunks.length;
 
-      // Write chunk documents in parallel groups of 4 with transient error retry
-      let uploadedItems = 0;
-      for (let i = 0; i < chunks.length; i += 4) {
-        const group = chunks.slice(i, i + 4);
-        await Promise.all(group.map((chunkList, gIdx) => {
-          const chunkIdx = i + gIdx;
-          const chunkRef = doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${chunkIdx}`);
-          return writeWithRetry(() => setDoc(chunkRef, { list: chunkList, updatedAt: nowIso }));
-        }));
-        uploadedItems += group.reduce((sum, c) => sum + c.length, 0);
-        if (typeof options?.onProgress === 'function') {
-          options.onProgress({
-            uploadedChunks: Math.min(chunks.length, i + group.length),
-            totalChunks: chunks.length,
-            uploadedItems,
-            totalItems: cleanList.length
-          });
-        }
-      }
+      await writeChunksBatched(companyId, colName, chunks, nowIso, cleanList.length, options?.onProgress);
 
       // Delete surplus chunks if new chunk count is smaller
       if (oldChunkCount > chunks.length) {
@@ -732,6 +771,145 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
     console.error(`[BundleSync] Error saving bundle ${colName}:`, err);
     throw err;
   }
+};
+
+/**
+ * Single-RPC atomic fast-path for order loading (상차/상차취소):
+ * Commits `settings/inventory`, `bundles/inventoryTransferHistory`, `bundles/salesOrders`,
+ * and `metadata/syncState` in ONE `writeDocsBatch` transaction when payloads fit non-chunked limits.
+ * Returns `{ batched: true, versions }` when committed via fast path, or `{ batched: false }`
+ * when the caller should fall back to individual `syncSettingDocSafe` + `saveBundle` calls.
+ */
+export const saveOrderLoadingAtomicBatch = async (companyId, { inventory, inventoryTransferHistory, salesOrders } = {}) => {
+  if (!companyId || companyId === 'default' || companyId === 'default_company' || !db) {
+    return { batched: false };
+  }
+  const bundleInputs = [
+    ['inventoryTransferHistory', inventoryTransferHistory],
+    ['salesOrders', salesOrders]
+  ].filter(([, list]) => list !== undefined);
+
+  for (const [colName] of bundleInputs) {
+    if (!canWriteBundle(companyId, colName)) {
+      throw new Error('해당 번들 쓰기 권한이 없습니다.');
+    }
+  }
+  if (bundleInputs.length === 0 && inventory === undefined) {
+    return { batched: false };
+  }
+
+  const MAX_CHUNK_BYTES = 240000;
+  const MAX_ITEMS_PER_CHUNK = 250;
+  const MAX_SINGLE_DOC_BYTES = 750000;
+  const MAX_TOTAL_BATCH_BYTES = 2200000;
+  const nowIso = new Date().toISOString();
+  const baseVer = Math.floor(Date.now() / 1000);
+
+  let totalBytes = 0;
+  const writes = [];
+  const preparedBundles = [];
+  const syncStatePatch = {};
+  const versions = {};
+
+  if (inventory !== undefined) {
+    const cleanInv = sanitizeFirestoreValue({ value: inventory });
+    const invBytes = getUtf8ByteLength(JSON.stringify(cleanInv));
+    if (invBytes > MAX_SINGLE_DOC_BYTES) {
+      return { batched: false };
+    }
+    totalBytes += invBytes;
+    writes.push({
+      ref: doc(db, 'companies', companyId, 'settings', 'inventory'),
+      data: cleanInv
+    });
+  }
+
+  for (const [colName, rawList] of bundleInputs) {
+    const chunkCountKey = `bundle_chunks_${colName}_${companyId}`;
+    const cachedChunks = typeof localStorage !== 'undefined' ? localStorage.getItem(chunkCountKey) : null;
+    if (cachedChunks !== '0') {
+      return { batched: false };
+    }
+
+    const cleanList = prepareBundleCleanList(companyId, colName, rawList);
+    if (cleanList.length > MAX_ITEMS_PER_CHUNK) {
+      return { batched: false };
+    }
+    const jsonStr = JSON.stringify(cleanList);
+    const jsonBytes = getUtf8ByteLength(jsonStr);
+    if (jsonBytes > MAX_CHUNK_BYTES) {
+      return { batched: false };
+    }
+
+    const nextVer = Math.max(getLocalVersion(companyId, colName) + 1, baseVer);
+    const isEmptyList = cleanList.length === 0;
+    const bundlePayload = {
+      list: cleanList,
+      isChunked: false,
+      chunkCount: 0,
+      isReset: isEmptyList,
+      version: nextVer,
+      updatedAt: nowIso
+    };
+    const payloadBytes = getUtf8ByteLength(JSON.stringify(bundlePayload));
+    if (payloadBytes > MAX_SINGLE_DOC_BYTES) {
+      return { batched: false };
+    }
+    totalBytes += payloadBytes;
+    if (totalBytes > MAX_TOTAL_BATCH_BYTES) {
+      return { batched: false };
+    }
+
+    writes.push({
+      ref: doc(db, 'companies', companyId, 'bundles', colName),
+      data: bundlePayload
+    });
+    syncStatePatch[colName] = { version: nextVer, updatedAt: nowIso, isReset: isEmptyList };
+    versions[colName] = nextVer;
+    preparedBundles.push({ colName, cleanList, nextVer, isEmptyList, chunkCountKey, jsonStr });
+  }
+
+  if (Object.keys(syncStatePatch).length > 0) {
+    const syncBytes = getUtf8ByteLength(JSON.stringify(syncStatePatch));
+    if (totalBytes + syncBytes > MAX_TOTAL_BATCH_BYTES) {
+      return { batched: false };
+    }
+    writes.push({
+      ref: doc(db, 'companies', companyId, 'metadata', 'syncState'),
+      data: syncStatePatch,
+      options: { merge: true }
+    });
+  }
+
+  if (writes.length > 10) {
+    return { batched: false };
+  }
+
+  try {
+    await writeWithRetry(() => writeDocsBatch(writes));
+  } catch (err) {
+    if (inventory !== undefined && isSettingsPathRejectedError(err)) {
+      return { batched: false };
+    }
+    throw err;
+  }
+
+  for (const { colName, cleanList, nextVer, isEmptyList, chunkCountKey, jsonStr } of preparedBundles) {
+    try {
+      localStorage.setItem(chunkCountKey, '0');
+      localStorage.removeItem(`bundle_reconciled_${colName}_${companyId}`);
+    } catch (e) {}
+    setLocalBundle(companyId, colName, cleanList, nextVer, {
+      skipFilter: true,
+      preSerialized: jsonStr,
+      skipIdbWrite: isEmptyList
+    });
+    if (isEmptyList) {
+      await removeIdbBundle(companyId, colName);
+    }
+  }
+
+  return { batched: true, versions };
 };
 
 /**

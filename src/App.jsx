@@ -34,6 +34,7 @@ import {
   fetchBundle,
   saveBundle,
   saveBundleItem,
+  saveOrderLoadingAtomicBatch,
   filterBundleListForCompany,
   clearAllBundles,
   deduplicatePartners,
@@ -101,7 +102,7 @@ import WindowModal from './components/WindowModal';
 import PartnerSpecialPriceManager from './components/PartnerSpecialPriceManager'; // Import Special Price Manager
 import InventoryMovementManager from './components/InventoryMovementManager';
 import { getStaffWarehouse } from './utils/warehouseUtils';
-import { applyOrderLoadingChanges } from './utils/orderLoadingSync';
+import { applyOrderLoadingChanges, createCoalescedFlushController } from './utils/orderLoadingSync';
 import './App.css';
 import './MobileTheme.css';
 import ChatAssistant from './components/ChatAssistant';
@@ -2062,6 +2063,12 @@ function App({ authSession }) {
   const stockOrderQueueRef = useRef(Promise.resolve());
   const invoiceWriteQueueRef = useRef(Promise.resolve());
   const salesInvoicesServerSyncedRef = useRef(false);
+  const orderLoadingDirtyRef = useRef({ orders: false, inventory: false, history: false, companyId: null });
+  const orderLoadingCommittedRef = useRef(null);
+  const orderLoadingPendingLogsRef = useRef([]);
+  const orderLoadingEpochRef = useRef(0);
+  const orderLoadingFlushingRef = useRef(false);
+  const orderLoadingFlushFnRef = useRef(null);
 
   useEffect(() => {
     salesOrdersRef.current = salesOrders;
@@ -2528,92 +2535,174 @@ function App({ authSession }) {
     });
   };
 
-  const onToggleOrderItemsLoad = async (changes = []) => {
-    return enqueueStockOrderOp(async () => {
-      const companyId = currentUser?.companyId;
-      const prevOrders = salesOrdersRef.current || [];
-      const prevInv = inventoryRef.current || {};
-      const prevHistory = inventoryTransferHistoryRef.current || [];
+  orderLoadingFlushFnRef.current = () => enqueueStockOrderOp(async () => {
+    const dirty = { ...orderLoadingDirtyRef.current };
+    if (!dirty.orders && !dirty.inventory && !dirty.history) {
+      return { ok: true, inventory: inventoryRef.current };
+    }
+    orderLoadingDirtyRef.current = { orders: false, inventory: false, history: false, companyId: null };
+    const pendingLogs = orderLoadingPendingLogsRef.current.splice(0, orderLoadingPendingLogsRef.current.length);
+    const companyId = dirty.companyId || currentUserRef.current?.companyId;
+    const epoch = orderLoadingEpochRef.current;
+    const ordersSnap = salesOrdersRef.current || [];
+    const invSnap = inventoryRef.current || {};
+    const historySnap = inventoryTransferHistoryRef.current || [];
+    const rollbackSnapshot = orderLoadingCommittedRef.current;
 
-      try {
-        await Promise.all([
-          ensureCompanyBundleScope(companyId, 'salesOrders'),
-          ensureCompanyBundleScope(companyId, 'inventoryTransferHistory')
-        ]);
-
-        const latestOrders = salesOrdersRef.current || prevOrders;
-        const latestInv = inventoryRef.current || prevInv;
-        const latestHistory = inventoryTransferHistoryRef.current || prevHistory;
-
-        const result = applyOrderLoadingChanges({
-          salesOrders: latestOrders,
-          inventory: latestInv,
-          inventoryTransferHistory: latestHistory,
-          changes,
-          products,
-          warehouses,
-          companyId,
-          operator: currentUser?.name || '시스템'
-        });
-
-        if (!result.changedOrders && !result.changedInventory && !result.changedHistory) {
-          return { ok: true, appliedChanges: [], inventory: latestInv };
-        }
-
-        const safeOrders = result.changedOrders
-          ? withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', result.salesOrders))
-          : latestOrders;
-        const safeHistory = result.changedHistory
-          ? withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', result.inventoryTransferHistory))
-          : latestHistory;
-        const nextInv = result.changedInventory ? result.inventory : latestInv;
-
-        // Optimistically update refs & React state inside the serialized queue before awaiting network
-        if (result.changedOrders) {
-          salesOrdersRef.current = safeOrders;
-          setSalesOrders(safeOrders);
-        }
-        if (result.changedInventory) {
-          inventoryRef.current = nextInv;
-          setInventory(nextInv);
-        }
-        if (result.changedHistory) {
-          inventoryTransferHistoryRef.current = safeHistory;
-          setInventoryTransferHistory(safeHistory);
-        }
-
-        if (result.changedInventory) {
-          await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
-        }
-        const bundleTasks = [];
-        if (result.changedHistory) {
-          bundleTasks.push(saveBundle(companyId, 'inventoryTransferHistory', safeHistory));
-        }
-        if (result.changedOrders) {
-          bundleTasks.push(saveBundle(companyId, 'salesOrders', safeOrders));
-        }
-        if (bundleTasks.length > 0) {
-          await Promise.all(bundleTasks);
-        }
-
-        for (const entry of result.logEntries) {
-          logOperation(entry).catch(console.warn);
-        }
-
-        return { ok: true, appliedChanges: result.appliedChanges, inventory: nextInv };
-      } catch (err) {
-        console.error('Error in onToggleOrderItemsLoad:', err);
-        // Roll back refs and state on persistence failure
-        salesOrdersRef.current = prevOrders;
-        inventoryRef.current = prevInv;
-        inventoryTransferHistoryRef.current = prevHistory;
-        setSalesOrders(prevOrders);
-        setInventory(prevInv);
-        setInventoryTransferHistory(prevHistory);
-        alert('상차 상태 및 재고 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
-        return { ok: false, error: err };
+    orderLoadingFlushingRef.current = true;
+    try {
+      const scopeTasks = [];
+      if (dirty.orders) scopeTasks.push(ensureCompanyBundleScope(companyId, 'salesOrders'));
+      if (dirty.history) scopeTasks.push(ensureCompanyBundleScope(companyId, 'inventoryTransferHistory'));
+      if (scopeTasks.length > 0) {
+        await Promise.all(scopeTasks);
       }
+
+      const batchRes = await saveOrderLoadingAtomicBatch(companyId, {
+        ...(dirty.inventory ? { inventory: invSnap } : {}),
+        ...(dirty.history ? { inventoryTransferHistory: historySnap } : {}),
+        ...(dirty.orders ? { salesOrders: ordersSnap } : {})
+      });
+
+      if (!batchRes?.batched) {
+        const tasks = [];
+        if (dirty.inventory) tasks.push(syncSettingDocSafe(companyId, 'inventory', { value: invSnap }));
+        if (dirty.history) tasks.push(saveBundle(companyId, 'inventoryTransferHistory', historySnap));
+        if (dirty.orders) tasks.push(saveBundle(companyId, 'salesOrders', ordersSnap));
+        if (tasks.length > 0) {
+          await Promise.all(tasks);
+        }
+      }
+
+      if (orderLoadingEpochRef.current === epoch) {
+        orderLoadingCommittedRef.current = null;
+      }
+      for (const entry of pendingLogs) {
+        logOperation(entry).catch(console.warn);
+      }
+      return { ok: true, inventory: invSnap };
+    } catch (err) {
+      console.error('Error in onToggleOrderItemsLoad flush:', err);
+      if (rollbackSnapshot && orderLoadingEpochRef.current === epoch) {
+        salesOrdersRef.current = rollbackSnapshot.salesOrders;
+        inventoryRef.current = rollbackSnapshot.inventory;
+        inventoryTransferHistoryRef.current = rollbackSnapshot.inventoryTransferHistory;
+        setSalesOrders(rollbackSnapshot.salesOrders);
+        setInventory(rollbackSnapshot.inventory);
+        setInventoryTransferHistory(rollbackSnapshot.inventoryTransferHistory);
+        orderLoadingCommittedRef.current = null;
+      }
+      alert('상차 상태 및 재고 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+      return { ok: false, error: err };
+    } finally {
+      orderLoadingFlushingRef.current = false;
+    }
+  });
+
+  const orderLoadingControllerRef = useRef(null);
+  if (!orderLoadingControllerRef.current) {
+    orderLoadingControllerRef.current = createCoalescedFlushController({
+      debounceMs: 150,
+      maxWaitMs: 500,
+      onFlush: () => orderLoadingFlushFnRef.current?.()
     });
+  }
+
+  const flushOrderLoadingSync = useCallback(() => {
+    const dirty = orderLoadingDirtyRef.current;
+    if (!dirty.orders && !dirty.inventory && !dirty.history && !orderLoadingControllerRef.current?.isPending()) {
+      return Promise.resolve({ ok: true });
+    }
+    return orderLoadingControllerRef.current?.flushNow() || Promise.resolve({ ok: true });
+  }, []);
+
+  useEffect(() => {
+    const handleFlushIfDirty = () => {
+      const dirty = orderLoadingDirtyRef.current;
+      if (dirty.orders || dirty.inventory || dirty.history) {
+        orderLoadingControllerRef.current?.flushNow();
+      }
+    };
+    const handleVisibilityHide = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        handleFlushIfDirty();
+      }
+    };
+    window.addEventListener('beforeunload', handleFlushIfDirty);
+    window.addEventListener('pagehide', handleFlushIfDirty);
+    document.addEventListener('visibilitychange', handleVisibilityHide);
+    return () => {
+      window.removeEventListener('beforeunload', handleFlushIfDirty);
+      window.removeEventListener('pagehide', handleFlushIfDirty);
+      document.removeEventListener('visibilitychange', handleVisibilityHide);
+    };
+  }, []);
+
+  const onToggleOrderItemsLoad = (changes = []) => {
+    const companyId = currentUser?.companyId;
+    const latestOrders = salesOrdersRef.current || [];
+    const latestInv = inventoryRef.current || {};
+    const latestHistory = inventoryTransferHistoryRef.current || [];
+
+    const result = applyOrderLoadingChanges({
+      salesOrders: latestOrders,
+      inventory: latestInv,
+      inventoryTransferHistory: latestHistory,
+      changes,
+      products,
+      warehouses,
+      companyId,
+      operator: currentUser?.name || '시스템'
+    });
+
+    if (!result.changedOrders && !result.changedInventory && !result.changedHistory) {
+      return Promise.resolve({ ok: true, appliedChanges: [], inventory: latestInv });
+    }
+
+    if (!orderLoadingCommittedRef.current || orderLoadingCommittedRef.current.companyId !== companyId) {
+      orderLoadingCommittedRef.current = {
+        companyId,
+        salesOrders: latestOrders,
+        inventory: latestInv,
+        inventoryTransferHistory: latestHistory
+      };
+    }
+
+    const safeOrders = result.changedOrders
+      ? withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', result.salesOrders))
+      : latestOrders;
+    const safeHistory = result.changedHistory
+      ? withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', result.inventoryTransferHistory))
+      : latestHistory;
+    const nextInv = result.changedInventory ? result.inventory : latestInv;
+
+    orderLoadingDirtyRef.current.companyId = companyId;
+    if (result.changedOrders) {
+      salesOrdersRef.current = safeOrders;
+      setSalesOrders(safeOrders);
+      orderLoadingDirtyRef.current.orders = true;
+    }
+    if (result.changedInventory) {
+      inventoryRef.current = nextInv;
+      setInventory(nextInv);
+      orderLoadingDirtyRef.current.inventory = true;
+    }
+    if (result.changedHistory) {
+      inventoryTransferHistoryRef.current = safeHistory;
+      setInventoryTransferHistory(safeHistory);
+      orderLoadingDirtyRef.current.history = true;
+    }
+    if (result.logEntries.length > 0) {
+      orderLoadingPendingLogsRef.current.push(...result.logEntries);
+    }
+    orderLoadingEpochRef.current += 1;
+
+    return orderLoadingControllerRef.current.schedule().then((flushRes) => ({
+      ok: flushRes?.ok !== false,
+      appliedChanges: result.appliedChanges,
+      inventory: nextInv,
+      error: flushRes?.error
+    }));
   };
 
     const handleDeleteSalesInvoice = async (id) => enqueueInvoiceWrite(async () => {
@@ -6716,6 +6805,7 @@ function App({ authSession }) {
 
       {isOrderListOpen && <OrderList 
         onClose={() => { 
+          flushOrderLoadingSync();
           setIsOrderListOpen(false); 
           setOrderListSelectedStaff(currentUser?.name || 'all'); 
           setOrderListStatusFilter('all');
