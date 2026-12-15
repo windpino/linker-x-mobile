@@ -8,8 +8,7 @@ import { getStaffWarehouse, isMainWarehouse } from '../utils/warehouseUtils';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 import {
   getMainWarehouseName,
-  resolveUserOwnWarehouse,
-  shouldTransferStockOnLoad
+  resolveUserOwnWarehouse
 } from '../utils/orderWarehouseUtils';
 import { saveBundle } from '../utils/bundleSyncManager';
 import { withoutSecrets } from '../auth/sanitize';
@@ -22,7 +21,6 @@ const SalesOrder = ({
   partners, 
   products, 
   onSave, 
-  onTransferToInvoice, 
   onOpenOrderList, 
   onDeleteOrder, 
   salesOrders = [], 
@@ -47,7 +45,7 @@ const SalesOrder = ({
   const themeColor = propThemeColor || '#3b82f6';
 
   // Step 1: 'partner' (날짜, 담당자, 거래처 선택)
-  // Step 2: 'order' (간편주문 입력, 비고, 전표전송, 저장)
+  // Step 2: 'order' (간편주문 입력, 비고, 수주 저장)
   const [isOrderSettingsOpen, setIsOrderSettingsOpen] = useState(false);
   // Unified single-view mode: step is always 'order'
   const [step, setStep] = useState('order');
@@ -393,37 +391,6 @@ const SalesOrder = ({
       const partnerInput = document.querySelector('.partner-input');
       if (partnerInput) partnerInput.focus();
     }, 120);
-  };
-
-  const handleTransferToInvoice = () => {
-    if (!orderData.partner || !orderData.itemsText) {
-      alert('전송할 수주 정보가 부족합니다.');
-      return;
-    }
-
-    if (parsedItems.length === 0) {
-      showToast('품목 정보를 인식할 수 없습니다. "품목명수량" 형식으로 입력해주세요.', 'error');
-      return;
-    }
-
-    const selectedOut = orderData.outWarehouse || mainWH;
-    const targetIn = orderData.inWarehouse || staffWH;
-    const skipTransfer = !shouldTransferStockOnLoad(selectedOut, targetIn, warehouses);
-
-    onTransferToInvoice({
-      ...orderData,
-      warehouse: targetIn,
-      orderId: orderData.id,
-      salesOrderId: orderData.id,
-      outWarehouse: skipTransfer ? targetIn : selectedOut,
-      inWarehouse: targetIn,
-      skipAutoTransfer: skipTransfer,
-      autoTransferFrom: skipTransfer ? null : selectedOut,
-      items: parsedItems,
-      receivedAmount: 0,
-      payments: { cash: 0, account: 0, card: 0, bill: 0 },
-      discount: 0
-    });
   };
 
   return (
@@ -863,29 +830,6 @@ const SalesOrder = ({
               </button>
             )}
             
-            <button 
-              type="button"
-              onClick={handleTransferToInvoice}
-              style={{
-                flex: 1,
-                height: '44px',
-                backgroundColor: '#10b981',
-                color: '#ffffff',
-                border: 'none',
-                borderRadius: '8px',
-                fontWeight: 800,
-                fontSize: '0.92rem',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '6px',
-                boxShadow: '0 2px 6px rgba(16, 185, 129, 0.25)'
-              }}
-            >
-              <FileText size={16} /> 전표전송
-            </button>
-
             <button 
               type="button"
               className="mobile-primary-action"

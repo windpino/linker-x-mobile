@@ -294,13 +294,6 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
         setIsPaymentModalOpen(true);
       }
 
-      if (editingInvoice.autoSave && !isAlreadySaved) {
-        setTimeout(() => {
-          const saveCopy = { ...nextData };
-          delete saveCopy.autoSave;
-          onSave(saveCopy);
-        }, 100);
-      }
     } else {
       editingInvoicePropRef.current = null;
       editingInvoiceIdRef.current = null;
@@ -312,7 +305,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     if (invoiceData.id && mySalesInvoices.length > 0) {
       const stack = mySalesInvoices.filter(inv => inv.partner === invoiceData.partner && inv.date === invoiceData.date);
       setPartnerDayInvoices(stack);
-      const idx = stack.findIndex(inv => inv.id === invoiceData.id);
+      const idx = stack.findIndex(inv => String(inv.id) === String(invoiceData.id));
       setCurrentIndex(idx);
     } else {
       setPartnerDayInvoices([]);
@@ -333,17 +326,21 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   const finalBalance = previousBalance + totalAmount - (Number(invoiceData.receivedAmount) || 0) - (Number(invoiceData.discount) || 0);
   const outstandingBalance = totalAmount - (Number(invoiceData.receivedAmount) || 0) - (Number(invoiceData.discount) || 0);
 
-  const handleClearAllItems = () => {
+  const handleClearAllItems = async () => {
     if (!window.confirm('품목전체를 삭제하시겠습니까?')) return;
     
-    // 기존에 저장된 전표인 경우 삭제 처리
-    if (currentIndex >= 0 && partnerDayInvoices[currentIndex]) {
-      onDeleteInvoice(partnerDayInvoices[currentIndex].id);
+    // 기존에 저장된 전표인 경우 Firebase 서버 삭제 완료 후 화면 초기화
+    const idToDelete = (currentIndex >= 0 && partnerDayInvoices[currentIndex]?.id) || invoiceData.id;
+    const isSavedInvoice = Boolean(idToDelete && (salesInvoices || []).some(si => String(si.id) === String(idToDelete)));
+    if (isSavedInvoice && onDeleteInvoice) {
+      const ok = await onDeleteInvoice(idToDelete);
+      if (ok === false) return;
     }
     
     // 현재 화면의 품목 및 결제 정보 초기화
     setInvoiceData(prev => ({
       ...prev,
+      id: Date.now(),
       items: [],
       receivedAmount: 0,
       payments: { cash: 0, account: 0, card: 0, bill: 0 },
@@ -967,11 +964,14 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     handleAutoSave(updatedInvoice);
   };
 
-  const handleDeleteItem = (itemId) => {
+  const handleDeleteItem = async (itemId) => {
     const updatedItems = (invoiceData.items || []).filter(i => i.id !== itemId);
     if (updatedItems.length === 0) {
-      if (currentIndex >= 0 && partnerDayInvoices[currentIndex]) {
-        onDeleteInvoice && onDeleteInvoice(partnerDayInvoices[currentIndex].id);
+      const idToDelete = (currentIndex >= 0 && partnerDayInvoices[currentIndex]?.id) || invoiceData.id;
+      const isSavedInvoice = Boolean(idToDelete && (salesInvoices || []).some(si => String(si.id) === String(idToDelete)));
+      if (isSavedInvoice && onDeleteInvoice) {
+        const ok = await onDeleteInvoice(idToDelete);
+        if (ok === false) return;
       }
       if (currentIndex > 0) {
         const prevIdx = currentIndex - 1;
@@ -1325,9 +1325,13 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                         onClick={async () => {
                           setIsMenuOpen(false);
                           if (!window.confirm('현재 전표를 완전히 삭제하시겠습니까?')) return;
-                          if (invoiceData.id && onDeleteInvoice) {
-                            await onDeleteInvoice(invoiceData.id);
-                            onClose && onClose();
+                          const idToDelete = (currentIndex >= 0 && partnerDayInvoices[currentIndex]?.id) || invoiceData.id;
+                          const isSavedInvoice = Boolean(idToDelete && (salesInvoices || []).some(si => String(si.id) === String(idToDelete)));
+                          if (isSavedInvoice && onDeleteInvoice) {
+                            const ok = await onDeleteInvoice(idToDelete);
+                            if (ok !== false) {
+                              onClose && onClose();
+                            }
                           } else {
                             onClose && onClose();
                           }
@@ -1363,7 +1367,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     if (stack.length > 0 && !editingInvoice) {
                       const latestInvoice = [...stack].sort((a, b) => b.id - a.id)[0];
                       setInvoiceData({ ...latestInvoice });
-                      setCurrentIndex(stack.findIndex(inv => inv.id === latestInvoice.id));
+                      setCurrentIndex(stack.findIndex(inv => String(inv.id) === String(latestInvoice.id)));
                       handleAutoSave(latestInvoice);
                     } else {
                       const targetMgr = currentUser?.name || invoiceData.manager;

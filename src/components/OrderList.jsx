@@ -162,18 +162,11 @@ const OrderList = ({
 
   const isOrderCompleted = React.useCallback((o) => {
     if (!o) return false;
-    // 상차시스템에서 납품완료를 다시 눌러 '대기'로 되돌린 수주는 연결 전표가 있어도 미완료 처리
+    if (o.status === '대기') return false;
     if (o.deliveryReverted === true && o.isCompleted !== true) return false;
     if (o.status === '완료' || o.status === '배송완료' || o.isCompleted === true) return true;
-    if (o.salesInvoiceId && (salesInvoices || []).some(inv => inv && inv.id && String(inv.id) === String(o.salesInvoiceId))) return true;
-    if (o.id && (salesInvoices || []).some(inv => 
-      inv && (
-        (inv.salesOrderId && String(inv.salesOrderId) === String(o.id)) || 
-        (inv.orderId && String(inv.orderId) === String(o.id))
-      )
-    )) return true;
     return false;
-  }, [salesInvoices]);
+  }, []);
 
   // 각 거래처별 품목 리스트 접기/펼치기 상태 (기본값: false, 즉 모두 펼쳐진 상태)
   const [collapsedOrders, setCollapsedOrders] = useState({});

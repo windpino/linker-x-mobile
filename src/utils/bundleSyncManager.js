@@ -582,6 +582,19 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
     const jsonStr = JSON.stringify(cleanList);
     const jsonBytes = getUtf8ByteLength(jsonStr);
 
+    const isEmptyList = cleanList.length === 0;
+    const chunkCountKey = `bundle_chunks_${colName}_${companyId}`;
+    const cachedOldChunks = localStorage.getItem(chunkCountKey);
+    let oldChunkCount = cachedOldChunks !== null ? Number(cachedOldChunks) || 0 : 0;
+    if (cachedOldChunks === null) {
+      try {
+        const oldSnap = await getDoc(bundleDocRef);
+        if (oldSnap.exists() && oldSnap.data()?.isChunked) {
+          oldChunkCount = Number(oldSnap.data().chunkCount) || 0;
+        }
+      } catch (e) {}
+    }
+
     // 서버 tenantWrite(800KB UTF-8) 및 Firestore 프로토버프 1MiB 문서 한도를 안전하게 준수하기 위해 UTF-8 바이트 기준으로 청크 분할
     const MAX_CHUNK_BYTES = 240000;
     const MAX_ITEMS_PER_CHUNK = 250;
@@ -606,19 +619,6 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
         chunks.push(currentChunk);
       }
       chunkCount = chunks.length;
-
-      // Reuse cached chunkCount if available to avoid an extra Firestore getDoc round-trip before saving
-      const chunkCountKey = `bundle_chunks_${colName}_${companyId}`;
-      const cachedOldChunks = localStorage.getItem(chunkCountKey);
-      let oldChunkCount = cachedOldChunks !== null ? Number(cachedOldChunks) || 0 : 0;
-      if (cachedOldChunks === null) {
-        try {
-          const oldSnap = await getDoc(bundleDocRef);
-          if (oldSnap.exists() && oldSnap.data()?.isChunked) {
-            oldChunkCount = Number(oldSnap.data().chunkCount) || 0;
-          }
-        } catch (e) {}
-      }
 
       // Write chunk documents in parallel groups of 4 with transient error retry
       let uploadedItems = 0;
@@ -672,6 +672,15 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
       ]));
       try { localStorage.setItem(chunkCountKey, String(chunks.length)); } catch (e) {}
     } else {
+      // Prune old chunks if shrinking from chunked to non-chunked (or empty)
+      if (oldChunkCount > 0) {
+        const delPromises = [];
+        for (let i = 0; i < oldChunkCount; i++) {
+          delPromises.push(deleteDoc(doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${i}`)));
+        }
+        await Promise.all(delPromises).catch(console.warn);
+      }
+
       // 1. Commit Bundle Document + Live syncState Metadata in ONE atomic batch transaction
       const syncStateRef = doc(db, 'companies', companyId, 'metadata', 'syncState');
       await writeWithRetry(() => writeDocsBatch([
@@ -681,18 +690,18 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
             list: cleanList,
             isChunked: false,
             chunkCount: 0,
-            isReset: cleanList.length === 0,
+            isReset: isEmptyList,
             version: nextVer,
             updatedAt: nowIso
           }
         },
         {
           ref: syncStateRef,
-          data: { [colName]: { version: nextVer, updatedAt: nowIso, isReset: false } },
+          data: { [colName]: { version: nextVer, updatedAt: nowIso, isReset: isEmptyList } },
           options: { merge: true }
         }
       ]));
-      try { localStorage.setItem(`bundle_chunks_${colName}_${companyId}`, '0'); } catch (e) {}
+      try { localStorage.setItem(chunkCountKey, '0'); } catch (e) {}
       if (typeof options?.onProgress === 'function') {
         options.onProgress({
           uploadedChunks: 1,
@@ -707,13 +716,15 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
     try {
       localStorage.removeItem(`bundle_reconciled_${colName}_${companyId}`);
     } catch (e) {}
-    const storeInIdb = colName === 'salesInvoices' || jsonStr.length >= 2000000;
+    const storeInIdb = !isEmptyList && (colName === 'salesInvoices' || jsonStr.length >= 2000000);
     setLocalBundle(companyId, colName, cleanList, nextVer, {
       skipFilter: true,
       preSerialized: jsonStr,
-      skipIdbWrite: storeInIdb
+      skipIdbWrite: storeInIdb || isEmptyList
     });
-    if (storeInIdb) {
+    if (isEmptyList) {
+      await removeIdbBundle(companyId, colName);
+    } else if (storeInIdb) {
       await setIdbBundle(companyId, colName, cleanList);
     }
     return { version: nextVer, count: cleanList.length, chunkCount };
@@ -842,10 +853,35 @@ export const syncBundlesOnce = async (companyId, onBundleChange, targetCollectio
         return;
       }
 
+      // Explicit reset guard (runs BEFORE special collection handling such as salesInvoices)
+      if (serverColState.isReset === true) {
+        try {
+          localStorage.setItem(`bundle_reconciled_${colName}_${companyId}`, 'true');
+        } catch (e) {}
+        const bundleList = await fetchBundle(companyId, colName, prefetched.get(colName) || null);
+        if (bundleList && bundleList.length > 0) {
+          console.log(`[BundleSync] 🛡️ Bundle [${colName}] has ${bundleList.length} items despite isReset in syncState. Auto-healing syncState...`);
+          const healVer = Math.max(serverVer, Math.floor(Date.now() / 1000)) + 1;
+          setDoc(syncStateRef, {
+            [colName]: { version: healVer, updatedAt: new Date().toISOString(), isReset: false }
+          }, { merge: true }).catch(console.warn);
+          try {
+            localStorage.removeItem(`bundle_reconciled_${colName}_${companyId}`);
+          } catch (e) {}
+          setLocalBundle(companyId, colName, bundleList, healVer);
+          if (onBundleChange) onBundleChange(colName, bundleList);
+        } else {
+          await removeIdbBundle(companyId, colName);
+          setLocalBundle(companyId, colName, [], serverVer);
+          if (onBundleChange) onBundleChange(colName, []);
+        }
+        return;
+      }
+
       // Special handling for large collections (e.g. salesInvoices) stored in IndexedDB:
       if (colName === 'salesInvoices') {
         const idbList = await getIdbBundle(companyId, colName);
-        if (idbList && Array.isArray(idbList) && idbList.length > 0 && localVer >= serverVer) {
+        if (idbList && Array.isArray(idbList) && localVer >= serverVer && serverVer > 0) {
           console.log(`[BundleSync] ⚡ Loaded ${idbList.length} items from IndexedDB for [${colName}]`);
           if (onBundleChange) onBundleChange(colName, idbList);
           return;

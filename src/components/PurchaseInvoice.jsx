@@ -287,25 +287,29 @@ const PurchaseInvoice = ({ onClose, products, partners, staffList, onSave, purch
     setTimeout(() => productInputRef.current?.focus(), 10);
   };
 
-  const handleClearAllItems = () => {
+  const handleClearAllItems = async () => {
     if (invoiceData.items.length === 0) return;
     if (!window.confirm('품목전체를 삭제하시겠습니까?')) return;
     
-    // 기존 저장된 전표인 경우 삭제 처리
-    if (editingInvoice || (purchaseInvoices.find(inv => inv.id === invoiceData.id))) {
-      onDeleteInvoice(invoiceData.id);
+    // 기존 저장된 전표인 경우 Firebase 서버 삭제 완료 후 화면 초기화
+    const isSavedInvoice = Boolean(invoiceData.id && (purchaseInvoices || []).some(inv => String(inv.id) === String(invoiceData.id)));
+    if ((editingInvoice || isSavedInvoice) && onDeleteInvoice) {
+      const ok = await onDeleteInvoice(invoiceData.id);
+      if (ok === false) return;
     }
     
-    setInvoiceData({ ...invoiceData, items: [], paidAmount: 0 });
+    setInvoiceData({ ...invoiceData, id: Date.now(), items: [], paidAmount: 0 });
   };
 
-  const removeItem = (id) => {
+  const removeItem = async (id) => {
     const updatedItems = invoiceData.items.filter(item => item.id !== id);
     if (updatedItems.length === 0) {
-      if (editingInvoice || (purchaseInvoices.find(inv => inv.id === invoiceData.id))) {
-        onDeleteInvoice(invoiceData.id);
+      const isSavedInvoice = Boolean(invoiceData.id && (purchaseInvoices || []).some(inv => String(inv.id) === String(invoiceData.id)));
+      if ((editingInvoice || isSavedInvoice) && onDeleteInvoice) {
+        const ok = await onDeleteInvoice(invoiceData.id);
+        if (ok === false) return;
       }
-      setInvoiceData({ ...invoiceData, items: [], paidAmount: 0 });
+      setInvoiceData({ ...invoiceData, id: Date.now(), items: [], paidAmount: 0 });
     } else {
       const updatedInvoice = { ...invoiceData, items: updatedItems };
       setInvoiceData(updatedInvoice);
