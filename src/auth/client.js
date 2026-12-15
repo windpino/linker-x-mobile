@@ -660,6 +660,7 @@ const VERCEL_TENANT_RPC_CALLS = new Set([
   'tenantRead',
   'tenantReadBatch',
   'tenantWrite',
+  'tenantWriteBatch',
   'tenantDelete',
   'authSession',
   'getMyWorkspaces',
@@ -851,6 +852,15 @@ export async function callAuth(name, data) {
       })
     );
     return { docs: Object.fromEntries(entries) };
+  }
+
+  // Fallback for tenantWriteBatch when /api/tenant-rpc is unavailable (e.g. emulator/dev)
+  if (name === 'tenantWriteBatch') {
+    const writes = Array.isArray(data?.writes) ? data.writes : [];
+    for (const w of writes) {
+      await callAuth('tenantWrite', { companyId: data?.companyId, ...w });
+    }
+    return { ok: true, count: writes.length };
   }
 
   const currentUser = (typeof window !== 'undefined' && window.__mockFirebaseUser) || auth.currentUser;

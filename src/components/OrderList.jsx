@@ -1537,12 +1537,38 @@ const OrderList = ({
               {filteredOrders.length > 0 ? (
                 <>
                 {filteredOrders.map((order, oIdx) => {
+                  const isCompleted = isOrderCompleted(order);
+                  const linkedInvoice = isCompleted
+                    ? (salesInvoices || []).find(inv =>
+                        inv && (
+                          (order.salesInvoiceId && inv.id && String(inv.id) === String(order.salesInvoiceId)) ||
+                          (order.id && inv.salesOrderId && String(inv.salesOrderId) === String(order.id)) ||
+                          (order.id && inv.orderId && String(inv.orderId) === String(order.id))
+                        )
+                      )
+                    : null;
                   const parsedItems = parseOrderItems(order.itemsText);
-                  const displayItems = (order.items && order.items.length > 0) ? order.items : parsedItems;
+                  const baseDisplayItems = (order.items && order.items.length > 0) ? order.items : parsedItems;
+                  const displayItems = (isCompleted && linkedInvoice && Array.isArray(linkedInvoice.items) && linkedInvoice.items.length > 0)
+                    ? linkedInvoice.items.map((invItem, idx) => {
+                        const prod = (products || []).find(p => p.name === invItem.name || p.abbreviation === invItem.name);
+                        const prevItem = baseDisplayItems.find(bi => bi && bi.name === invItem.name);
+                        return {
+                          ...prevItem,
+                          id: invItem.id ?? idx,
+                          name: invItem.name,
+                          category: prod?.category || prevItem?.category || '기타',
+                          qty: Number(invItem.qty || 0),
+                          price: Number(invItem.price || 0),
+                          outWarehouse: invItem.outWarehouse || prevItem?.outWarehouse || order.outWarehouse || mainWH,
+                          inWarehouse: invItem.inWarehouse || prevItem?.inWarehouse || linkedInvoice.warehouse || order.inWarehouse,
+                          loaded: true
+                        };
+                      })
+                    : baseDisplayItems;
                   const totalQty = displayItems.reduce((acc, item) => acc + (Number(item.qty) || 0), 0);
                   const partnerObj = (partners || []).find(p => p.name === order.partner || String(p.id) === String(order.partnerId));
                   const phone = partnerObj?.phone || partnerObj?.tel || partnerObj?.mobile || '';
-                  const isCompleted = isOrderCompleted(order);
                   const isCollapsed = Boolean(collapsedOrders[order.id]);
                   const isOrderFullyLoaded = isCompleted || (displayItems.length > 0 && displayItems.every((item, iIdx) => {
                     const key = `${order.id}-${iIdx}`;

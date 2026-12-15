@@ -3310,21 +3310,42 @@ function App({ authSession }) {
         creator: invData.creator || currentUser?.name || '시스템'
       });
 
+      const latestSalesOrders = salesOrdersRef.current || salesOrders;
       const matchingOrderId = invData.orderId || invData.salesOrderId;
       const orderToUpdate = matchingOrderId 
-        ? salesOrders.find(so => String(so.id) === String(matchingOrderId))
+        ? latestSalesOrders.find(so => String(so.id) === String(matchingOrderId))
         : null;
 
-      let nextSalesOrders = salesOrders;
+      let nextSalesOrders = latestSalesOrders;
       const remainingOrderItems = invData.remainingOrderItems;
       const isPartialDelivery = Array.isArray(remainingOrderItems) && remainingOrderItems.length > 0;
 
       if (orderToUpdate) {
+        // 실제 전표 발행된 품목·수량·단가 기준으로 완료 내역을 정확히 동기화
+        const completedItems = itemsList.map((invItem, idx) => {
+          const prod = products.find(p => p.name === invItem.name || p.abbreviation === invItem.name);
+          const prevItem = (orderToUpdate.items || []).find(oi => oi && oi.name === invItem.name);
+          return {
+            id: invItem.id ?? idx,
+            name: invItem.name,
+            category: prod?.category || prevItem?.category || '기타',
+            qty: Number(invItem.qty || 0),
+            price: Number(invItem.price || 0),
+            spec: invItem.spec || prod?.spec || '',
+            outWarehouse: invItem.outWarehouse || prevItem?.outWarehouse || orderToUpdate.outWarehouse || mainWH,
+            inWarehouse: invItem.inWarehouse || prevItem?.inWarehouse || targetWH,
+            loaded: true,
+            transferredOnLoad: prevItem?.transferredOnLoad ?? Boolean(!isMainWHName(targetWH))
+          };
+        });
+        const completedItemsText = completedItems.map(i => `${i.name}${i.qty ? String(i.qty) : ''}`).join(' ');
+        const completedTotalPrice = completedItems.reduce((acc, i) => acc + (Number(i.qty || 0) * Number(i.price || 0)), 0);
+
         if (isPartialDelivery) {
-          // 상차한 품목만 매출전표로 이동되고, 미상차 품목은 대기 상태로 그대로 표시/유지
+          // 미상차 품목은 대기 상태로 유지하고, 실제 전표 발행된 상차 품목은 완료 내역으로 정확히 기록
           const newItemsText = remainingOrderItems.map(i => i.raw || (i.name + (i.qty ? String(i.qty) : ''))).join(' ');
           const newTotalPrice = remainingOrderItems.reduce((acc, i) => acc + (Number(i.qty || 0) * Number(i.price || 0)), 0);
-          const updatedOrder = {
+          const updatedWaitingOrder = {
             ...orderToUpdate,
             items: remainingOrderItems,
             itemsText: newItemsText,
@@ -3335,20 +3356,47 @@ function App({ authSession }) {
             salesInvoiceId: null,
             updatedAt: now.toISOString()
           };
-          nextSalesOrders = salesOrders.map(so => 
-            String(so.id) === String(orderToUpdate.id) ? updatedOrder : so
-          );
-        } else {
-          // 전체 품목 상차 완료: 수주 완료 상태로 전환
-          const updatedOrder = {
+          const completedSplitId = `${orderToUpdate.id}_done_${id}`;
+          const completedSplitOrder = {
             ...orderToUpdate,
+            id: completedSplitId,
+            parentOrderId: orderToUpdate.id,
+            partner: finalData.partner || orderToUpdate.partner,
+            date: finalData.date || orderToUpdate.date,
+            memo: finalData.memo !== undefined ? finalData.memo : orderToUpdate.memo,
+            items: completedItems,
+            itemsText: completedItemsText,
+            totalPrice: completedTotalPrice,
             status: '완료',
             isCompleted: true,
             deliveryReverted: false,
             salesInvoiceId: String(id),
             updatedAt: now.toISOString()
           };
-          nextSalesOrders = salesOrders.map(so => 
+          const replaced = latestSalesOrders.map(so =>
+            String(so.id) === String(orderToUpdate.id) ? updatedWaitingOrder : so
+          );
+          const hasSplit = replaced.some(so => String(so.id) === String(completedSplitId));
+          nextSalesOrders = hasSplit
+            ? replaced.map(so => String(so.id) === String(completedSplitId) ? completedSplitOrder : so)
+            : [completedSplitOrder, ...replaced];
+        } else {
+          // 전체 품목 납품 완료: 실제 전표 발행 품목·수량·메모와 100% 일치하도록 수주 완료 내역 갱신
+          const updatedOrder = {
+            ...orderToUpdate,
+            partner: finalData.partner || orderToUpdate.partner,
+            date: finalData.date || orderToUpdate.date,
+            memo: finalData.memo !== undefined ? finalData.memo : orderToUpdate.memo,
+            items: completedItems.length > 0 ? completedItems : orderToUpdate.items,
+            itemsText: completedItems.length > 0 ? completedItemsText : orderToUpdate.itemsText,
+            totalPrice: completedItems.length > 0 ? completedTotalPrice : orderToUpdate.totalPrice,
+            status: '완료',
+            isCompleted: true,
+            deliveryReverted: false,
+            salesInvoiceId: String(id),
+            updatedAt: now.toISOString()
+          };
+          nextSalesOrders = latestSalesOrders.map(so => 
             String(so.id) === String(orderToUpdate.id) ? updatedOrder : so
           );
         }
@@ -3360,15 +3408,25 @@ function App({ authSession }) {
         if (idx >= 0) { const next = [...salesInvoices]; next[idx] = finalData; return next; }
         return [finalData, ...salesInvoices];
       })()));
-      const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...inventoryTransferHistory.filter(h => !deletedHistoryIds.has(String(h.id)) && String(h.salesInvoiceId) !== String(id)), ...newHistoryEntries]));
+      const latestHistory = inventoryTransferHistoryRef.current || inventoryTransferHistory;
+      const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...latestHistory.filter(h => !deletedHistoryIds.has(String(h.id)) && String(h.salesInvoiceId) !== String(id)), ...newHistoryEntries]));
+      const safeNextOrders = orderToUpdate
+        ? withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', nextSalesOrders))
+        : null;
 
-      // 1. 테넌트 서버 번들 우선 저장 (권한/네트워크 실패 시 상태 오염 차단)
+      // 1. 테넌트 서버 번들 + 재고 병렬 저장 (불필요한 순차 대기 제거)
       await Promise.all([
         saveBundle(companyId, 'salesInvoices', nextSalesInvoices),
         saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn),
-        orderToUpdate ? saveBundle(companyId, 'salesOrders', withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', nextSalesOrders))).catch(console.warn) : Promise.resolve()
+        safeNextOrders ? saveBundle(companyId, 'salesOrders', safeNextOrders).catch(console.warn) : Promise.resolve(),
+        syncSettingDocSafe(companyId, 'inventory', { value: nextInv })
       ]);
-      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
+
+      inventoryRef.current = nextInv;
+      inventoryTransferHistoryRef.current = nextTransfers;
+      if (safeNextOrders) {
+        salesOrdersRef.current = safeNextOrders;
+      }
 
       // 2. 화면 전환, 모달 닫기 및 UI 상태 반영
       const isSavedDepositSlip = Boolean(
@@ -3400,8 +3458,8 @@ function App({ authSession }) {
       setInventory(nextInv);
       setSalesInvoices(nextSalesInvoices);
       setInventoryTransferHistory(nextTransfers);
-      if (orderToUpdate) {
-        setSalesOrders(nextSalesOrders);
+      if (safeNextOrders) {
+        setSalesOrders(safeNextOrders);
       }
 
       if (!isSilent) {

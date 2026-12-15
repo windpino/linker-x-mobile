@@ -33,6 +33,28 @@ export async function getDocs(ref){
  return {docs,size:docs.length,empty:docs.length===0,metadata:{fromCache:false,hasPendingWrites:false},forEach:callback=>docs.forEach(callback)};
 }
 export async function setDoc(ref,data,options={}){const target=bridged(ref);if(!target)return raw.setDoc(ref,data,options);if(options.mergeFields)throw new Error('보호된 문서의 mergeFields는 지원하지 않습니다.');await callAuth('tenantWrite',{...target,operation:'set',data,merge:options.merge===true});}
+export async function writeDocsBatch(entries){
+ const list=Array.isArray(entries)?entries:[];
+ if(list.length===0)return;
+ const mapped=list.map(item=>({item,target:bridged(item.ref)}));
+ const companyId=mapped.find(x=>x.target?.companyId)?.target?.companyId;
+ const allSameCompany=Boolean(companyId)&&mapped.every(x=>x.target&&x.target.companyId===companyId);
+ if(allSameCompany&&list.length>1){
+  await callAuth('tenantWriteBatch',{
+   companyId,
+   writes:mapped.map(({item,target})=>({
+    path:target.path,
+    operation:item.operation||'set',
+    data:item.data,
+    merge:item.options?.merge===true
+   }))
+  });
+  return;
+ }
+ for(const item of list){
+  await setDoc(item.ref,item.data,item.options||{});
+ }
+}
 export async function updateDoc(ref,data,...rest){const target=bridged(ref);if(!target)return raw.updateDoc(ref,data,...rest);if(rest.length||!data||typeof data!=='object')throw new Error('보호된 문서는 객체 형식으로 수정해 주세요.');await callAuth('tenantWrite',{...target,operation:'update',data});}
 export async function deleteDoc(ref){
  const target=bridged(ref);

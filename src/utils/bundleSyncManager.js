@@ -1,5 +1,5 @@
 import { canReadBundle, canWriteBundle } from '../auth/sessionScope.js';
-import { getDoc, getDocsByRefs, setDoc, getDocs, deleteDoc } from '../auth/tenantFirestore.js';
+import { getDoc, getDocsByRefs, setDoc, writeDocsBatch, getDocs, deleteDoc } from '../auth/tenantFirestore.js';
 import { withoutSecrets } from '../auth/sanitize.js';
 import { db } from '../firebase.js';
 import { doc, collection, writeBatch } from 'firebase/firestore';
@@ -649,35 +649,49 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
         await Promise.all(delPromises).catch(console.warn);
       }
 
-      // Write master index document first, then update syncState metadata so readers never see a newer version before the bundle payload lands
+      // Commit master index document + syncState metadata together in ONE atomic batch transaction
       const syncStateRef = doc(db, 'companies', companyId, 'metadata', 'syncState');
-      await writeWithRetry(() => setDoc(bundleDocRef, {
-        isChunked: true,
-        isReset: false,
-        chunkCount: chunks.length,
-        chunkSize: MAX_ITEMS_PER_CHUNK,
-        totalItems: cleanList.length,
-        version: nextVer,
-        updatedAt: nowIso
-      }));
-      await writeWithRetry(() => setDoc(syncStateRef, {
-        [colName]: { version: nextVer, updatedAt: nowIso, isReset: false }
-      }, { merge: true }));
+      await writeWithRetry(() => writeDocsBatch([
+        {
+          ref: bundleDocRef,
+          data: {
+            isChunked: true,
+            isReset: false,
+            chunkCount: chunks.length,
+            chunkSize: MAX_ITEMS_PER_CHUNK,
+            totalItems: cleanList.length,
+            version: nextVer,
+            updatedAt: nowIso
+          }
+        },
+        {
+          ref: syncStateRef,
+          data: { [colName]: { version: nextVer, updatedAt: nowIso, isReset: false } },
+          options: { merge: true }
+        }
+      ]));
       try { localStorage.setItem(chunkCountKey, String(chunks.length)); } catch (e) {}
     } else {
-      // 1. Write Single Bundle Document first, then update Live syncState Metadata
+      // 1. Commit Bundle Document + Live syncState Metadata in ONE atomic batch transaction
       const syncStateRef = doc(db, 'companies', companyId, 'metadata', 'syncState');
-      await writeWithRetry(() => setDoc(bundleDocRef, {
-        list: cleanList,
-        isChunked: false,
-        chunkCount: 0,
-        isReset: cleanList.length === 0,
-        version: nextVer,
-        updatedAt: nowIso
-      }));
-      await writeWithRetry(() => setDoc(syncStateRef, {
-        [colName]: { version: nextVer, updatedAt: nowIso, isReset: false }
-      }, { merge: true }));
+      await writeWithRetry(() => writeDocsBatch([
+        {
+          ref: bundleDocRef,
+          data: {
+            list: cleanList,
+            isChunked: false,
+            chunkCount: 0,
+            isReset: cleanList.length === 0,
+            version: nextVer,
+            updatedAt: nowIso
+          }
+        },
+        {
+          ref: syncStateRef,
+          data: { [colName]: { version: nextVer, updatedAt: nowIso, isReset: false } },
+          options: { merge: true }
+        }
+      ]));
       try { localStorage.setItem(`bundle_chunks_${colName}_${companyId}`, '0'); } catch (e) {}
       if (typeof options?.onProgress === 'function') {
         options.onProgress({

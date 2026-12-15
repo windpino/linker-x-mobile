@@ -704,6 +704,126 @@ async function handleTenantWrite(adminDb, account, decoded, data) {
   return { ok: true };
 }
 
+async function handleTenantWriteBatch(adminDb, account, decoded, data) {
+  const cid = id(data?.companyId);
+  const rawWrites = Array.isArray(data?.writes) ? data.writes : [];
+  if (rawWrites.length === 0) return { ok: true, count: 0 };
+  if (rawWrites.length > 10) {
+    throw new RpcError(400, 'invalid-argument', '일괄 저장은 한 번에 최대 10개 문서까지 가능합니다.');
+  }
+
+  let totalBytes = 0;
+  const prepared = rawWrites.map((w) => {
+    const parts = legacyPath({ companyId: cid, path: w?.path });
+    if (parts.length % 2 !== 0) {
+      throw new RpcError(400, 'invalid-argument', '문서 경로가 필요합니다.');
+    }
+    const col = parts[2];
+    const input = w?.data;
+    if (!input || Array.isArray(input) || typeof input !== 'object') {
+      throw new RpcError(400, 'invalid-argument', '문서 객체가 필요합니다.');
+    }
+    const bytes = Buffer.byteLength(JSON.stringify(input), 'utf8');
+    if (bytes > 800000) {
+      throw new RpcError(413, 'resource-exhausted', '요청 데이터가 너무 큽니다.');
+    }
+    totalBytes += bytes;
+    if (totalBytes > 2500000) {
+      throw new RpcError(413, 'resource-exhausted', '일괄 요청 데이터가 너무 큽니다.');
+    }
+    if (!['set', 'update'].includes(w?.operation)) {
+      throw new RpcError(400, 'invalid-argument', '지원되지 않는 변경입니다.');
+    }
+
+    let safe = publicBusiness(input);
+    if (col === 'bundles' && Array.isArray(safe.list)) {
+      safe.list = safe.list.map((item) => ({ ...item, companyId: cid }));
+    }
+    if (['staffList', 'partners'].includes(col)) {
+      safe = { ...safe, companyId: cid };
+    }
+    if (parts.length === 2) {
+      const allowed = ['name', 'address', 'phone', 'managerContact', 'ceo', 'ceoName', 'businessNo', 'updatedAt'];
+      if (Object.keys(safe).some((k) => !allowed.includes(k))) {
+        throw new RpcError(403, 'permission-denied', '회사 상태·권한·구독 변경은 이 경로에서 허용되지 않습니다.');
+      }
+    }
+    return {
+      parts,
+      col,
+      safe,
+      operation: w.operation,
+      merge: w.merge === true,
+      ref: adminDb.doc(parts.join('/'))
+    };
+  });
+
+  const membershipRef = adminDb.doc(`authz/${account.uid}/companies/${cid}`);
+  const companyRef = adminDb.doc(`companies/${cid}`);
+  const platformRef = adminDb.doc(`platformAccess/${account.uid}`);
+
+  await adminDb.runTransaction(async (tx) => {
+    const [currentMemberSnap, currentCompanySnap, currentPlatformSnap] = typeof tx.getAll === 'function'
+      ? await tx.getAll(membershipRef, companyRef, platformRef)
+      : await Promise.all([tx.get(membershipRef), tx.get(companyRef), tx.get(platformRef)]);
+
+    const currentCompany = currentCompanySnap.data();
+    if (!active(currentCompany)) {
+      throw new RpcError(403, 'permission-denied', '승인 상태가 변경됐습니다.');
+    }
+
+    let currentMember = currentMemberSnap.data();
+    const isSuper = isPlatformSuperAdmin(account.uid, currentPlatformSnap.exists ? currentPlatformSnap.data() : null, decoded, account);
+    if (!active(currentMember) || currentMember.companyId !== cid || !['tenant_admin', 'tenant_staff'].includes(currentMember.role)) {
+      if (isSuper) {
+        currentMember = {
+          uid: account.uid,
+          companyId: cid,
+          role: 'tenant_admin',
+          status: 'active',
+          isPlatformAdmin: true,
+          isPlatformSupportMode: true,
+          isCompanyAdmin: true,
+          isMasterAdmin: true,
+          permissions: TENANT_ADMIN_SESSION_PERMS
+        };
+      } else {
+        throw new RpcError(403, 'permission-denied', '승인 상태가 변경됐습니다.');
+      }
+    }
+
+    const current = { uid: account.uid, cid, m: currentMember, company: currentCompany };
+
+    // Perform all permission & existing-doc checks BEFORE any tx.set/tx.update
+    for (const item of prepared) {
+      checkAccess(current, item.parts, true);
+      if (item.col === 'metadata' && Object.keys(item.safe).some((k) => !canWriteCollection(current.m, k))) {
+        throw new RpcError(403, 'permission-denied', '허용되지 않은 동기화 항목입니다.');
+      }
+      if (['staffList', 'partners'].includes(item.col)) {
+        const existing = await tx.get(item.ref);
+        if (existing.exists) {
+          for (const key of ['id', 'userId']) {
+            if (item.safe[key] !== undefined && existing.data()[key] !== undefined && String(item.safe[key]) !== String(existing.data()[key])) {
+              throw new RpcError(403, 'permission-denied', '기존 계정 식별자를 변경할 수 없습니다.');
+            }
+          }
+        }
+      }
+    }
+
+    for (const item of prepared) {
+      if (item.operation === 'update' || item.parts.length === 2) {
+        tx.update(item.ref, item.safe);
+      } else {
+        tx.set(item.ref, item.safe, { merge: item.merge });
+      }
+    }
+  });
+
+  return { ok: true, count: prepared.length };
+}
+
 async function handleTenantDelete(adminDb, account, decoded, data) {
   const ctx = await resolveTenantContext(adminDb, account, decoded, data);
   const parts = legacyPath(data);
@@ -776,6 +896,8 @@ export default async function handler(req, res) {
       result = await handleTenantReadBatch(adminDb, account, decoded, data);
     } else if (name === 'tenantWrite') {
       result = await handleTenantWrite(adminDb, account, decoded, data);
+    } else if (name === 'tenantWriteBatch') {
+      result = await handleTenantWriteBatch(adminDb, account, decoded, data);
     } else if (name === 'tenantDelete') {
       result = await handleTenantDelete(adminDb, account, decoded, data);
     } else if (name === 'authSession') {
