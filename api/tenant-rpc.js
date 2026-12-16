@@ -14,6 +14,7 @@ import {
   handleListMembershipRequests,
   handleApproveMembership,
   handleListPlatformCompanies,
+  handleGetPlatformCompaniesStorage,
   handleUpdatePlatformCompany,
   handleCreatePlatformCompany,
   handleDeleteCompanyPermanently,
@@ -914,6 +915,8 @@ export default async function handler(req, res) {
       result = await handleApproveMembership(adminDb, adminAuth, account, decoded, data, platformDeps);
     } else if (name === 'listPlatformCompanies') {
       result = await handleListPlatformCompanies(adminDb, account, decoded, platformDeps);
+    } else if (name === 'getPlatformCompaniesStorage') {
+      result = await handleGetPlatformCompaniesStorage(adminDb, account, decoded, data, platformDeps);
     } else if (name === 'updatePlatformCompany') {
       result = await handleUpdatePlatformCompany(adminDb, account, decoded, data, platformDeps);
     } else if (name === 'createPlatformCompany') {

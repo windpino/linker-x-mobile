@@ -669,6 +669,7 @@ const VERCEL_TENANT_RPC_CALLS = new Set([
   'listMembershipRequests',
   'approveMembership',
   'listPlatformCompanies',
+  'getPlatformCompaniesStorage',
   'updatePlatformCompany',
   'createPlatformCompany',
   'deleteCompanyPermanently',
@@ -865,6 +866,72 @@ export async function callAuth(name, data) {
 
   const currentUser = (typeof window !== 'undefined' && window.__mockFirebaseUser) || auth.currentUser;
   if (!currentUser) throw new Error('로그인이 필요합니다.');
+
+  // ── 회원사별 데이터 용량 집계 (로컬/에뮬레이터 폴백) ──
+  if (name === 'getPlatformCompaniesStorage') {
+    const isSuper = await hasPlatformSuperAdminPrivilege(currentUser);
+    const storedPlatformAccess = JSON.parse(localStorage.getItem('dev_platform_access') || '{}');
+    const pAccess = storedPlatformAccess[currentUser.uid];
+    const isOps = Boolean(pAccess && pAccess.status === 'active' && ['support', 'subscription', 'developer', 'super_admin', 'platform_admin'].includes(pAccess.role));
+    if (!isSuper && !isOps) {
+      const pErr = new Error('본사 운영 권한이 필요합니다.');
+      pErr.code = 'permission-denied';
+      throw pErr;
+    }
+    const measuredAt = new Date().toISOString();
+    const byCompanyId = {};
+    const companiesList = [];
+    let totalBytes = 0;
+    let totalDocs = 0;
+    let totalItems = 0;
+    if (db && typeof db === 'object') {
+      const compSnap = await getDocs(collection(db, 'companies'));
+      for (const cDoc of compSnap.docs) {
+        const cData = cDoc.data() || {};
+        if (cData.status === 'deleted') continue;
+        let bytes = new TextEncoder().encode(JSON.stringify(cData)).length;
+        let docCount = 1;
+        let itemCount = 0;
+        const buckets = { bundles: 0, serverBackups: 0, settingsAndOps: 0, other: 0 };
+        for (const sub of ['bundles', 'serverBackups', 'settings', 'operations']) {
+          try {
+            const subSnap = await getDocs(collection(db, 'companies', cDoc.id, sub));
+            subSnap.forEach((d) => {
+              const raw = d.data() || {};
+              const b = new TextEncoder().encode(JSON.stringify(raw)).length;
+              bytes += b;
+              docCount += 1;
+              if (sub === 'bundles') {
+                buckets.bundles += b;
+                if (Array.isArray(raw.list)) itemCount += raw.list.length;
+                else if (Array.isArray(raw.items)) itemCount += raw.items.length;
+              } else if (sub === 'serverBackups') {
+                buckets.serverBackups += b;
+              } else {
+                buckets.settingsAndOps += b;
+              }
+            });
+          } catch {}
+        }
+        const stat = {
+          companyId: cDoc.id,
+          totalBytes: bytes,
+          docCount,
+          itemCount,
+          buckets,
+          topCollections: [],
+          truncated: false,
+          measuredAt
+        };
+        byCompanyId[cDoc.id] = stat;
+        companiesList.push(stat);
+        totalBytes += bytes;
+        totalDocs += docCount;
+        totalItems += itemCount;
+      }
+    }
+    return { ok: true, measuredAt, totalBytes, totalDocs, totalItems, companies: companiesList, byCompanyId };
+  }
 
   // ── 회원사 영구 삭제 (개발/에뮬레이터 환경 안전 삭제 및 로컬 정리) ──
   if (name === 'deleteCompanyPermanently') {

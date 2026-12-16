@@ -1,10 +1,11 @@
 import React, { useState, useMemo } from 'react';
 import { SUPER_ADMIN_SECTIONS } from '../utils/superAdminNavUtils';
+import { formatStorageBytes, computeCompanyStorageSummary } from '../utils/companyStorageUtils';
 import {
   Building2, Users, DollarSign, CheckCircle2, AlertTriangle, ShieldCheck,
   Server, Database, Cpu, Lock, ChevronRight,
   FileText, CalendarPlus, Settings, UserPlus, UserCheck,
-  Calendar as CalendarIcon, Bell, BarChart2, Globe
+  Calendar as CalendarIcon, Bell, BarChart2, Globe, RefreshCw
 } from 'lucide-react';
 
 const SuperAdminDashboard = ({
@@ -16,6 +17,10 @@ const SuperAdminDashboard = ({
   masterSchedules = [],
   pendingCount = 0,
   csHistory = [],
+  companyStorageMap = {},
+  storageLoading = false,
+  storageMeasuredAt = null,
+  onRefreshStorage,
   onNavigateTab,
   onOpenAgencyModal,
   onOpenNoticeModal,
@@ -30,6 +35,10 @@ const SuperAdminDashboard = ({
   });
 
   const isHqSection = activeSection === SUPER_ADMIN_SECTIONS.HQ;
+  const storageSummary = useMemo(
+    () => computeCompanyStorageSummary(companies, companyStorageMap),
+    [companies, companyStorageMap]
+  );
 
   const { activeCompanyCount, inactiveCompanyCount, totalMonthlySales, topCompanies } = useMemo(() => {
     let total = 0;
@@ -258,6 +267,29 @@ const SuperAdminDashboard = ({
               </div>
               <div style={{ fontSize: '0.68rem', color: '#dc2626', fontWeight: 700 }}>비활성 {inactiveCompanyCount}개</div>
             </div>
+
+            <div
+              onClick={() => onNavigateTab && onNavigateTab('agencies')}
+              style={{ backgroundColor: '#ffffff', borderRadius: '14px', padding: '14px', border: '1px solid #e2e8f0', cursor: 'pointer', gridColumn: '1 / -1' }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                  <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#ede9fe', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#7c3aed', flexShrink: 0 }}>
+                    <Database size={18} />
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>전체 회원사 데이터 용량</div>
+                    <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#0f172a' }}>
+                      {storageLoading && !storageMeasuredAt ? '측정 중...' : formatStorageBytes(storageSummary.totalBytes)}
+                    </div>
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right', fontSize: '0.68rem', color: '#7c3aed', fontWeight: 700 }}>
+                  <div>문서 {storageSummary.totalDocs.toLocaleString()}개</div>
+                  <div>데이터 {storageSummary.totalItems.toLocaleString()}건 &gt;</div>
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* Member Company Quick Menus */}
@@ -390,6 +422,90 @@ const SuperAdminDashboard = ({
                   </div>
                 ))}
               </div>
+            </div>
+          </div>
+
+          {/* Member Company Storage Usage Overview */}
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '16px', padding: '16px', border: '1px solid #e2e8f0' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Database size={16} color="#2563eb" />
+                  <h3 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: '#0f172a' }}>회원사별 데이터 용량 현황</h3>
+                </div>
+                <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: '2px' }}>
+                  합계 <strong>{formatStorageBytes(storageSummary.totalBytes)}</strong> · 문서 {storageSummary.totalDocs.toLocaleString()}개 · {storageSummary.totalItems.toLocaleString()}건
+                </div>
+              </div>
+              {onRefreshStorage && (
+                <button
+                  type="button"
+                  onClick={onRefreshStorage}
+                  disabled={storageLoading}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '5px 10px',
+                    borderRadius: '7px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#f8fafc',
+                    color: '#0f172a',
+                    fontSize: '0.71rem',
+                    fontWeight: 700,
+                    cursor: storageLoading ? 'wait' : 'pointer',
+                    opacity: storageLoading ? 0.65 : 1
+                  }}
+                >
+                  <RefreshCw size={12} />
+                  {storageLoading ? '측정중' : '새로고침'}
+                </button>
+              )}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {storageSummary.rows.length === 0 ? (
+                <div style={{ padding: '16px', textAlign: 'center', color: '#94a3b8', fontSize: '0.76rem' }}>
+                  조회할 회원사가 없습니다.
+                </div>
+              ) : storageSummary.rows.map((u) => (
+                <div key={u.companyId} style={{ padding: '10px 12px', borderRadius: '10px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#0f172a' }}>{u.companyName}</span>
+                      <span style={{ fontSize: '0.68rem', color: '#64748b', marginLeft: '6px', fontFamily: 'monospace' }}>{u.companyId}</span>
+                    </div>
+                    {!u.measured ? (
+                      <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>{storageLoading ? '측정 중...' : '미측정'}</span>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+                        <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>{formatStorageBytes(u.totalBytes)}</span>
+                        <span style={{ fontSize: '0.64rem', fontWeight: 700, padding: '1px 6px', borderRadius: '8px', backgroundColor: u.level.bg, color: u.level.color }}>
+                          {u.sharePct}%
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  {u.measured && (
+                    <>
+                      <div style={{ width: '100%', height: '6px', backgroundColor: '#e2e8f0', borderRadius: '999px', overflow: 'hidden', marginBottom: '5px' }}>
+                        <div style={{ width: `${u.barPct}%`, height: '100%', backgroundColor: u.level.barColor, borderRadius: '999px' }} />
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px', fontSize: '0.68rem', color: '#64748b' }}>
+                        <span>문서 {u.docCount.toLocaleString()}개 · 데이터 {u.itemCount.toLocaleString()}건</span>
+                        {u.topCollections.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                            {u.topCollections.slice(0, 2).map((tc) => (
+                              <span key={tc.key} style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '1px 5px', borderRadius: '4px', fontSize: '0.64rem', color: '#475569' }}>
+                                {tc.label} {formatStorageBytes(tc.bytes)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
             </div>
           </div>
         </>
@@ -600,6 +716,90 @@ const SuperAdminDashboard = ({
                   시스템 설정
                 </button>
               </div>
+            </div>
+          </div>
+
+          {/* Member Company Storage Usage Overview */}
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '16px', padding: '16px', border: '1px solid #e2e8f0' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Database size={16} color="#2563eb" />
+                  <h3 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: '#0f172a' }}>회원사별 데이터 용량 현황</h3>
+                </div>
+                <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: '2px' }}>
+                  합계 <strong>{formatStorageBytes(storageSummary.totalBytes)}</strong> · 문서 {storageSummary.totalDocs.toLocaleString()}개 · {storageSummary.totalItems.toLocaleString()}건
+                </div>
+              </div>
+              {onRefreshStorage && (
+                <button
+                  type="button"
+                  onClick={onRefreshStorage}
+                  disabled={storageLoading}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '5px 10px',
+                    borderRadius: '7px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#f8fafc',
+                    color: '#0f172a',
+                    fontSize: '0.71rem',
+                    fontWeight: 700,
+                    cursor: storageLoading ? 'wait' : 'pointer',
+                    opacity: storageLoading ? 0.65 : 1
+                  }}
+                >
+                  <RefreshCw size={12} />
+                  {storageLoading ? '측정중' : '새로고침'}
+                </button>
+              )}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {storageSummary.rows.length === 0 ? (
+                <div style={{ padding: '16px', textAlign: 'center', color: '#94a3b8', fontSize: '0.76rem' }}>
+                  조회할 회원사가 없습니다.
+                </div>
+              ) : storageSummary.rows.map((u) => (
+                <div key={u.companyId} style={{ padding: '10px 12px', borderRadius: '10px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#0f172a' }}>{u.companyName}</span>
+                      <span style={{ fontSize: '0.68rem', color: '#64748b', marginLeft: '6px', fontFamily: 'monospace' }}>{u.companyId}</span>
+                    </div>
+                    {!u.measured ? (
+                      <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>{storageLoading ? '측정 중...' : '미측정'}</span>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+                        <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>{formatStorageBytes(u.totalBytes)}</span>
+                        <span style={{ fontSize: '0.64rem', fontWeight: 700, padding: '1px 6px', borderRadius: '8px', backgroundColor: u.level.bg, color: u.level.color }}>
+                          {u.sharePct}%
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  {u.measured && (
+                    <>
+                      <div style={{ width: '100%', height: '6px', backgroundColor: '#e2e8f0', borderRadius: '999px', overflow: 'hidden', marginBottom: '5px' }}>
+                        <div style={{ width: `${u.barPct}%`, height: '100%', backgroundColor: u.level.barColor, borderRadius: '999px' }} />
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px', fontSize: '0.68rem', color: '#64748b' }}>
+                        <span>문서 {u.docCount.toLocaleString()}개 · 데이터 {u.itemCount.toLocaleString()}건</span>
+                        {u.topCollections.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                            {u.topCollections.slice(0, 2).map((tc) => (
+                              <span key={tc.key} style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '1px 5px', borderRadius: '4px', fontSize: '0.64rem', color: '#475569' }}>
+                                {tc.label} {formatStorageBytes(tc.bytes)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
             </div>
           </div>
         </>

@@ -3,6 +3,7 @@ import {
   aggregateCompanySignupReport,
   parseTimestampToMs
 } from './companySignupReportCore.js';
+import { classifyStorageSubcollection } from '../src/utils/companyStorageUtils.js';
 
 const active = (data) => data?.status === 'active';
 const compoundId = (...parts) => parts.map((p) => String(p).replace(/[^A-Za-z0-9_-]/g, '_')).join('__');
@@ -1090,5 +1091,121 @@ export async function handleUpdateSystemConfig(adminDb, account, decoded, data, 
       useMissRingDevMode: merged.useMissRingDevMode === true,
       updatedAt: nowIso
     }
+  };
+}
+
+async function measureCompanyStorage(companyDoc, measuredAt) {
+  const companyId = companyDoc.id;
+  const rootSerialized = serializeFirestoreValue(companyDoc.data() || {});
+  let totalBytes = Buffer.byteLength(JSON.stringify(rootSerialized), 'utf8');
+  let docCount = 1;
+  let itemCount = 0;
+  let truncated = false;
+
+  const buckets = {
+    bundles: 0,
+    serverBackups: 0,
+    settingsAndOps: 0,
+    other: 0
+  };
+  const detailMap = new Map();
+
+  let subcols = [];
+  if (typeof companyDoc.ref?.listCollections === 'function') {
+    subcols = await companyDoc.ref.listCollections();
+  }
+
+  const snaps = await Promise.all(
+    subcols.map(async (subRef) => ({
+      subName: subRef.id,
+      snap: await subRef.limit(2000).get()
+    }))
+  );
+
+  for (const { subName, snap } of snaps) {
+    if (snap.size >= 2000) truncated = true;
+    for (const docSnap of snap.docs) {
+      const raw = docSnap.data() || {};
+      const serialized = serializeFirestoreValue(raw);
+      const bytes = Buffer.byteLength(JSON.stringify(serialized), 'utf8');
+      totalBytes += bytes;
+      docCount += 1;
+
+      const { bucket, detailKey, label } = classifyStorageSubcollection(subName, docSnap.id);
+      buckets[bucket] = (buckets[bucket] || 0) + bytes;
+      const prev = detailMap.get(detailKey) || { key: detailKey, label, bytes: 0 };
+      prev.bytes += bytes;
+      detailMap.set(detailKey, prev);
+
+      if (subName === 'bundles') {
+        if (Array.isArray(raw.list)) {
+          itemCount += raw.list.length;
+        } else if (Array.isArray(raw.items)) {
+          itemCount += raw.items.length;
+        }
+      }
+    }
+  }
+
+  const topCollections = Array.from(detailMap.values())
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, 5);
+
+  return {
+    companyId,
+    totalBytes,
+    docCount,
+    itemCount,
+    buckets,
+    topCollections,
+    truncated,
+    measuredAt
+  };
+}
+
+export async function handleGetPlatformCompaniesStorage(adminDb, account, decoded, data, deps) {
+  await requirePlatformOpsOrSuperAdminContext(adminDb, account, decoded, deps);
+  const requestedIds = Array.isArray(data?.companyIds) && data.companyIds.length > 0
+    ? new Set(data.companyIds.map((v) => String(v || '').trim()).filter(Boolean))
+    : null;
+
+  const companiesSnap = await adminDb.collection('companies').get();
+  const targetDocs = companiesSnap.docs.filter((d) => {
+    const raw = d.data() || {};
+    if (raw.status === 'deleted') return false;
+    if (requestedIds && !requestedIds.has(d.id)) return false;
+    return true;
+  });
+
+  const measuredAt = new Date().toISOString();
+  const results = [];
+  const CONCURRENCY = 4;
+  for (let i = 0; i < targetDocs.length; i += CONCURRENCY) {
+    const batch = targetDocs.slice(i, i + CONCURRENCY);
+    const batchResults = await Promise.all(
+      batch.map((cDoc) => measureCompanyStorage(cDoc, measuredAt))
+    );
+    results.push(...batchResults);
+  }
+
+  const byCompanyId = {};
+  let totalBytes = 0;
+  let totalDocs = 0;
+  let totalItems = 0;
+  for (const row of results) {
+    byCompanyId[row.companyId] = row;
+    totalBytes += row.totalBytes;
+    totalDocs += row.docCount;
+    totalItems += row.itemCount;
+  }
+
+  return {
+    ok: true,
+    measuredAt,
+    totalBytes,
+    totalDocs,
+    totalItems,
+    companies: results,
+    byCompanyId
   };
 }

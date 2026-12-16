@@ -4,6 +4,7 @@ import { auth, db } from '../firebase';
 import { callAuth, linkGoogleAccount, cleanLocalCompanyData } from '../auth/client';
 import { normalizePlatformCompaniesList } from '../utils/platformCompanyUtils';
 import { SUPER_ADMIN_SECTIONS, getNextNavigationState, getSectionSwitchState } from '../utils/superAdminNavUtils';
+import { formatStorageBytes, computeCompanyStorageSummary } from '../utils/companyStorageUtils';
 import MembershipAdmin from '../auth/MembershipAdmin';
 import { collection, onSnapshot, doc, updateDoc, setDoc, deleteDoc, getDocs, query, where, writeBatch, getDoc, orderBy } from 'firebase/firestore';
 import { 
@@ -11,7 +12,7 @@ import {
   MessageSquare, Bell, LayoutDashboard, Users, Clock, AlertCircle, ExternalLink,
   ChevronRight, Save, Phone, Send, ChevronDown, ChevronLeft, Filter, BookOpen, Settings,
   Globe, Menu, Maximize, Server, BarChart2, PieChart, CalendarPlus, FileText, CheckCircle2,
-  DollarSign, UploadCloud, UserPlus, UserCheck, ChevronUp, Database, ArrowRight
+  DollarSign, UploadCloud, UserPlus, UserCheck, ChevronUp, Database, ArrowRight, RefreshCw
 } from 'lucide-react';
 import SuperAdminDashboard from './SuperAdminDashboard';
 import DelegatedStaffInvite from './DelegatedStaffInvite';
@@ -29,6 +30,12 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
   const [expandedMenus, setExpandedMenus] = useState({ reports: true, agencies: false });
   const [companies, setCompanies] = useState([]);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
+  const [companyStorageMap, setCompanyStorageMap] = useState({});
+  const [storageLoading, setStorageLoading] = useState(false);
+  const [storageMeasuredAt, setStorageMeasuredAt] = useState(null);
+  const [storageError, setStorageError] = useState('');
+  const [agencySortMode, setAgencySortMode] = useState('default');
+  const [expandedStorageCompanyId, setExpandedStorageCompanyId] = useState(null);
 
   const loadPlatformCompanies = useCallback(async () => {
     try {
@@ -66,12 +73,43 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
     }
   };
 
+  const loadPlatformCompaniesStorage = useCallback(async () => {
+    setStorageLoading(true);
+    setStorageError('');
+    try {
+      const res = await callAuth('getPlatformCompaniesStorage', {});
+      if (res?.byCompanyId && typeof res.byCompanyId === 'object') {
+        setCompanyStorageMap(res.byCompanyId);
+        setStorageMeasuredAt(res.measuredAt || new Date().toISOString());
+      } else if (Array.isArray(res?.companies)) {
+        const mapped = {};
+        for (const item of res.companies) {
+          if (item?.companyId) mapped[item.companyId] = item;
+        }
+        setCompanyStorageMap(mapped);
+        setStorageMeasuredAt(res.measuredAt || new Date().toISOString());
+      }
+    } catch (err) {
+      console.warn('[SuperAdmin Mobile] getPlatformCompaniesStorage warning:', err?.message || err);
+      setStorageError(err?.message || '데이터 용량 조회 중 오류가 발생했습니다.');
+    } finally {
+      setStorageLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     fetchPendingCount();
     loadPlatformCompanies();
+    loadPlatformCompaniesStorage();
     const timer = setInterval(fetchPendingCount, 15000);
     return () => clearInterval(timer);
-  }, [loadPlatformCompanies]);
+  }, [loadPlatformCompanies, loadPlatformCompaniesStorage]);
+
+  useEffect(() => {
+    if (activeTab === 'agencies') {
+      loadPlatformCompaniesStorage();
+    }
+  }, [activeTab, loadPlatformCompaniesStorage]);
   const [csHistory, setCsHistory] = useState([]);
   const [notices, setNotices] = useState([]);
   const [masterSchedules, setMasterSchedules] = useState([]);
@@ -1956,6 +1994,10 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
               masterSchedules={masterSchedules}
               pendingCount={pendingApprovalsCount}
               csHistory={csHistory}
+              companyStorageMap={companyStorageMap}
+              storageLoading={storageLoading}
+              storageMeasuredAt={storageMeasuredAt}
+              onRefreshStorage={loadPlatformCompaniesStorage}
               onNavigateTab={handleSelectNav}
               onOpenAgencyModal={() => { 
                 setAgencyForm({ id: '', name: '', ceo: '', email: '', password: '', expiryDate: '', status: 'active', managerContact: '', category: '' }); 
@@ -2114,134 +2156,268 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
               </div>
             </div>
           )}
-          {activeTab === 'agencies' && (
-            <div style={{ backgroundColor: 'white', borderRadius: '16px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                <thead>
-                  <tr style={{ textAlign: 'left', backgroundColor: '#f8fafc', borderBottom: '2px solid #f1f5f9' }}>
-                    <th style={{ padding: '20px' }}>회원사 정보</th>
-                    <th style={{ padding: '20px' }}>만료일</th>
-                    <th style={{ padding: '20px' }}>운영 상태</th>
-                    <th style={{ padding: '20px', textAlign: 'center' }}>액션</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {companies.filter(c => 
-                    (categoryFilter === '' || c.category === categoryFilter) &&
-                    ((c.name || '').toLowerCase().includes(search.toLowerCase()) || 
-                     (c.id || '').toLowerCase().includes(search.toLowerCase()) ||
-                     (c.ceo || '').toLowerCase().includes(search.toLowerCase()))
-                  ).map(c => {
-                    const expiring = isExpiringSoon(c.expiryDate);
-                    return (
-                      <tr key={c.id} style={{ borderBottom: '1px solid #f1f5f9', backgroundColor: expiring ? '#fff1f2' : 'transparent' }}>
-                        <td style={{ padding: '16px 20px' }}>
-                          <div style={{ fontWeight: 700, color: '#1e293b' }}>
-                            {c.name}
-                            {c.category && <span style={{ fontSize: '0.7rem', backgroundColor: '#e2e8f0', color: '#475569', padding: '2px 6px', borderRadius: '4px', marginLeft: '6px' }}>{c.category}</span>}
-                          </div>
-                          <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{c.id} | {c.ceo} | {c.email}</div>
-                          {c.managerContact && <div style={{ fontSize: '0.75rem', color: '#3b82f6', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}><Phone size={10} /> {c.managerContact}</div>}
-                        </td>
-                        <td style={{ padding: '16px 20px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                            <Calendar size={14} color={expiring ? '#e11d48' : '#64748b'} />
-                            <DateNavButton direction="prev" onClick={() => handleUpdateExpiryDate(c.id, addDays(c.expiryDate || new Date().toISOString().split('T')[0], -1))} size={11} style={{ width: '18px', height: '18px' }} />
-                            <input 
-                              type="date" 
-                              value={c.expiryDate || ''} 
-                              onChange={(e) => handleUpdateExpiryDate(c.id, e.target.value)}
-                              style={{ 
-                                padding: '4px 8px', borderRadius: '6px', border: '1px solid #e2e8f0',
-                                fontSize: '0.85rem', color: expiring ? '#e11d48' : '#1e293b',
-                                fontWeight: expiring ? 700 : 400,
-                                backgroundColor: expiring ? '#fff1f2' : 'transparent',
-                                outline: 'none'
-                              }}
-                            />
-                            <DateNavButton direction="next" onClick={() => handleUpdateExpiryDate(c.id, addDays(c.expiryDate || new Date().toISOString().split('T')[0], 1))} size={11} style={{ width: '18px', height: '18px' }} />
-                            {expiring && <button 
-                              onClick={() => { setCsForm({ ...csForm, companyId: c.id, companyName: c.name, type: '연장상담', content: '라이선스 만료 예정 안내' }); setIsCsModalOpen(true); }}
-                              style={{ padding: '2px 8px', fontSize: '0.7rem', backgroundColor: '#e11d48', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
-                            >CS 등록</button>}
-                          </div>
-                        </td>
-                        <td style={{ padding: '16px 20px' }}>
-                          <select 
-                            value={c.status || 'active'} 
-                            onChange={(e) => handleUpdateStatus(c.id, e.target.value)}
-                            style={{ 
-                              padding: '4px 10px', borderRadius: '20px', fontSize: '0.75rem', fontWeight: 700,
-                              backgroundColor: c.status === 'active' ? '#dcfce7' : c.status === 'suspended' ? '#fee2e2' : '#f1f5f9',
-                              color: c.status === 'active' ? '#166534' : c.status === 'suspended' ? '#991b1b' : '#475569',
-                              border: 'none', cursor: 'pointer', outline: 'none'
-                            }}
-                          >
-                            <option value="active">정상 운영</option>
-                            <option value="suspended">운영 정지</option>
-                            <option value="expired">기간 만료</option>
-                          </select>
-                        </td>
-                        <td style={{ padding: '16px 20px', textAlign: 'center' }}>
-                          <div style={{ display: 'flex', justifyContent: 'center', gap: '8px' }}>
-                            <button 
-                              onClick={() => onEnterCompany(c.id)}
-                              style={{ padding: '6px 12px', border: '1px solid #e2e8f0', backgroundColor: 'white', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', cursor: 'pointer' }}
-                              title="사용자 뷰 접속"
-                            >
-                              <ExternalLink size={14} color="#3b82f6" /> 사용자 뷰
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDelegatedInviteCompany(c)}
-                              title="회원사 직원 초대"
-                              style={{
-                                padding: '6px 12px',
-                                border: '1px solid #bfdbfe',
-                                color: '#1d4ed8',
-                                backgroundColor: '#eff6ff',
-                                borderRadius: '8px',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '5px',
-                                fontSize: '0.8rem',
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                                whiteSpace: 'nowrap'
-                              }}
-                            >
-                              <UserPlus size={14} color="#2563eb" /> 직원 초대
-                            </button>
-                            <button 
-                              onClick={() => { 
-                                setAgencyForm(c); 
-                                setOriginalAgencyId(c.id);
-                                setIsAgencyModalOpen(true); 
-                              }}
-                              style={{ padding: '6px 12px', border: '1px solid #e2e8f0', backgroundColor: 'white', borderRadius: '8px', cursor: 'pointer' }}
-                              title="정보 수정"
-                            >
-                              <Edit2 size={14} color="#64748b" />
-                            </button>
-                            <button 
-                              onClick={() => {
-                                setDeleteConfirmIdInput('');
-                                setDeletingAgency({ id: c.id, name: c.name });
-                              }}
-                              style={{ padding: '6px 12px', border: '1px solid #fee2e2', backgroundColor: 'white', borderRadius: '8px', cursor: 'pointer' }}
-                              title="회원사 삭제"
-                            >
-                              <Trash2 size={14} color="#ef4444" />
-                            </button>
-                          </div>
-                        </td>
+          {activeTab === 'agencies' && (() => {
+            const storageSummary = computeCompanyStorageSummary(companies, companyStorageMap);
+            const rowStorageById = new Map(storageSummary.rows.map((r) => [r.companyId, r]));
+            const filteredCompanies = companies.filter(c =>
+              (categoryFilter === '' || c.category === categoryFilter) &&
+              ((c.name || '').toLowerCase().includes(search.toLowerCase()) ||
+               (c.id || '').toLowerCase().includes(search.toLowerCase()) ||
+               (c.ceo || '').toLowerCase().includes(search.toLowerCase()))
+            );
+            const visibleCompanies = agencySortMode === 'storage_desc'
+              ? [...filteredCompanies].sort((a, b) => (rowStorageById.get(b.id)?.totalBytes || 0) - (rowStorageById.get(a.id)?.totalBytes || 0))
+              : filteredCompanies;
+
+            return (
+              <div style={{ backgroundColor: 'white', borderRadius: '16px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', overflow: 'hidden' }}>
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '10px',
+                  padding: '12px 16px',
+                  backgroundColor: '#f8fafc',
+                  borderBottom: '1px solid #e2e8f0'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ width: '30px', height: '30px', borderRadius: '8px', backgroundColor: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <Database size={15} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>
+                        전체 데이터 용량: <span style={{ color: '#2563eb' }}>{storageLoading && !storageMeasuredAt ? '측정 중...' : formatStorageBytes(storageSummary.totalBytes)}</span>
+                      </div>
+                      <div style={{ fontSize: '0.68rem', color: '#64748b' }}>
+                        문서 {storageSummary.totalDocs.toLocaleString()}개 · 데이터 {storageSummary.totalItems.toLocaleString()}건
+                        {storageError ? ` · (${storageError})` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setAgencySortMode(prev => prev === 'storage_desc' ? 'default' : 'storage_desc')}
+                      style={{
+                        padding: '5px 9px',
+                        borderRadius: '7px',
+                        border: agencySortMode === 'storage_desc' ? '1px solid #2563eb' : '1px solid #cbd5e1',
+                        backgroundColor: agencySortMode === 'storage_desc' ? '#eff6ff' : '#ffffff',
+                        color: agencySortMode === 'storage_desc' ? '#1d4ed8' : '#475569',
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {agencySortMode === 'storage_desc' ? '용량순' : '용량 큰 순'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={loadPlatformCompaniesStorage}
+                      disabled={storageLoading}
+                      style={{
+                        padding: '5px 9px',
+                        borderRadius: '7px',
+                        border: '1px solid #cbd5e1',
+                        backgroundColor: '#ffffff',
+                        color: '#0f172a',
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        cursor: storageLoading ? 'wait' : 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        opacity: storageLoading ? 0.65 : 1
+                      }}
+                    >
+                      <RefreshCw size={12} />
+                      {storageLoading ? '측정중' : '새로고침'}
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                    <thead>
+                      <tr style={{ textAlign: 'left', backgroundColor: '#f8fafc', borderBottom: '2px solid #f1f5f9' }}>
+                        <th style={{ padding: '14px 16px' }}>회원사 정보</th>
+                        <th style={{ padding: '14px 14px', minWidth: '175px' }}>데이터 용량</th>
+                        <th style={{ padding: '14px 16px' }}>만료일</th>
+                        <th style={{ padding: '14px 16px' }}>운영 상태</th>
+                        <th style={{ padding: '14px 16px', textAlign: 'center' }}>액션</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+                    </thead>
+                    <tbody>
+                      {visibleCompanies.map(c => {
+                        const expiring = isExpiringSoon(c.expiryDate);
+                        const st = rowStorageById.get(c.id);
+                        const isExpanded = expandedStorageCompanyId === c.id;
+                        return (
+                          <React.Fragment key={c.id}>
+                            <tr style={{ borderBottom: '1px solid #f1f5f9', backgroundColor: expiring ? '#fff1f2' : 'transparent' }}>
+                              <td style={{ padding: '14px 16px' }}>
+                                <div style={{ fontWeight: 700, color: '#1e293b' }}>
+                                  {c.name}
+                                  {c.category && <span style={{ fontSize: '0.7rem', backgroundColor: '#e2e8f0', color: '#475569', padding: '2px 6px', borderRadius: '4px', marginLeft: '6px' }}>{c.category}</span>}
+                                </div>
+                                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{c.id} | {c.ceo} | {c.email}</div>
+                                {c.managerContact && <div style={{ fontSize: '0.75rem', color: '#3b82f6', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}><Phone size={10} /> {c.managerContact}</div>}
+                              </td>
+                              <td style={{ padding: '12px 14px' }}>
+                                {!st || !st.measured ? (
+                                  <span style={{ fontSize: '0.74rem', color: '#94a3b8' }}>
+                                    {storageLoading ? '측정 중...' : '미측정'}
+                                  </span>
+                                ) : (
+                                  <div
+                                    onClick={() => setExpandedStorageCompanyId(isExpanded ? null : c.id)}
+                                    style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '4px' }}
+                                  >
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                                      <span style={{ fontSize: '0.84rem', fontWeight: 800, color: '#0f172a' }}>
+                                        {formatStorageBytes(st.totalBytes)}
+                                      </span>
+                                      <span style={{
+                                        fontSize: '0.64rem',
+                                        fontWeight: 700,
+                                        padding: '1px 5px',
+                                        borderRadius: '8px',
+                                        backgroundColor: st.level.bg,
+                                        color: st.level.color
+                                      }}>
+                                        {st.sharePct}%
+                                      </span>
+                                    </div>
+                                    <div style={{ width: '100%', height: '5px', backgroundColor: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}>
+                                      <div style={{ width: `${st.barPct}%`, height: '100%', backgroundColor: st.level.barColor, borderRadius: '999px' }} />
+                                    </div>
+                                    <div style={{ fontSize: '0.67rem', color: '#64748b', display: 'flex', justifyContent: 'space-between' }}>
+                                      <span>문서 {st.docCount.toLocaleString()} · {st.itemCount.toLocaleString()}건</span>
+                                      <span style={{ color: '#2563eb', fontWeight: 600 }}>{isExpanded ? '접기' : '상세'}</span>
+                                    </div>
+                                  </div>
+                                )}
+                              </td>
+                              <td style={{ padding: '14px 16px' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                  <Calendar size={14} color={expiring ? '#e11d48' : '#64748b'} />
+                                  <DateNavButton direction="prev" onClick={() => handleUpdateExpiryDate(c.id, addDays(c.expiryDate || new Date().toISOString().split('T')[0], -1))} size={11} style={{ width: '18px', height: '18px' }} />
+                                  <input 
+                                    type="date" 
+                                    value={c.expiryDate || ''} 
+                                    onChange={(e) => handleUpdateExpiryDate(c.id, e.target.value)}
+                                    style={{ 
+                                      padding: '4px 8px', borderRadius: '6px', border: '1px solid #e2e8f0',
+                                      fontSize: '0.85rem', color: expiring ? '#e11d48' : '#1e293b',
+                                      fontWeight: expiring ? 700 : 400,
+                                      backgroundColor: expiring ? '#fff1f2' : 'transparent',
+                                      outline: 'none'
+                                    }}
+                                  />
+                                  <DateNavButton direction="next" onClick={() => handleUpdateExpiryDate(c.id, addDays(c.expiryDate || new Date().toISOString().split('T')[0], 1))} size={11} style={{ width: '18px', height: '18px' }} />
+                                  {expiring && <button 
+                                    onClick={() => { setCsForm({ ...csForm, companyId: c.id, companyName: c.name, type: '연장상담', content: '라이선스 만료 예정 안내' }); setIsCsModalOpen(true); }}
+                                    style={{ padding: '2px 8px', fontSize: '0.7rem', backgroundColor: '#e11d48', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+                                  >CS 등록</button>}
+                                </div>
+                              </td>
+                              <td style={{ padding: '14px 16px' }}>
+                                <select 
+                                  value={c.status || 'active'} 
+                                  onChange={(e) => handleUpdateStatus(c.id, e.target.value)}
+                                  style={{ 
+                                    padding: '4px 10px', borderRadius: '20px', fontSize: '0.75rem', fontWeight: 700,
+                                    backgroundColor: c.status === 'active' ? '#dcfce7' : c.status === 'suspended' ? '#fee2e2' : '#f1f5f9',
+                                    color: c.status === 'active' ? '#166534' : c.status === 'suspended' ? '#991b1b' : '#475569',
+                                    border: 'none', cursor: 'pointer', outline: 'none'
+                                  }}
+                                >
+                                  <option value="active">정상 운영</option>
+                                  <option value="suspended">운영 정지</option>
+                                  <option value="expired">기간 만료</option>
+                                </select>
+                              </td>
+                              <td style={{ padding: '14px 16px', textAlign: 'center' }}>
+                                <div style={{ display: 'flex', justifyContent: 'center', gap: '8px' }}>
+                                  <button 
+                                    onClick={() => onEnterCompany(c.id)}
+                                    style={{ padding: '6px 12px', border: '1px solid #e2e8f0', backgroundColor: 'white', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                                    title="사용자 뷰 접속"
+                                  >
+                                    <ExternalLink size={14} color="#3b82f6" /> 사용자 뷰
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDelegatedInviteCompany(c)}
+                                    title="회원사 직원 초대"
+                                    style={{
+                                      padding: '6px 12px',
+                                      border: '1px solid #bfdbfe',
+                                      color: '#1d4ed8',
+                                      backgroundColor: '#eff6ff',
+                                      borderRadius: '8px',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '5px',
+                                      fontSize: '0.8rem',
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      whiteSpace: 'nowrap'
+                                    }}
+                                  >
+                                    <UserPlus size={14} color="#2563eb" /> 직원 초대
+                                  </button>
+                                  <button 
+                                    onClick={() => { 
+                                      setAgencyForm(c); 
+                                      setOriginalAgencyId(c.id);
+                                      setIsAgencyModalOpen(true); 
+                                    }}
+                                    style={{ padding: '6px 12px', border: '1px solid #e2e8f0', backgroundColor: 'white', borderRadius: '8px', cursor: 'pointer' }}
+                                    title="정보 수정"
+                                  >
+                                    <Edit2 size={14} color="#64748b" />
+                                  </button>
+                                  <button 
+                                    onClick={() => {
+                                      setDeleteConfirmIdInput('');
+                                      setDeletingAgency({ id: c.id, name: c.name });
+                                    }}
+                                    style={{ padding: '6px 12px', border: '1px solid #fee2e2', backgroundColor: 'white', borderRadius: '8px', cursor: 'pointer' }}
+                                    title="회원사 삭제"
+                                  >
+                                    <Trash2 size={14} color="#ef4444" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                            {isExpanded && st?.measured && (
+                              <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                <td colSpan="5" style={{ padding: '10px 16px' }}>
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px', fontSize: '0.74rem', color: '#334155' }}>
+                                    <strong>구성:</strong>
+                                    <span>업무 <b>{formatStorageBytes(st.buckets.bundles)}</b></span>
+                                    <span>백업 <b>{formatStorageBytes(st.buckets.serverBackups)}</b></span>
+                                    <span>재고·설정 <b>{formatStorageBytes(st.buckets.settingsAndOps)}</b></span>
+                                    {st.topCollections.map((tc) => (
+                                      <span key={tc.key} style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '1px 6px', borderRadius: '999px', fontSize: '0.68rem' }}>
+                                        {tc.label} {formatStorageBytes(tc.bytes)}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
 
           {activeTab === 'schedules' && (
             <div ref={containerRef} style={{ display: 'flex', width: '100%', height: 'calc(100vh - 220px)', overflow: 'hidden', userSelect: isResizing ? 'none' : 'auto' }}>
