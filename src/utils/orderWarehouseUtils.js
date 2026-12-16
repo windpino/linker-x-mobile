@@ -4,6 +4,8 @@
  * own-warehouse direct sales work identically across Desktop and Mobile.
  */
 
+import { getProductWarehouseInitialStock } from './productStockUtils.js';
+
 export function getMainWarehouseName(warehouses = []) {
   const list = Array.isArray(warehouses) ? warehouses : [];
   const mainObj = list.find(w => w && typeof w === 'object' && w.isMain);
@@ -263,4 +265,59 @@ export function getWarehouseSelectOptions({ warehouses = [], ownWarehouse = '', 
   if (normCurrent) pushOption(normCurrent);
 
   return options;
+}
+
+export function resolveActiveSummaryWarehouse({
+  selectedStaff = '',
+  currentUser = null,
+  staffList = [],
+  warehouses = [],
+  vehicles = []
+} = {}) {
+  const trimmedStaff = String(selectedStaff || '').trim();
+  const staffs = Array.isArray(staffList) ? staffList : [];
+  if (trimmedStaff && trimmedStaff !== 'all') {
+    const matchedStaff = staffs.find(s => String(s?.name || '').trim() === trimmedStaff);
+    return resolveUserOwnWarehouse({
+      currentUser: matchedStaff || { name: trimmedStaff },
+      staffList: staffs,
+      warehouses,
+      vehicles
+    });
+  }
+  return resolveUserOwnWarehouse({ currentUser, staffList: staffs, warehouses, vehicles });
+}
+
+export function getProductWarehouseCurrentStock({
+  productName,
+  warehouseName,
+  products = [],
+  inventory = {},
+  warehouses = []
+} = {}) {
+  const targetName = String(productName || '').trim();
+  const rawWh = String(warehouseName || '').trim();
+  if (!targetName) return 0;
+
+  const list = Array.isArray(products) ? products : [];
+  const whs = Array.isArray(warehouses) ? warehouses : [];
+  const inv = (inventory && typeof inventory === 'object') ? inventory : {};
+  const prod = list.find(p => p && (p.name === targetName || p.abbreviation === targetName));
+  const canonicalName = prod?.name || targetName;
+  const targetWh = rawWh || getMainWarehouseName(whs);
+
+  const initial = prod ? getProductWarehouseInitialStock(prod, targetWh, whs) : 0;
+
+  let moveVal = 0;
+  const whInv = inv[targetWh];
+  if (whInv && (whInv[canonicalName] !== undefined || whInv[targetName] !== undefined)) {
+    moveVal = Number(whInv[canonicalName] ?? whInv[targetName] ?? 0) || 0;
+  } else if (isMainWarehouseName(targetWh, whs)) {
+    const legacyWh = inv['본사창고'];
+    if (legacyWh && (legacyWh[canonicalName] !== undefined || legacyWh[targetName] !== undefined)) {
+      moveVal = Number(legacyWh[canonicalName] ?? legacyWh[targetName] ?? 0) || 0;
+    }
+  }
+
+  return initial + moveVal;
 }

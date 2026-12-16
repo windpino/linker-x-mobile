@@ -7,6 +7,8 @@ import {
   getMainWarehouseName,
   isMainWarehouseName,
   resolveUserOwnWarehouse,
+  resolveActiveSummaryWarehouse,
+  getProductWarehouseCurrentStock,
   resolveOrderTargetWarehouse,
   resolveOrderOutWarehouse,
   resolveOrderItemOutWarehouse,
@@ -52,11 +54,14 @@ const OrderList = ({
   }, [currentUser, staffList, warehouses]);
 
   const getProductStockInWarehouse = React.useCallback((productName, whName) => {
-    const prod = products.find(p => p.name === productName || p.abbreviation === productName);
-    const base = inventory[whName]?.[productName] || 0;
-    const initial = (prod?.warehouse === whName || (!prod?.warehouse && whName === '본사창고')) ? (Number(prod?.initialStock) || 0) : 0;
-    return initial + base;
-  }, [inventory, products]);
+    return getProductWarehouseCurrentStock({
+      productName,
+      warehouseName: whName,
+      products,
+      inventory,
+      warehouses
+    });
+  }, [inventory, products, warehouses]);
 
   const getWarehousesForProduct = React.useCallback((productName) => {
     const prod = products.find(p => p.name === productName || p.abbreviation === productName);
@@ -108,6 +113,15 @@ const OrderList = ({
     if (currentUser?.name) return currentUser.name;
     return 'all';
   });
+
+  const activeCurrentWarehouse = React.useMemo(() => {
+    return resolveActiveSummaryWarehouse({
+      selectedStaff,
+      currentUser,
+      staffList,
+      warehouses
+    });
+  }, [selectedStaff, currentUser, staffList, warehouses]);
 
   React.useEffect(() => {
     if (initialSelectedStaff) {
@@ -1218,25 +1232,63 @@ const OrderList = ({
               border: isMobileView ? '1px solid #e2e8f0' : 'none',
               overflow: isMobileView ? 'hidden' : undefined
             }}>
-              <div style={{ fontSize: '0.9rem', fontWeight: 800, marginBottom: isMobileView ? '8px' : '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ color: isMobileView ? '#1e293b' : '#fff' }}>카테고리별 품목 합계</span>
-                  {loggedInWarehouse && (
+              <div style={{ fontSize: '0.9rem', fontWeight: 800, marginBottom: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                  <span style={{ color: isMobileView ? '#1e293b' : '#fff', whiteSpace: 'nowrap' }}>카테고리별 품목 합계</span>
+                  {activeCurrentWarehouse && (
                     <span style={{
-                      fontSize: '0.7rem',
+                      fontSize: '0.68rem',
                       fontWeight: 700,
                       padding: '2px 6px',
                       borderRadius: '4px',
                       backgroundColor: isMobileView ? '#eff6ff' : 'rgba(255,255,255,0.2)',
-                      color: isMobileView ? '#2563eb' : '#fff'
+                      color: isMobileView ? '#2563eb' : '#fff',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap'
                     }}>
-                      🚛 {loggedInWarehouse}
+                      🚛 {activeCurrentWarehouse}
                     </span>
                   )}
                 </div>
-                <span style={{ fontWeight: 600, fontSize: '0.75rem', color: isMobileView ? '#64748b' : 'rgba(255,255,255,0.8)' }}>{dateStr}</span>
+                <span style={{ fontWeight: 600, fontSize: '0.75rem', color: isMobileView ? '#64748b' : 'rgba(255,255,255,0.8)', flexShrink: 0 }}>{dateStr}</span>
               </div>
-              {hasTotals ? (
+              {hasTotals && (
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  padding: '4px 10px',
+                  marginBottom: '8px',
+                  borderRadius: '8px',
+                  backgroundColor: isMobileView ? '#f1f5f9' : 'rgba(15, 23, 42, 0.25)',
+                  border: isMobileView ? '1px solid #e2e8f0' : '1px solid rgba(255,255,255,0.12)',
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  flexShrink: 0
+                }}>
+                  <span style={{ color: isMobileView ? '#475569' : '#cbd5e1' }}>품목명</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ minWidth: '48px', textAlign: 'center', color: isMobileView ? '#0369a1' : '#7dd3fc' }}>현재재고</span>
+                    <span style={{ minWidth: '44px', textAlign: 'center', color: isMobileView ? '#184686' : '#fde68a' }}>상차합계</span>
+                  </div>
+                </div>
+              )}
+              {hasTotals ? (() => {
+                const uniqueStockSeen = new Set();
+                let grandStockSum = 0;
+                let grandOrderSum = 0;
+                Object.values(categoryTotals).forEach((catItems) => {
+                  Object.entries(catItems).forEach(([pName, d]) => {
+                    grandOrderSum += (d.totalQty || 0);
+                    if (!uniqueStockSeen.has(pName)) {
+                      uniqueStockSeen.add(pName);
+                      grandStockSum += getProductStockInWarehouse(pName, activeCurrentWarehouse);
+                    }
+                  });
+                });
+
+                return (
                 <div style={{ 
                   display: 'flex', 
                   flexDirection: 'column', 
@@ -1256,6 +1308,7 @@ const OrderList = ({
                     const catStyle = getCategoryBadgeStyle(category);
                     const categoryTotalQty = Object.values(items).reduce((acc, curr) => acc + (curr.totalQty || 0), 0);
                     const categoryLoadedQty = Object.values(items).reduce((acc, curr) => acc + (curr.loadedQty || 0), 0);
+                    const categoryStockSum = Object.keys(items).reduce((acc, pName) => acc + getProductStockInWarehouse(pName, activeCurrentWarehouse), 0);
                     const isCatAllLoaded = categoryLoadedQty >= categoryTotalQty && categoryTotalQty > 0;
 
                     return (
@@ -1274,9 +1327,10 @@ const OrderList = ({
                           borderBottom: '1px solid var(--lx-m-line)',
                           display: 'flex',
                           justifyContent: 'space-between',
-                          alignItems: 'center'
+                          alignItems: 'center',
+                          gap: '6px'
                         }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
                             <span style={{
                               fontSize: '0.74rem',
                               padding: '2px 8px',
@@ -1284,17 +1338,33 @@ const OrderList = ({
                               backgroundColor: isCatAllLoaded ? '#d9f0e7' : '#d9eaff',
                               border: isCatAllLoaded ? '1px solid #bbded3' : '1px solid #bed9fb',
                               color: isCatAllLoaded ? '#145e4b' : '#184686',
-                              fontWeight: 800
+                              fontWeight: 800,
+                              whiteSpace: 'nowrap'
                             }}>
                               {category}
                             </span>
-                            <span style={{ fontSize: '0.74rem', color: 'var(--lx-m-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>
-                              ({Object.keys(items).length}개 품목)
+                            <span style={{ fontSize: '0.72rem', color: 'var(--lx-m-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                              ({Object.keys(items).length}종)
                             </span>
                           </div>
-                          <span style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--lx-m-ink)', whiteSpace: 'nowrap' }}>
-                            총 {categoryTotalQty.toLocaleString()}개
-                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                            <span style={{
+                              fontSize: '0.72rem',
+                              fontWeight: 800,
+                              color: '#0369a1',
+                              backgroundColor: '#e0f2fe',
+                              border: '1px solid #bae6fd',
+                              padding: '1px 6px',
+                              borderRadius: '5px',
+                              whiteSpace: 'nowrap',
+                              fontVariantNumeric: 'tabular-nums'
+                            }}>
+                              재고 {categoryStockSum.toLocaleString()}
+                            </span>
+                            <span style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--lx-m-ink)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                              합 {categoryTotalQty.toLocaleString()}
+                            </span>
+                          </div>
                         </div>
 
                         {/* 품목 리스트 (클릭 시 전체 상차) */}
@@ -1302,6 +1372,10 @@ const OrderList = ({
                           {Object.entries(items).map(([name, data], idx) => {
                             const isAllLoaded = data.loadedQty >= data.totalQty && data.totalQty > 0;
                             const isPartiallyLoaded = data.loadedQty > 0 && data.loadedQty < data.totalQty;
+                            const currentStock = getProductStockInWarehouse(name, activeCurrentWarehouse);
+                            const stockColor = currentStock <= 0 ? '#dc2626' : (currentStock < data.totalQty ? '#d97706' : '#0369a1');
+                            const stockBg = currentStock <= 0 ? '#fef2f2' : (currentStock < data.totalQty ? '#fffbeb' : '#e0f2fe');
+                            const stockBorder = currentStock <= 0 ? '#fecaca' : (currentStock < data.totalQty ? '#fde68a' : '#bae6fd');
 
                             return (
                               <div
@@ -1317,7 +1391,7 @@ const OrderList = ({
                                   cursor: 'pointer',
                                   transition: 'background-color 0.18s ease'
                                 }}
-                                title={`${name} 클릭 시 해당 품목 전체 ${isAllLoaded ? '상차 취소' : '상차'}`}
+                                title={`${name} | 현재창고(${activeCurrentWarehouse}) 재고: ${currentStock.toLocaleString()}개 | 상차: ${data.totalQty.toLocaleString()}개`}
                               >
                                 {/* 1) 번호 */}
                                 <span style={{ width: '20px', fontSize: '0.84rem', fontWeight: 800, color: 'var(--lx-m-muted)', textAlign: 'center', flexShrink: 0 }}>
@@ -1367,7 +1441,7 @@ const OrderList = ({
                                   <span className="mobile-work-long-label" style={{
                                     fontWeight: 800,
                                     color: isAllLoaded ? 'var(--lx-m-muted)' : 'var(--lx-m-ink)',
-                                    fontSize: '1.02rem',
+                                    fontSize: '0.96rem',
                                     lineHeight: 1.3,
                                     textDecoration: isAllLoaded ? 'line-through' : 'none'
                                   }}>
@@ -1375,27 +1449,53 @@ const OrderList = ({
                                   </span>
                                 </div>
 
-                                {/* 4) 수량 박스 */}
-                                <div style={{
-                                  minWidth: '40px',
-                                  height: '28px',
-                                  padding: '0 8px',
-                                  borderRadius: '7px',
-                                  backgroundColor: isAllLoaded ? '#d9f0e7' : 'var(--lx-m-blue-soft)',
-                                  border: isAllLoaded ? '1px solid #bbded3' : '1px solid var(--lx-m-line)',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  flexShrink: 0
-                                }}>
-                                  <span style={{
-                                    fontSize: '0.96rem',
-                                    fontWeight: 800,
-                                    color: isAllLoaded ? '#145e4b' : '#184686',
-                                    whiteSpace: 'nowrap'
+                                {/* 4) 현재창고 재고 (맨 앞) + 상차 수량 박스 (뒤) */}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                                  <div
+                                    style={{
+                                      minWidth: '48px',
+                                      height: '28px',
+                                      padding: '0 7px',
+                                      borderRadius: '7px',
+                                      backgroundColor: stockBg,
+                                      border: `1px solid ${stockBorder}`,
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center'
+                                    }}
+                                    title={`현재창고(${activeCurrentWarehouse}) 재고: ${currentStock.toLocaleString()}`}
+                                  >
+                                    <span style={{
+                                      fontSize: '0.88rem',
+                                      fontWeight: 800,
+                                      color: stockColor,
+                                      whiteSpace: 'nowrap',
+                                      fontVariantNumeric: 'tabular-nums'
+                                    }}>
+                                      {currentStock.toLocaleString()}
+                                    </span>
+                                  </div>
+                                  <div style={{
+                                    minWidth: '44px',
+                                    height: '28px',
+                                    padding: '0 8px',
+                                    borderRadius: '7px',
+                                    backgroundColor: isAllLoaded ? '#d9f0e7' : 'var(--lx-m-blue-soft)',
+                                    border: isAllLoaded ? '1px solid #bbded3' : '1px solid var(--lx-m-line)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center'
                                   }}>
-                                    {isPartiallyLoaded ? `${data.loadedQty}/${data.totalQty}` : data.totalQty.toLocaleString()}
-                                  </span>
+                                    <span style={{
+                                      fontSize: '0.94rem',
+                                      fontWeight: 800,
+                                      color: isAllLoaded ? '#145e4b' : '#184686',
+                                      whiteSpace: 'nowrap',
+                                      fontVariantNumeric: 'tabular-nums'
+                                    }}>
+                                      {isPartiallyLoaded ? `${data.loadedQty}/${data.totalQty}` : data.totalQty.toLocaleString()}
+                                    </span>
+                                  </div>
                                 </div>
                               </div>
                             );
@@ -1404,10 +1504,33 @@ const OrderList = ({
                       </div>
                     );
                   })}
+                  <div style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '10px 12px',
+                    borderRadius: '12px',
+                    backgroundColor: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    flexShrink: 0
+                  }}>
+                    <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#334155' }}>
+                      전체 합계 ({uniqueStockSeen.size}종)
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0369a1', fontVariantNumeric: 'tabular-nums' }}>
+                        재고 {grandStockSum.toLocaleString()}
+                      </span>
+                      <span style={{ fontSize: '0.86rem', fontWeight: 900, color: '#184686', fontVariantNumeric: 'tabular-nums' }}>
+                        합계 {grandOrderSum.toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
                   {isMobileView && <div style={{ height: '140px', flexShrink: 0, width: '100%', pointerEvents: 'none' }} />}
                   </>
                 </div>
-              ) : (
+                );
+              })() : (
                 <div style={{ textAlign: 'center', padding: '20px 0', color: isMobileView ? '#94a3b8' : 'rgba(255,255,255,0.4)', fontSize: '0.8rem' }}>수주 내역이 없습니다.</div>
               )}
             </div>
