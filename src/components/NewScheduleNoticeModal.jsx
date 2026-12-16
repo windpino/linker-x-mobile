@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bell, Calendar, Clock, User, Check, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { Bell, Calendar, Clock, User, Check, ChevronLeft, ChevronRight, ShoppingBag, ArrowRight } from 'lucide-react';
 import WindowModal from './WindowModal';
 
 const NewScheduleNoticeModal = ({ 
@@ -9,6 +9,7 @@ const NewScheduleNoticeModal = ({
   onClose, 
   onConfirm, 
   onConfirmAll,
+  onOpenOrder,
   scheduleTypes = [] 
 }) => {
   // Normalize into array of schedules
@@ -23,10 +24,13 @@ const NewScheduleNoticeModal = ({
   // Ensure index in bound
   const safeIndex = Math.min(Math.max(currentIndex, 0), list.length - 1);
   const currentItem = list[safeIndex];
+  const isPartnerOrder = currentItem?.notificationKind === 'partner_order';
+  const partnerOrderCount = list.filter(i => i?.notificationKind === 'partner_order').length;
+  const scheduleCount = list.length - partnerOrderCount;
 
   const matchType = scheduleTypes.find(t => t.name === currentItem.type);
-  const badgeColor = matchType ? matchType.color : '#3b82f6';
-  const badgeBg = matchType && matchType.color?.startsWith('#') ? `${matchType.color}20` : '#eff6ff';
+  const badgeColor = isPartnerOrder ? '#ea580c' : (matchType ? matchType.color : '#3b82f6');
+  const badgeBg = isPartnerOrder ? '#fff7ed' : (matchType && matchType.color?.startsWith('#') ? `${matchType.color}20` : '#eff6ff');
 
   const isMySchedule = currentItem.author === currentUser?.name;
 
@@ -62,7 +66,7 @@ const NewScheduleNoticeModal = ({
 
   return (
     <WindowModal 
-      title={`[${currentUser?.name || '담당자'}] 일정 및 업무 알림`} 
+      title={`[${currentUser?.name || '담당자'}] 일정 및 주문 알림`} 
       onClose={onClose} 
       width="92%" 
       height="auto"
@@ -79,22 +83,26 @@ const NewScheduleNoticeModal = ({
               width: '38px',
               height: '38px',
               borderRadius: '10px',
-              backgroundColor: '#eff6ff',
-              border: '1px solid #bfdbfe',
+              backgroundColor: isPartnerOrder ? '#fff7ed' : '#eff6ff',
+              border: isPartnerOrder ? '1px solid #fed7aa' : '1px solid #bfdbfe',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: '#2563eb',
+              color: isPartnerOrder ? '#ea580c' : '#2563eb',
               flexShrink: 0
             }}>
-              <Bell size={20} />
+              {isPartnerOrder ? <ShoppingBag size={20} /> : <Bell size={20} />}
             </div>
             <div>
               <div style={{ fontSize: '0.92rem', fontWeight: 800, color: '#1e293b' }}>
-                {currentUser?.name ? `${currentUser.name} 담당자님 일정 안내` : '새로운 업무 일정 및 메시지'}
+                {isPartnerOrder ? '거래처 신규 주문 도착' : (currentUser?.name ? `${currentUser.name} 담당자님 일정 안내` : '새로운 업무 일정 및 메시지')}
               </div>
               <div style={{ fontSize: '0.74rem', color: '#64748b', marginTop: '1px' }}>
-                확인하지 않은 일정 {list.length}건이 있습니다.
+                {partnerOrderCount > 0 && scheduleCount > 0
+                  ? `미확인 알림 ${list.length}건 (주문 ${partnerOrderCount} · 일정 ${scheduleCount})`
+                  : partnerOrderCount > 0
+                    ? `확인하지 않은 거래처 주문 ${partnerOrderCount}건`
+                    : `확인하지 않은 일정 ${scheduleCount}건이 있습니다.`}
               </div>
             </div>
           </div>
@@ -159,7 +167,12 @@ const NewScheduleNoticeModal = ({
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.74rem', color: '#64748b' }}>
               <User size={12} />
-              <span>작성: <strong style={{ color: '#1e293b' }}>{isMySchedule ? '본인' : (currentItem.author || '동료')}</strong></span>
+              <span>
+                {isPartnerOrder ? '거래처: ' : '작성: '}
+                <strong style={{ color: '#1e293b' }}>
+                  {isPartnerOrder ? (currentItem.partner || currentItem.author || '거래처') : (isMySchedule ? '본인' : (currentItem.author || '동료'))}
+                </strong>
+              </span>
             </div>
           </div>
 
@@ -246,6 +259,28 @@ const NewScheduleNoticeModal = ({
                   <ChevronRight size={14} />
                 </button>
               </>
+            )}
+
+            {isPartnerOrder && onOpenOrder && currentItem.rawOrder && (
+              <button
+                type="button"
+                onClick={() => onOpenOrder(currentItem)}
+                style={{
+                  padding: '6px 10px',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  backgroundColor: '#fff7ed',
+                  color: '#ea580c',
+                  border: '1px solid #fdba74',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}
+              >
+                주문 보기 <ArrowRight size={13} />
+              </button>
             )}
 
             {/* Confirm button */}

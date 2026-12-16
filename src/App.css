@@ -17,12 +17,7 @@ body {
 }
 
 #root {
-  width: 100%;
-  max-width: 480px;
-  height: 100vh;
-  height: 100dvh;
   background-color: #0f172a;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
   position: relative;
   overflow: hidden;
   overscroll-behavior-y: none;
@@ -1108,8 +1103,8 @@ body {
 @media (max-width: 768px) {
   .app-container {
     padding: 0 !important;
-    /* 주소창 포함한 실제 높이 대응 */
-    height: 100dvh !important;
+    /* #root 높이에 정확히 맞춤 (모바일 100dvh, PC 시연창 720px) */
+    height: 100% !important;
   }
   .window-overlay {
     padding: 0 !important;

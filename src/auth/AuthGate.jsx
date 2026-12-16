@@ -8,6 +8,7 @@ import { clearLegacyCredentials, withoutSecrets } from './sanitize';
 import './auth.css';
 import MembershipAdmin from './MembershipAdmin';
 import { prepareSessionScope, clearSessionScope } from './sessionScope';
+import { isLocalOnlyStorageMode } from '../utils/localOnlyStore';
 import LegalDocumentModal from '../components/common/LegalDocumentModal';
 import { PRIVACY_POLICY_TEXT, PRIVACY_POLICY_VERSION } from '../constants/legalDocuments';
 
@@ -1130,6 +1131,7 @@ export default function AuthGate({children}) {
     };
 
     const verifyCurrentSession = async () => {
+      if (isLocalOnlyStorageMode()) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const activeUser = (typeof window !== 'undefined' && window.__mockFirebaseUser) || auth.currentUser;

@@ -4217,24 +4217,138 @@ function App({ authSession }) {
     });
   };
 
-  const handleConfirmScheduleNotice = async (sch) => {
-    if (!sch) return;
-    await markSchedulesAsConfirmed([sch]);
-    if (unreadScheduleNotifications.length <= 1) {
+  const unreadPartnerMallOrders = useMemo(() => {
+    if (!currentUser || !currentUser.name || !Array.isArray(salesOrders) || salesOrders.length === 0) return [];
+
+    const companyId = currentUser.companyId || 'default';
+    const keysToCheck = [
+      `confirmed_mall_orders_${companyId}_${currentUser.name}`,
+      currentUser.userId ? `confirmed_mall_orders_${companyId}_${currentUser.userId}` : null
+    ].filter(Boolean);
+    const confirmedSet = new Set();
+    keysToCheck.forEach((k) => {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(k) || '[]');
+        if (Array.isArray(parsed)) parsed.forEach((token) => confirmedSet.add(String(token)));
+      } catch (e) {}
+    });
+
+    const isAdminUser =
+      currentUser.role === 'admin' ||
+      currentUser.role === 'super_admin' ||
+      currentUser.authRole === 'tenant_admin' ||
+      currentUser.isCompanyAdmin === true ||
+      currentUser.isMasterAdmin === true ||
+      currentUser.permissions?.ALL === true ||
+      currentUser.viewOtherWarehouseOrders === true;
+
+    return salesOrders
+      .filter((o) => {
+        if (!o || o.status === '완료' || o.status === '배송완료' || o.status === '취소' || o.isCompleted === true) return false;
+        const isMallOrder =
+          o.source === 'partner_mall' ||
+          o.isPartnerMallOrder === true ||
+          o.status === '주문대기' ||
+          String(o.memo || '').includes('거래처 직접 수주') ||
+          String(o.memo || '').includes('MALL');
+        if (!isMallOrder) return false;
+
+        if (!isAdminUser) {
+          const mgr = String(o.manager || '').trim();
+          const isUnassigned = !mgr || mgr === '알 수 없음' || mgr === '-';
+          if (!isUnassigned && mgr !== currentUser.name) return false;
+        }
+
+        const token = `${o.id}:${o.mallOrderUpdatedAt || o.updatedAt || o.createdAt || ''}`;
+        if (confirmedSet.has(token) || confirmedSet.has(String(o.id))) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const tA = new Date(a.mallOrderUpdatedAt || a.updatedAt || a.createdAt || a.date || 0).getTime() || Number(a.id) || 0;
+        const tB = new Date(b.mallOrderUpdatedAt || b.updatedAt || b.createdAt || b.date || 0).getTime() || Number(b.id) || 0;
+        return tB - tA;
+      })
+      .map((o) => {
+        const itemsSummary = Array.isArray(o.items) && o.items.length > 0
+          ? o.items.map((it) => `${it.name} ${Number(it.qty || 0).toLocaleString()}개`).join('\n')
+          : (o.itemsText || '(품목 없음)');
+        const totalAmt = Number(o.totalAmount || o.totalPrice || 0);
+        const createdTime = o.mallOrderUpdatedAt || o.updatedAt || o.createdAt;
+        let timeStr = '신규 주문';
+        if (createdTime) {
+          const dt = new Date(createdTime);
+          if (!isNaN(dt.getTime())) {
+            timeStr = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+          }
+        }
+        return {
+          id: `mall_order_${o.id}`,
+          notificationKind: 'partner_order',
+          orderToken: `${o.id}:${o.mallOrderUpdatedAt || o.updatedAt || o.createdAt || ''}`,
+          type: '🛍️ 거래처 주문',
+          partner: o.partner || '거래처',
+          author: o.partner || '거래처',
+          date: o.date || format(new Date(), 'yyyy-MM-dd'),
+          startDate: o.date || format(new Date(), 'yyyy-MM-dd'),
+          time: timeStr,
+          description: `[${o.partner || '거래처'}] 홈페이지 주문 접수\n${itemsSummary}${totalAmt > 0 ? `\n합계: ${totalAmt.toLocaleString()}원` : ''}`,
+          rawOrder: o
+        };
+      });
+  }, [currentUser, salesOrders, scheduleReadVersion]);
+
+  const unreadBellNotifications = useMemo(
+    () => [...unreadPartnerMallOrders, ...unreadScheduleNotifications],
+    [unreadPartnerMallOrders, unreadScheduleNotifications]
+  );
+
+  const markPartnerMallOrdersAsConfirmed = (orderNotices) => {
+    if (!orderNotices || orderNotices.length === 0) return;
+    const companyId = currentUser?.companyId || 'default';
+    const userIdentifier = currentUser?.name || currentUser?.userId || currentUser?.id || 'default_user';
+    const storageKey = `confirmed_mall_orders_${companyId}_${userIdentifier}`;
+    const fallbackKey = currentUser?.userId ? `confirmed_mall_orders_${companyId}_${currentUser.userId}` : null;
+    const nameKey = currentUser?.name ? `confirmed_mall_orders_${companyId}_${currentUser.name}` : null;
+
+    try {
+      const existing = JSON.parse(localStorage.getItem(storageKey) || '[]');
+      const newTokens = orderNotices.map(n => String(n.orderToken || n.rawOrder?.id || n.id));
+      const merged = Array.from(new Set([...existing, ...newTokens]));
+      localStorage.setItem(storageKey, JSON.stringify(merged));
+      if (fallbackKey && fallbackKey !== storageKey) localStorage.setItem(fallbackKey, JSON.stringify(merged));
+      if (nameKey && nameKey !== storageKey) localStorage.setItem(nameKey, JSON.stringify(merged));
+    } catch (e) {
+      console.error(e);
+    }
+    setScheduleReadVersion(v => v + 1);
+  };
+
+  const markBellNotificationsAsConfirmed = async (itemsToConfirm) => {
+    if (!itemsToConfirm || itemsToConfirm.length === 0) return;
+    const orderItems = itemsToConfirm.filter(i => i?.notificationKind === 'partner_order');
+    const scheduleItems = itemsToConfirm.filter(i => i?.notificationKind !== 'partner_order');
+    if (orderItems.length > 0) markPartnerMallOrdersAsConfirmed(orderItems);
+    if (scheduleItems.length > 0) await markSchedulesAsConfirmed(scheduleItems);
+  };
+
+  const handleConfirmScheduleNotice = async (item) => {
+    if (!item) return;
+    await markBellNotificationsAsConfirmed([item]);
+    if (unreadBellNotifications.length <= 1) {
       setIsScheduleNoticeOpen(false);
     }
   };
 
   const handleCloseScheduleNotice = async () => {
-    if (unreadScheduleNotifications.length > 0) {
-      await markSchedulesAsConfirmed(unreadScheduleNotifications);
+    if (unreadBellNotifications.length > 0) {
+      await markBellNotificationsAsConfirmed(unreadBellNotifications);
     }
     setIsScheduleNoticeOpen(false);
   };
 
   const handleConfirmAllScheduleNotices = async (listToConfirm) => {
     if (!listToConfirm || listToConfirm.length === 0) return;
-    await markSchedulesAsConfirmed(listToConfirm);
+    await markBellNotificationsAsConfirmed(listToConfirm);
     setIsScheduleNoticeOpen(false);
   };
 
@@ -5673,13 +5787,17 @@ function App({ authSession }) {
         const newItemsText = mergedItems.map(i => `${i.name}${i.qty}`).join(' ');
         const additionalAmount = items.reduce((acc, item) => acc + (item.product.salesPriceSingle || item.product.salesPrice || 0) * item.qty, 0);
         
+        const nowIso = new Date().toISOString();
         const updatedOrder = cleanForFirestore({
           ...existingOrder,
           items: mergedItems,
           itemsText: newItemsText,
           totalAmount: (existingOrder.totalAmount || 0) + additionalAmount,
           totalPrice: (existingOrder.totalPrice || existingOrder.totalAmount || 0) + additionalAmount,
-          updatedAt: new Date().toISOString()
+          source: 'partner_mall',
+          isPartnerMallOrder: true,
+          mallOrderUpdatedAt: nowIso,
+          updatedAt: nowIso
         });
 
         await ensureCompanyBundleScope(companyId, 'salesOrders');
@@ -5711,6 +5829,9 @@ function App({ authSession }) {
           totalPrice: items.reduce((acc, item) => acc + (item.product.salesPriceSingle || item.product.salesPrice || 0) * item.qty, 0),
           totalQty: newItems.reduce((acc, item) => acc + item.qty, 0),
           memo: '거래처 직접 수주 (MALL)',
+          source: 'partner_mall',
+          isPartnerMallOrder: true,
+          mallOrderUpdatedAt: new Date().toISOString(),
           companyId,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
@@ -5845,12 +5966,12 @@ function App({ authSession }) {
           onOpenPlatformManager={() => setCurrentView('super_admin')}
           onOpenPartnerSpecialPriceManager={() => setIsPartnerSpecialPriceManagerOpen(true)}
           onOpenRecentActivityReport={() => setIsRecentActivityModalOpen(true)}
-          unreadScheduleCount={unreadScheduleNotifications.length}
+          unreadScheduleCount={unreadBellNotifications.length}
           onOpenScheduleNotifications={() => {
-            if (unreadScheduleNotifications.length > 0) {
+            if (unreadBellNotifications.length > 0) {
               setIsScheduleNoticeOpen(true);
             } else {
-              showToast('확인하지 않은 새 일정 알림이 없습니다.', 'info');
+              showToast('확인하지 않은 새 일정 및 거래처 주문 알림이 없습니다.', 'info');
             }
           }}
           onOpenWidgetModal={() => setIsWidgetModalOpen(true)}
@@ -5948,6 +6069,7 @@ function App({ authSession }) {
             onAdd={() => setIsScheduleRegistrationOpen(true)}
             isDashboardLocked={true}
             onOpenScheduleDetail={handleOpenScheduleDetail}
+            onOpenCalendar={() => setIsCalendarModalOpen(true)}
             onCopy={(s) => {
               setCopiedSchedule(s);
               alert('일정이 복사되었습니다.');
@@ -6112,12 +6234,19 @@ function App({ authSession }) {
         </WindowModal>
       )}
 
-      {/* 달력 모달 창 (상단 헤더의 달력 아이콘 클릭 시 노출) */}
+      {/* 달력 모달 창 (일정 헤더 달력 아이콘 클릭 시 전체화면 노출) */}
       {isCalendarModalOpen && (
-        <WindowModal title="전체 달력 (스케줄러)" onClose={() => setIsCalendarModalOpen(false)}>
-          <div style={{ padding: '4px', overflowY: 'auto', overflowX: 'hidden', height: '100%' }}>
+        <WindowModal
+          title="📅 전체 달력"
+          onClose={() => setIsCalendarModalOpen(false)}
+          width="100%"
+          height="100%"
+          contentPadding="0"
+          noScroll
+        >
+          <div style={{ padding: '4px', overflowY: 'auto', overflowX: 'hidden', height: '100%', boxSizing: 'border-box' }}>
             <Calendar 
-              height={calendarHeight}
+              height="100%"
               selectedDate={selectedDate} 
               onDateSelect={setSelectedDate} 
               onLogout={handleLogout} 
@@ -6412,13 +6541,19 @@ function App({ authSession }) {
         />
       )}
       
-      {isScheduleNoticeOpen && unreadScheduleNotifications.length > 0 && (
+      {isScheduleNoticeOpen && unreadBellNotifications.length > 0 && (
         <NewScheduleNoticeModal
-          noticeSchedules={unreadScheduleNotifications}
+          noticeSchedules={unreadBellNotifications}
           currentUser={currentUser}
           onClose={handleCloseScheduleNotice}
           onConfirm={handleConfirmScheduleNotice}
           onConfirmAll={handleConfirmAllScheduleNotices}
+          onOpenOrder={async (noticeItem) => {
+            await markBellNotificationsAsConfirmed([noticeItem]);
+            setIsScheduleNoticeOpen(false);
+            const targetDate = noticeItem?.rawOrder?.date ? new Date(noticeItem.rawOrder.date) : null;
+            openOrderList('all', targetDate, 'waiting', 'list');
+          }}
           scheduleTypes={scheduleTypes}
         />
       )}

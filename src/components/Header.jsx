@@ -370,6 +370,24 @@ const Header = ({
     }
   ];
 
+  // 모바일 전체 메뉴에 표시할 허용 항목 (나머지는 모두 숨김)
+  const MOBILE_ALLOWED_MENU_TITLES = new Set([
+    '거래처등록/관리',
+    '품목등록/관리',
+    '매출원장',
+    '견적서',
+    '결산보고서',
+    '경비출금',
+    '실재고 입력',
+    '재고이동',
+    '일자별 재고이동',
+    '최종재고',
+    '매입처별 재고',
+    '재고조정 (손실처리)',
+    '재고 불일치 현황',
+    '모바일 전용 환경설정'
+  ]);
+
   useEffect(() => {
     if (!searchQuery.trim()) {
       setSearchResults([]);
@@ -379,7 +397,7 @@ const Header = ({
 
     const query = searchQuery.toLowerCase().replace(/\s+/g, '');
     const filtered = getMenuItems().filter(item => {
-      if (!item.perm) return false;
+      if (!item.perm || !MOBILE_ALLOWED_MENU_TITLES.has(item.title)) return false;
       const titleMatch = item.title.toLowerCase().replace(/\s+/g, '').includes(query);
       const categoryMatch = item.category.toLowerCase().replace(/\s+/g, '').includes(query);
       const keywordsMatch = item.keywords ? item.keywords.toLowerCase().replace(/\s+/g, '').includes(query) : false;
@@ -512,14 +530,10 @@ const Header = ({
   const [isMobile, setIsMobile] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [openDrawerSections, setOpenDrawerSections] = useState({
-    basic: true,
-    sales: true,
-    purchase: true,
-    inventory: true,
-    cash_mgmt: true,
-    report_management: true,
-    data: true,
-    settings_license: true
+    '기초자료등록': true,
+    '매출/수주관리': true,
+    '입출금관리': true,
+    '재고관리': true
   });
 
   const toggleDrawerSection = (id) => {
@@ -575,6 +589,9 @@ const Header = ({
   if (isMobileMenuOpen) {
     for (const item of getMenuItems()) {
       if (!item.perm || typeof item.action !== 'function') continue;
+      if (!MOBILE_ALLOWED_MENU_TITLES.has(item.title)) continue;
+      // 모바일 전용 환경설정은 하단 고정 버튼으로 표시하므로 중복 그룹 제외
+      if (item.title === '모바일 전용 환경설정') continue;
       if (!menuGroups.has(item.category)) menuGroups.set(item.category, []);
       menuGroups.get(item.category).push(item);
     }
@@ -690,25 +707,6 @@ const Header = ({
             </div>
           ) : (
             <>
-              <section className="mobile-core-menu">
-                <h2>핵심 업무</h2>
-                <div className="mobile-core-menu-grid">
-                  {MOBILE_CORE_MENUS.filter(item => hasMobileMenuPermission(currentUser, item.permKey)).map(item => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      data-menu-item={item.label}
-                      className="mobile-core-menu-item"
-                      style={{ '--tile-color': item.color, '--tile-bg': item.bgColor }}
-                      onClick={() => openDrawerItem({ action: coreActions[item.id] })}
-                    >
-                      <span className="mobile-core-menu-icon" aria-hidden="true">{item.emoji}</span>
-                      <span><strong>{item.label}</strong><small>{item.subLabel}</small></span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-
               {[...menuGroups].map(([category, items]) => (
                 <section className="mobile-menu-group" key={category}>
                   <button

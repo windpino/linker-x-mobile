@@ -5,7 +5,7 @@ import { format, isSameDay, startOfDay, isWithinInterval, addDays } from 'date-f
 import { ko } from 'date-fns/locale';
 import { canUserViewSchedule, getScheduleScopeMeta } from '../utils/scheduleVisibility';
 
-const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedules, currentUser, onAdd, onAddOrder, onCopy, onEdit, onDelete, isDashboardLocked, onOpenScheduleDetail, scheduleTypes = [], hiddenScheduleTypes = [] }) => {
+const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedules, currentUser, onAdd, onAddOrder, onCopy, onEdit, onDelete, isDashboardLocked, onOpenScheduleDetail, onOpenCalendar, scheduleTypes = [], hiddenScheduleTypes = [] }) => {
   const getBadgeStyles = (type) => {
     const match = scheduleTypes.find(t => t.name === type);
     if (match) {
@@ -71,7 +71,34 @@ const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedu
       {/* 캘린더 상단 헤더: 시계 아이콘 + 날짜 내비게이션(12/2/수) + '+ 일정 추가' 버튼 (한 줄 고정) */}
       <div className="sidebar-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'nowrap', gap: '6px', padding: '0 0 10px 0', borderBottom: '1px solid #f1f5f9', marginBottom: '10px', cursor: isDashboardLocked ? 'default' : 'grab', flexShrink: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', minWidth: 0 }}>
-          <Clock className="mobile-schedule-clock" size={20} strokeWidth={2.4} aria-hidden="true" />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              playMenuClickSound();
+              onOpenCalendar?.();
+            }}
+            aria-label="전체 달력 열기"
+            title="전체 달력 열기"
+            style={{
+              width: '32px',
+              height: '32px',
+              borderRadius: '10px',
+              border: '1px solid #bfdbfe',
+              backgroundColor: '#eff6ff',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '1.05rem',
+              lineHeight: 1,
+              cursor: 'pointer',
+              flexShrink: 0,
+              padding: 0,
+              boxShadow: '0 1px 3px rgba(37, 99, 235, 0.14)'
+            }}
+          >
+            📅
+          </button>
           
           <div style={{
             display: 'inline-flex',

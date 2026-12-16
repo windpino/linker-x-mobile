@@ -343,9 +343,35 @@ const InventoryTransfer = ({
               {/* 상단 요약 바 & 가리기/펼치기 토글 */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 800, color: '#10b981', minWidth: 0, overflow: 'hidden' }}>
-                  <span>📅</span>
-                  <span className="mobile-work-long-label">
-                    {transferDate.slice(5)} · {fromWarehouse} ➔ {toWarehouse}
+                  <div
+                    style={{
+                      position: 'relative',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '3px 7px',
+                      borderRadius: '6px',
+                      backgroundColor: '#ecfdf5',
+                      border: '1px solid #a7f3d0',
+                      color: '#047857',
+                      cursor: 'pointer',
+                      flexShrink: 0
+                    }}
+                    title="이동일자 변경"
+                  >
+                    <span>📅</span>
+                    <span style={{ whiteSpace: 'nowrap', pointerEvents: 'none' }}>{formatMonthDay(transferDate)}</span>
+                    <input
+                      type="date"
+                      value={transferDate}
+                      onChange={e => e.target.value && setTransferDate(e.target.value)}
+                      onClick={e => { try { e.currentTarget.showPicker?.(); } catch {} }}
+                      aria-label="이동일자 선택"
+                      style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer' }}
+                    />
+                  </div>
+                  <span className="mobile-work-long-label" style={{ color: '#0f766e' }}>
+                    {fromWarehouse} ➔ {toWarehouse}
                   </span>
                 </div>
                 <button
@@ -375,25 +401,41 @@ const InventoryTransfer = ({
               {showWarehouseInputs && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px', backgroundColor: '#f1f5f9', borderRadius: '8px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ width: '65px', fontSize: '0.82rem', fontWeight: 700, color: '#475569' }}>이동일자:</span>
-                    <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '5px 8px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff' }}>
-                      <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', pointerEvents: 'none' }}>
-                        {formatMonthDay(transferDate)}
-                      </span>
-                      <input 
-                        type="date"
-                        value={transferDate}
-                        onChange={e => e.target.value && setTransferDate(e.target.value)}
-                        style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer' }}
+                    <span style={{ minWidth: '72px', flexShrink: 0, whiteSpace: 'nowrap', fontSize: '0.82rem', fontWeight: 700, color: '#475569' }}>이동일자:</span>
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <DateNavButton
+                        direction="prev"
+                        onClick={() => setTransferDate(prev => addDays(prev, -1))}
+                        size={13}
+                        style={{ width: '30px', height: '32px', borderRadius: '6px', background: '#ffffff', border: '1px solid #cbd5e1', flexShrink: 0 }}
+                      />
+                      <div style={{ position: 'relative', flex: 1, minWidth: 0, height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 8px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', cursor: 'pointer' }}>
+                        <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', pointerEvents: 'none', whiteSpace: 'nowrap' }}>
+                          {formatMonthDay(transferDate)}
+                        </span>
+                        <input 
+                          type="date"
+                          value={transferDate}
+                          onChange={e => e.target.value && setTransferDate(e.target.value)}
+                          onClick={e => { try { e.currentTarget.showPicker?.(); } catch {} }}
+                          aria-label="이동일자 선택"
+                          style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer' }}
+                        />
+                      </div>
+                      <DateNavButton
+                        direction="next"
+                        onClick={() => setTransferDate(prev => addDays(prev, 1))}
+                        size={13}
+                        style={{ width: '30px', height: '32px', borderRadius: '6px', background: '#ffffff', border: '1px solid #cbd5e1', flexShrink: 0 }}
                       />
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ width: '65px', fontSize: '0.82rem', fontWeight: 700, color: '#475569' }}>출고창고:</span>
+                    <span style={{ minWidth: '72px', flexShrink: 0, whiteSpace: 'nowrap', fontSize: '0.82rem', fontWeight: 700, color: '#475569' }}>출고창고:</span>
                     <select
                       value={fromWarehouse}
                       onChange={e => setFromWarehouse(e.target.value)}
-                      style={{ flex: 1, padding: '6px 8px', fontSize: '0.82rem', fontWeight: 700, border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff' }}
+                      style={{ flex: 1, minWidth: 0, padding: '6px 8px', fontSize: '0.82rem', fontWeight: 700, border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff' }}
                     >
                       {warehouses.filter(w => w.name !== '전체창고').map((w, idx) => (
                         <option key={w.id || idx} value={w.name}>[{idx + 1}] {w.name}</option>
@@ -401,11 +443,11 @@ const InventoryTransfer = ({
                     </select>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ width: '65px', fontSize: '0.82rem', fontWeight: 700, color: '#475569' }}>입고창고:</span>
+                    <span style={{ minWidth: '72px', flexShrink: 0, whiteSpace: 'nowrap', fontSize: '0.82rem', fontWeight: 700, color: '#475569' }}>입고창고:</span>
                     <select
                       value={toWarehouse}
                       onChange={e => setToWarehouse(e.target.value)}
-                      style={{ flex: 1, padding: '6px 8px', fontSize: '0.82rem', fontWeight: 700, border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff' }}
+                      style={{ flex: 1, minWidth: 0, padding: '6px 8px', fontSize: '0.82rem', fontWeight: 700, border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff' }}
                     >
                       {warehouses.filter(w => w.name !== '전체창고').map((w, idx) => (
                         <option key={w.id || idx} value={w.name}>[{idx + 1}] {w.name}</option>
@@ -804,50 +846,60 @@ const InventoryTransfer = ({
             <div style={{ padding: '10px 12px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b' }}>조회기간:</span>
-                <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '5px 8px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff' }}>
+                <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '5px 8px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff', cursor: 'pointer' }}>
                   <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#1e293b', pointerEvents: 'none' }}>{formatMonthDay(historyStartDate)}</span>
                   <input 
                     type="date"
                     value={historyStartDate}
                     onChange={e => e.target.value && setHistoryStartDate(e.target.value)}
+                    onClick={e => { try { e.currentTarget.showPicker?.(); } catch {} }}
                     style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer' }}
                   />
                 </div>
                 <span>~</span>
-                <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '5px 8px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff' }}>
+                <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '5px 8px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff', cursor: 'pointer' }}>
                   <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#1e293b', pointerEvents: 'none' }}>{formatMonthDay(historyEndDate)}</span>
                   <input 
                     type="date"
                     value={historyEndDate}
                     onChange={e => e.target.value && setHistoryEndDate(e.target.value)}
+                    onClick={e => { try { e.currentTarget.showPicker?.(); } catch {} }}
                     style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer' }}
                   />
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: '6px' }}>
-                <select
-                  value={historyFromFilter}
-                  onChange={e => setHistoryFromFilter(e.target.value)}
-                  style={{ flex: 1, padding: '5px', fontSize: '0.78rem', border: '1px solid #cbd5e1', borderRadius: '4px' }}
-                >
-                  <option value="전체창고">출고: 전체창고</option>
-                  {warehouses.map((w, idx) => <option key={idx} value={w.name}>{w.name}</option>)}
-                </select>
-                <select
-                  value={historyToFilter}
-                  onChange={e => setHistoryToFilter(e.target.value)}
-                  style={{ flex: 1, padding: '5px', fontSize: '0.78rem', border: '1px solid #cbd5e1', borderRadius: '4px' }}
-                >
-                  <option value="전체창고">입고: 전체창고</option>
-                  {warehouses.map((w, idx) => <option key={idx} value={w.name}>{w.name}</option>)}
-                </select>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap', flexShrink: 0 }}>출고</span>
+                    <select
+                      value={historyFromFilter}
+                      onChange={e => setHistoryFromFilter(e.target.value)}
+                      style={{ flex: 1, minWidth: 0, height: '36px', minHeight: '36px', lineHeight: '34px', padding: '0 8px', margin: 0, boxSizing: 'border-box', fontSize: '0.8rem', fontWeight: 600, border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#ffffff', color: '#1e293b', whiteSpace: 'nowrap', verticalAlign: 'middle' }}
+                    >
+                      <option value="전체창고">전체창고</option>
+                      {warehouses.map((w, idx) => <option key={idx} value={w.name}>{w.name}</option>)}
+                    </select>
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap', flexShrink: 0 }}>입고</span>
+                    <select
+                      value={historyToFilter}
+                      onChange={e => setHistoryToFilter(e.target.value)}
+                      style={{ flex: 1, minWidth: 0, height: '36px', minHeight: '36px', lineHeight: '34px', padding: '0 8px', margin: 0, boxSizing: 'border-box', fontSize: '0.8rem', fontWeight: 600, border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#ffffff', color: '#1e293b', whiteSpace: 'nowrap', verticalAlign: 'middle' }}
+                    >
+                      <option value="전체창고">전체창고</option>
+                      {warehouses.map((w, idx) => <option key={idx} value={w.name}>{w.name}</option>)}
+                    </select>
+                  </div>
+                </div>
                 <input 
                   type="text"
                   placeholder="품목/담당자 검색"
                   value={historySearchTerm}
                   onChange={e => setHistorySearchTerm(e.target.value)}
-                  style={{ flex: 1.2, padding: '5px 8px', fontSize: '0.78rem', border: '1px solid #cbd5e1', borderRadius: '4px' }}
+                  style={{ width: '100%', height: '36px', padding: '0 10px', fontSize: '0.82rem', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#ffffff', color: '#1e293b', boxSizing: 'border-box' }}
                 />
               </div>
             </div>
@@ -878,10 +930,10 @@ const InventoryTransfer = ({
                       <span>{item.date} {item.processedAt ? `· ${item.processedAt}` : ''}</span>
                       <span>담당: {item.operator || '관리자'}</span>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 600, color: '#059669', background: '#f0fdf4', padding: '3px 8px', borderRadius: '4px' }}>
-                      <span>출고: {item.from}</span>
-                      <span>➔</span>
-                      <span>입고: {item.to}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px', fontSize: '0.78rem', fontWeight: 600, color: '#059669', background: '#f0fdf4', padding: '3px 8px', borderRadius: '4px' }}>
+                      <span style={{ whiteSpace: 'nowrap' }}>출고: {item.from}</span>
+                      <span style={{ flexShrink: 0 }}>➔</span>
+                      <span style={{ whiteSpace: 'nowrap' }}>입고: {item.to}</span>
                     </div>
                   </div>
                 ))
