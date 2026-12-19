@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Settings, X } from 'lucide-react';
 import { ALL_COLUMNS } from '../constants/partnerColumns';
 
@@ -17,8 +18,14 @@ const PartnerSettingsModal = ({ onClose, initialVisibleColumns, onSave }) => {
     onClose();
   };
 
-  return (
-    <div className="window-overlay" style={{ zIndex: 9999 }}>
+  const modalContent = (
+    <div
+      className="window-overlay"
+      style={{ zIndex: 99900 }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose && onClose();
+      }}
+    >
       <div className="window-container sm" style={{ width: '480px' }}>
         <div className="window-titlebar" style={{ backgroundColor: 'white', color: '#1e293b', borderBottom: '1px solid #e2e8f0', height: '50px' }}>
           <div className="window-title" style={{ fontSize: '1rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -77,6 +84,8 @@ const PartnerSettingsModal = ({ onClose, initialVisibleColumns, onSave }) => {
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };
 
 export default PartnerSettingsModal;
