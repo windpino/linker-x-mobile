@@ -2090,55 +2090,6 @@ const OrderList = ({
                           justifyContent: isMobileView ? 'space-between' : 'flex-end',
                           flexWrap: 'wrap'
                         }}>
-                          {(() => {
-                            const currentItems = order.items || parsedItems;
-                            const hasUnloaded = currentItems.some((item, idx) => !(`${order.id}-${idx}` in processedItems ? processedItems[`${order.id}-${idx}`] : item.loaded));
-                            if (hasUnloaded) {
-                              return (
-                                <button 
-                                  onClick={() => handleCreatePartialOrder(order)}
-                                  style={{ 
-                                    color: '#fff', 
-                                    background: '#8b5cf6', 
-                                    border: '1px solid #7c3aed',
-                                    padding: '6px 12px', 
-                                    fontSize: '0.72rem', 
-                                    fontWeight: 700, 
-                                    gap: '4px',
-                                    flex: isMobileView ? 1 : 'none',
-                                    justifyContent: 'center',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    borderRadius: '6px',
-                                    cursor: 'pointer'
-                                  }}
-                                >
-                                  <FileText size={13} /> 추가수주서작성
-                                </button>
-                              );
-                            }
-                            return null;
-                          })()}
-                          <button 
-                            onClick={() => setPrintConfig({ order, copies: 1 })}
-                            style={{ 
-                              color: '#fff', 
-                              background: '#3b82f6', 
-                              border: '1px solid #2563eb',
-                              padding: '6px 12px', 
-                              fontSize: '0.72rem', 
-                              fontWeight: 700, 
-                              gap: '4px',
-                              flex: isMobileView ? 1 : 'none',
-                              justifyContent: 'center',
-                              display: 'flex',
-                              alignItems: 'center',
-                              borderRadius: '6px',
-                              cursor: 'pointer'
-                            }}
-                          >
-                            <FileText size={13} /> 수주서 인쇄
-                          </button>
                           <button 
                             onClick={() => handleTransferCheckedItems(order)}
                             style={{ 
