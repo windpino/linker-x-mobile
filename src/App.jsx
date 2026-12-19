@@ -1,4 +1,4 @@
-import { getDocs, getDoc } from './auth/tenantFirestore';
+import { getDocs, getDoc, getDocsByRefs } from './auth/tenantFirestore';
 import { clearSessionScope, prepareSessionScope, canWriteBundle } from './auth/sessionScope';
 import { withoutSecrets } from './auth/sanitize';
 import { persistProductsCollection, persistCategoriesCollection } from './utils/productSaveUtils';
@@ -1549,68 +1549,112 @@ function App({ authSession }) {
     if (onlyIfOutdated && nowTs - lastSyncTimeRef.current < 15000) return;
     lastSyncTimeRef.current = nowTs;
     try {
+      // 0. Single batched bootstrap read (replaces multiple parallel/duplicate getDoc RPCs with 1 tenantReadBatch call)
+      const activeUser = currentUserRef.current || currentUser;
+      const candidateDocIds = activeUser ? getDashboardConfigCandidateDocIds(activeUser) : [];
+      const bootstrapEntries = onlyIfOutdated
+        ? [
+            { key: 'syncState', ref: doc(db, 'companies', companyId, 'metadata', 'syncState') },
+            { key: 'inventory', ref: doc(db, 'companies', companyId, 'settings', 'inventory') },
+            ...candidateDocIds.map((docId, i) => ({
+              key: `dash_${i}`,
+              ref: doc(db, 'companies', companyId, 'userDashboardConfig', String(docId))
+            }))
+          ]
+        : [
+            { key: 'company', ref: doc(db, 'companies', companyId) },
+            { key: 'syncState', ref: doc(db, 'companies', companyId, 'metadata', 'syncState') },
+            { key: 'recentActivity', ref: doc(db, 'companies', companyId, 'settings', 'recentActivity') },
+            { key: 'systemSettings', ref: doc(db, 'companies', companyId, 'settings', 'systemSettings') },
+            { key: 'inventory', ref: doc(db, 'companies', companyId, 'settings', 'inventory') },
+            { key: 'physicalInventory', ref: doc(db, 'companies', companyId, 'settings', 'physicalInventory') },
+            { key: 'licenseData', ref: doc(db, 'companies', companyId, 'settings', 'licenseData') },
+            { key: 'staffZones', ref: doc(db, 'companies', companyId, 'settings', 'staffZones') },
+            { key: 'staffJobTitles', ref: doc(db, 'companies', companyId, 'settings', 'staffJobTitles') },
+            ...(!currentUser?.userId
+              ? [
+                  { key: 'dashboardConfig', ref: doc(db, 'companies', companyId, 'settings', 'dashboardConfig') },
+                  { key: 'favoriteMenus', ref: doc(db, 'companies', companyId, 'settings', 'favoriteMenus') }
+                ]
+              : []),
+            ...candidateDocIds.map((docId, i) => ({
+              key: `dash_${i}`,
+              ref: doc(db, 'companies', companyId, 'userDashboardConfig', String(docId))
+            }))
+          ];
+
+      const bootstrapSnapMap = new Map();
+      try {
+        const bSnaps = await getDocsByRefs(bootstrapEntries.map(e => e.ref));
+        bootstrapEntries.forEach((e, idx) => {
+          if (bSnaps[idx]) bootstrapSnapMap.set(e.key, bSnaps[idx]);
+        });
+      } catch (batchErr) {
+        console.warn('Mobile bootstrap getDocsByRefs warning:', batchErr?.message || batchErr);
+      }
+
       if (!onlyIfOutdated) {
-        // 1. Sync Company Settings, System Settings & Recent Activity Settings in parallel
-        await Promise.all([
-          (async () => {
-            let compData = null;
-            try {
-              const companySnap = await getDoc(doc(db, 'companies', companyId));
-              if (companySnap.exists()) {
-                compData = companySnap.data();
-              }
-            } catch (err) {
-              console.warn('Firestore company getDoc mobile warning:', err);
+        // 1. Hydrate Company Settings, System Settings & Recent Activity Settings from bootstrap batch
+        {
+          let compData = null;
+          try {
+            const companySnap = bootstrapSnapMap.get('company') || await getDoc(doc(db, 'companies', companyId));
+            if (companySnap.exists()) {
+              compData = companySnap.data();
             }
+          } catch (err) {
+            console.warn('Firestore company getDoc mobile warning:', err);
+          }
 
+          if (!compData) {
+            const cached = localStorage.getItem(`companySettings_${companyId}`);
+            if (cached) {
+              try { compData = JSON.parse(cached); } catch {}
+            }
             if (!compData) {
-              const cached = localStorage.getItem(`companySettings_${companyId}`);
-              if (cached) {
-                try { compData = JSON.parse(cached); } catch {}
-              }
-              if (!compData) {
-                const devComps = JSON.parse(localStorage.getItem('dev_companies') || '[]');
-                compData = devComps.find(c => c.id === companyId);
-              }
+              const devComps = JSON.parse(localStorage.getItem('dev_companies') || '[]');
+              compData = devComps.find(c => c.id === companyId);
             }
+          }
 
-            if (compData) {
-              setCompanySettings(compData);
-              try { localStorage.setItem(`companySettings_${companyId}`, JSON.stringify(compData)); } catch {}
+          if (compData) {
+            setCompanySettings(compData);
+            try { localStorage.setItem(`companySettings_${companyId}`, JSON.stringify(compData)); } catch {}
 
-              // 최초 가입 시 입력한 정보(회사명, 사업자등록번호, 대표자명, 연락처, 이메일 등)를 systemSettings 기본 정보로 자동 동기화
-              setSystemSettings(prev => {
-                const prevComp = prev?.company || {};
-                const autoName = compData.name || compData.companyName || currentUser?.companyName;
-                const autoBizNum = compData.businessNo || compData.bizNum || compData.businessNumber || currentUser?.businessNo || currentUser?.bizNum;
-                const autoCeo = compData.ceo || compData.representative || currentUser?.name || currentUser?.ceo;
-                const autoTel = compData.phone || compData.managerContact || compData.tel || currentUser?.phone || currentUser?.tel;
-                const autoEmail = compData.email || currentUser?.email;
-                const autoAddress = compData.address;
-                const autoType = compData.type;
+            // 최초 가입 시 입력한 정보(회사명, 사업자등록번호, 대표자명, 연락처, 이메일 등)를 systemSettings 기본 정보로 자동 동기화
+            setSystemSettings(prev => {
+              const prevComp = prev?.company || {};
+              const autoName = compData.name || compData.companyName || currentUser?.companyName;
+              const autoBizNum = compData.businessNo || compData.bizNum || compData.businessNumber || currentUser?.businessNo || currentUser?.bizNum;
+              const autoCeo = compData.ceo || compData.representative || currentUser?.name || currentUser?.ceo;
+              const autoTel = compData.phone || compData.managerContact || compData.tel || currentUser?.phone || currentUser?.tel;
+              const autoEmail = compData.email || currentUser?.email;
+              const autoAddress = compData.address;
+              const autoType = compData.type;
 
-                let changed = false;
-                const nextComp = { ...prevComp };
-                if (!nextComp.name && autoName) { nextComp.name = autoName; changed = true; }
-                if (!nextComp.bizNum && autoBizNum) { nextComp.bizNum = autoBizNum; changed = true; }
-                if (!nextComp.ceo && autoCeo) { nextComp.ceo = autoCeo; changed = true; }
-                if (!nextComp.tel && autoTel) { nextComp.tel = autoTel; changed = true; }
-                if (!nextComp.email && autoEmail) { nextComp.email = autoEmail; changed = true; }
-                if (!nextComp.address && autoAddress) { nextComp.address = autoAddress; changed = true; }
-                if (!nextComp.type && autoType) { nextComp.type = autoType; changed = true; }
+              let changed = false;
+              const nextComp = { ...prevComp };
+              if (!nextComp.name && autoName) { nextComp.name = autoName; changed = true; }
+              if (!nextComp.bizNum && autoBizNum) { nextComp.bizNum = autoBizNum; changed = true; }
+              if (!nextComp.ceo && autoCeo) { nextComp.ceo = autoCeo; changed = true; }
+              if (!nextComp.tel && autoTel) { nextComp.tel = autoTel; changed = true; }
+              if (!nextComp.email && autoEmail) { nextComp.email = autoEmail; changed = true; }
+              if (!nextComp.address && autoAddress) { nextComp.address = autoAddress; changed = true; }
+              if (!nextComp.type && autoType) { nextComp.type = autoType; changed = true; }
 
-                if (changed) {
-                  const updated = { ...prev, company: nextComp };
-                  try {
-                    localStorage.setItem(`systemSettings_${companyId}`, JSON.stringify(updated));
-                  } catch {}
-                  return updated;
-                }
-                return prev;
-              });
-            }
-          })(),
-          getDoc(doc(db, 'companies', companyId, 'settings', 'systemSettings')).then(sysSnap => {
+              if (changed) {
+                const updated = { ...prev, company: nextComp };
+                try {
+                  localStorage.setItem(`systemSettings_${companyId}`, JSON.stringify(updated));
+                } catch {}
+                return updated;
+              }
+              return prev;
+            });
+          }
+
+          try {
+            const sysSnap = bootstrapSnapMap.get('systemSettings') || await getDoc(doc(db, 'companies', companyId, 'settings', 'systemSettings'));
             if (sysSnap.exists()) {
               const val = sysSnap.data()?.value;
               if (val) {
@@ -1629,8 +1673,12 @@ function App({ authSession }) {
                 });
               }
             }
-          }).catch(e => console.warn('Error fetching systemSettings in mobile:', e)),
-          getDoc(doc(db, 'companies', companyId, 'settings', 'recentActivity')).then(raSnap => {
+          } catch (e) {
+            console.warn('Error fetching systemSettings in mobile:', e);
+          }
+
+          try {
+            const raSnap = bootstrapSnapMap.get('recentActivity') || await getDoc(doc(db, 'companies', companyId, 'settings', 'recentActivity'));
             if (raSnap.exists()) {
               const raData = raSnap.data();
               if (raData.retentionPeriod !== undefined) {
@@ -1642,8 +1690,10 @@ function App({ authSession }) {
                 localStorage.setItem(`deletedActivityIds_${companyId}`, JSON.stringify(raData.deletedActivityIds));
               }
             }
-          }).catch(e => console.warn('Error fetching recentActivity settings in mobile:', e))
-        ]);
+          } catch (e) {
+            console.warn('Error fetching recentActivity settings in mobile:', e);
+          }
+        }
       }
 
       // 2. Ultra-lightweight Bundle Sync (metadata/syncState 1 Read -> download only modified bundles)
@@ -1743,7 +1793,7 @@ function App({ authSession }) {
           }
           setSyncedCollections(prev => ({ ...prev, [colName]: true }));
         }
-      }, undefined, onlyIfOutdated);
+      }, undefined, onlyIfOutdated, bootstrapSnapMap.get('syncState') || null);
 
       // 원격 번들 동기화 이후에만 회원사 기본 창고 및 대표 계정 자동 보장 (로그아웃 후 재로그인 시 기존 서버 데이터 덮어쓰기 방지)
       const activeUserAfterSync = currentUserRef.current;
@@ -1826,11 +1876,10 @@ function App({ authSession }) {
         }
       }
 
-      // 3. Single docs within company sub-collection (parallel fetch)
+      // 3. Single docs within company sub-collection (hydrated from bootstrap batch; no duplicate systemSettings read)
       const singleDocs = onlyIfOutdated
         ? [{ name: 'inventory', setter: setInventory, defaultVal: {} }]
         : [
-            { name: 'systemSettings', setter: setSystemSettings },
             { name: 'inventory', setter: setInventory, defaultVal: {} },
             { name: 'physicalInventory', setter: setPhysicalInventory, defaultVal: {} },
             { name: 'licenseData', setter: setLicenseData },
@@ -1843,15 +1892,15 @@ function App({ authSession }) {
       await Promise.all(singleDocs.map(async (sd) => {
         let loaded = false;
         try {
-          let docRef;
+          let sSnap = null;
           if ((sd.name === 'favoriteMenus' || sd.name === 'dashboardConfig') && currentUser?.userId) {
-            docRef = doc(db, 'companies', companyId, 'userSettings', currentUser.userId + '_' + sd.name);
+            const docRef = doc(db, 'companies', companyId, 'userSettings', currentUser.userId + '_' + sd.name);
+            sSnap = await getDoc(docRef);
           } else {
-            docRef = doc(db, 'companies', companyId, 'settings', sd.name);
+            sSnap = bootstrapSnapMap.get(sd.name) || await getDoc(doc(db, 'companies', companyId, 'settings', sd.name));
           }
 
-          const sSnap = await getDoc(docRef);
-          if (sSnap.exists() && sSnap.data()?._redirectedToOperations !== true) {
+          if (sSnap && sSnap.exists() && sSnap.data()?._redirectedToOperations !== true) {
             const rawVal = sSnap.data().value;
             const dataVal =
               sd.name === 'favoriteMenus' && Array.isArray(rawVal)
@@ -1890,11 +1939,9 @@ function App({ authSession }) {
         }
       }));
 
-      // 사용자별 대시보드 달력/위젯 최종 상태 1회 동기화 (레거시 문서 폴백 포함)
-      const activeUser = currentUserRef.current || currentUser;
+      // 사용자별 대시보드 달력/위젯 최종 상태 1회 동기화 (bootstrap 배치에서 즉시 로드)
       if (activeUser) {
         try {
-          const candidateDocIds = getDashboardConfigCandidateDocIds(activeUser);
           const canonicalDocId = candidateDocIds[0] || resolveDashboardUserId(activeUser) || 'user';
           let remoteRaw = null;
           let loadedFromLegacyDoc = false;
@@ -1902,7 +1949,7 @@ function App({ authSession }) {
           for (let i = 0; i < candidateDocIds.length; i++) {
             const docId = candidateDocIds[i];
             try {
-              const snap = await getDoc(doc(db, 'companies', companyId, 'userDashboardConfig', String(docId)));
+              const snap = bootstrapSnapMap.get(`dash_${i}`) || await getDoc(doc(db, 'companies', companyId, 'userDashboardConfig', String(docId)));
               if (snap.exists()) {
                 remoteRaw = snap.data();
                 loadedFromLegacyDoc = i > 0;

@@ -317,20 +317,21 @@ export const getLocalBundle = (companyId, colName) => {
   }
 };
 
-const runWithConcurrency = async (items, limit, worker) => {
-  const queue = Array.isArray(items) ? [...items] : [];
-  if (queue.length === 0) return;
-  const workerCount = Math.max(1, Math.min(limit, queue.length));
+export const runWithConcurrency = async (items, limit, worker) => {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return [];
+  const results = new Array(list.length);
+  let nextIdx = 0;
+  const workerCount = Math.max(1, Math.min(limit, list.length));
   await Promise.all(
     Array.from({ length: workerCount }, async () => {
-      while (queue.length > 0) {
-        const nextItem = queue.shift();
-        if (nextItem !== undefined) {
-          await worker(nextItem);
-        }
+      while (nextIdx < list.length) {
+        const currentIdx = nextIdx++;
+        results[currentIdx] = await worker(list[currentIdx], currentIdx);
       }
     })
   );
+  return results;
 };
 
 /**
@@ -403,17 +404,20 @@ export const fetchBundle = async (companyId, colName, prefetchedSnap = null) => 
       let rawList = [];
 
       // Support transparent multi-document chunking for large datasets (> 1MB)
+      // Batch chunks into payload-safe slices of 10 (max ~2.4MB, safely under Vercel 4.5MB limit)
+      // and fetch up to 3 slices concurrently while preserving exact chunk order.
       if (data.isChunked && data.chunkCount > 0) {
-        const chunkRefs = [];
-        for (let i = 0; i < data.chunkCount; i++) {
-          chunkRefs.push(doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${i}`));
+        const chunkSlices = [];
+        for (let i = 0; i < data.chunkCount; i += 10) {
+          const groupCount = Math.min(10, data.chunkCount - i);
+          const sliceRefs = [];
+          for (let j = 0; j < groupCount; j++) {
+            sliceRefs.push(doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${i + j}`));
+          }
+          chunkSlices.push(sliceRefs);
         }
-        const chunkSnaps = [];
-        for (let offset = 0; offset < chunkRefs.length; offset += 25) {
-          const slice = chunkRefs.slice(offset, offset + 25);
-          const batchSnaps = await getDocsByRefs(slice);
-          chunkSnaps.push(...batchSnaps);
-        }
+        const batchResults = await runWithConcurrency(chunkSlices, 3, (slice) => getDocsByRefs(slice));
+        const chunkSnaps = batchResults.flat();
         rawList = chunkSnaps.flatMap(s => (s.exists() && s.data()?.list) ? s.data().list : []);
       } else {
         rawList = data.list || data.items || [];
@@ -955,20 +959,32 @@ export const saveBundleItem = async (companyId, colName, item, action = 'upsert'
  * Reads syncState metadata document once, checks version difference, and fetches only updated bundles.
  * Zero background snapshot listeners!
  */
-export const syncBundlesOnce = async (companyId, onBundleChange, targetCollections = BUNDLE_COLLECTIONS, onlyIfOutdated = false) => {
+export const syncBundlesOnce = async (
+  companyId,
+  onBundleChange,
+  targetCollections = BUNDLE_COLLECTIONS,
+  onlyIfOutdated = false,
+  prefetchedSyncStateSnap = null
+) => {
   if (!companyId || !db) return;
   targetCollections=(targetCollections||BUNDLE_COLLECTIONS).filter(col=>canReadBundle(companyId,col));
   try {
     const syncStateRef = doc(db, 'companies', companyId, 'metadata', 'syncState');
-    const snapshot = await getDoc(syncStateRef);
+    const snapshot = prefetchedSyncStateSnap || await getDoc(syncStateRef);
 
     const prefetchBundleSnaps = async (cols) => {
       const snapMap = new Map();
       if (!Array.isArray(cols) || cols.length === 0) return snapMap;
-      for (let offset = 0; offset < cols.length; offset += 25) {
-        const slice = cols.slice(offset, offset + 25);
+      const slices = [];
+      for (let offset = 0; offset < cols.length; offset += 20) {
+        slices.push(cols.slice(offset, offset + 20));
+      }
+      const batchSnapsList = await runWithConcurrency(slices, 2, async (slice) => {
         const refs = slice.map(colName => doc(db, 'companies', companyId, 'bundles', colName));
         const snaps = await getDocsByRefs(refs);
+        return { slice, snaps };
+      });
+      for (const { slice, snaps } of batchSnapsList) {
         slice.forEach((colName, idx) => {
           if (snaps[idx]) snapMap.set(colName, snaps[idx]);
         });
@@ -997,6 +1013,7 @@ export const syncBundlesOnce = async (companyId, onBundleChange, targetCollectio
         return !(onlyIfOutdated && localVer > 0);
       }
       const serverVer = Number(serverColState.version || 0);
+      if (serverColState.isReset === true) return true;
       if (onlyIfOutdated && localVer >= serverVer && localVer > 0) return false;
       return serverVer > localVer || localVer === 0;
     });
@@ -1192,7 +1209,7 @@ export const saveInventorySnapshotToOperations = async (companyId, keyName, inve
   try {
     const opsSnap = await getDoc(doc(db, 'companies', companyId, 'bundles', 'operations'));
     if (opsSnap.exists()) {
-      existingOps = await fetchBundle(companyId, 'operations');
+      existingOps = await fetchBundle(companyId, 'operations', opsSnap);
     }
   } catch (e) {}
   const otherEntries = (Array.isArray(existingOps) ? existingOps : []).filter(
@@ -1271,7 +1288,7 @@ export const loadInventorySnapshotFromOperations = async (companyId, keyName) =>
   try {
     const opsSnap = await getDoc(doc(db, 'companies', companyId, 'bundles', 'operations'));
     if (!opsSnap.exists()) return null;
-    const ops = await fetchBundle(companyId, 'operations');
+    const ops = await fetchBundle(companyId, 'operations', opsSnap);
     if (!Array.isArray(ops) || ops.length === 0) return null;
     const matching = ops.filter((item) => item && item.snapshotKey === keyName);
     if (matching.length === 0) return null;
