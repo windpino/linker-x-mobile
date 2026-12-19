@@ -9,6 +9,7 @@ import { exportToExcel } from '../utils/excelUtils';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 import PartnerSearchInput from './PartnerSearchInput';
+import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 
 const DepositSlipManagement = ({
   onClose,
@@ -25,6 +26,7 @@ const DepositSlipManagement = ({
   zIndex
 }) => {
   const today = new Date();
+  const { confirm: openConfirm, dialogProps: confirmDialogProps } = useConfirmDialog();
   const y = today.getFullYear();
   const m = String(today.getMonth() + 1).padStart(2, '0');
   const d = String(today.getDate()).padStart(2, '0');
@@ -438,14 +440,20 @@ const DepositSlipManagement = ({
   };
 
   const handleDeleteSlip = async (slip) => {
-    if (!window.confirm(`[${slip.partner}] 거래처의 입금전표 (금액: ${(slip.totalAmount || 0).toLocaleString()}원)를 정말 삭제하시겠습니까?`)) {
+    const confirmed = await openConfirm({
+      title: '입금전표 삭제 확인',
+      message: `[${slip.partner}] 거래처의 입금전표 (금액: ${(slip.totalAmount || 0).toLocaleString()}원)를 정말 삭제하시겠습니까?`,
+      confirmText: '삭제',
+      cancelText: '취소',
+      variant: 'danger'
+    });
+    if (!confirmed) {
       return;
     }
 
     try {
       if (slip.isDepositOnly) {
         await onDeleteInvoice(slip.invoiceId);
-        alert(`거래처 [${slip.partner}]의 입금전표가 정상적으로 삭제되었습니다.`);
       } else if (slip.rawInvoice) {
         const raw = slip.rawInvoice;
         const curList = Array.isArray(raw.paymentList) ? [...raw.paymentList] : [];
@@ -1089,7 +1097,7 @@ const DepositSlipManagement = ({
           </div>
         </div>
       )}
-
+      <ConfirmDialogModal {...confirmDialogProps} />
     </WindowModal>
   );
 };

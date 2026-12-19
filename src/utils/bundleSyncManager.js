@@ -144,6 +144,70 @@ export const getUtf8ByteLength = (str) => {
   return unescape(encodeURIComponent(str)).length;
 };
 
+/**
+ * Deterministic fast dual-32bit hash (FNV-1a + djb2 + length) for chunk diffing.
+ */
+export const computeBundleChunkHash = (str) => {
+  const s = typeof str === 'string' ? str : JSON.stringify(str ?? '');
+  let h1 = 0x811c9dc5;
+  let h2 = 5381;
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 = Math.imul(h2, 33) ^ code;
+  }
+  return `${s.length}:${(h1 >>> 0).toString(16)}_${(h2 >>> 0).toString(16)}`;
+};
+
+const syncedChunkHashesMap = new Map();
+const getChunkHashesKey = (companyId, colName) => `bundle_chunk_hashes_${colName}_${companyId}`;
+
+export const getSyncedChunkHashes = (companyId, colName) => {
+  if (!companyId || !colName) return null;
+  const key = getChunkHashesKey(companyId, colName);
+  const mem = syncedChunkHashesMap.get(key);
+  if (mem && Array.isArray(mem.hashes)) return mem;
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.hashes)) {
+      syncedChunkHashesMap.set(key, parsed);
+      return parsed;
+    }
+  } catch (e) {}
+  return null;
+};
+
+export const setSyncedChunkHashes = (companyId, colName, state) => {
+  if (!companyId || !colName || !state || !Array.isArray(state.hashes)) return;
+  const key = getChunkHashesKey(companyId, colName);
+  const normalized = {
+    version: Number(state.version || 0),
+    chunkCount: Number(state.chunkCount ?? state.hashes.length),
+    hashes: state.hashes.map(String)
+  };
+  syncedChunkHashesMap.set(key, normalized);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(key, JSON.stringify(normalized));
+    } catch (e) {}
+  }
+};
+
+export const clearSyncedChunkHashes = (companyId, colName) => {
+  if (!companyId || !colName) return;
+  const key = getChunkHashesKey(companyId, colName);
+  syncedChunkHashesMap.delete(key);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(key);
+    } catch (e) {}
+  }
+};
+
 export const sanitizeFirestoreValue = (value, options = {}) => {
   const stripLargeDataUri = Boolean(options?.stripLargeDataUri);
   const sanitizeInner = (val) => {
@@ -402,6 +466,7 @@ export const fetchBundle = async (companyId, colName, prefetchedSnap = null) => 
     if (snap.exists()) {
       const data = snap.data();
       let rawList = [];
+      let fetchedChunkHashes = null;
 
       // Support transparent multi-document chunking for large datasets (> 1MB)
       // Batch chunks into payload-safe slices of 10 (max ~2.4MB, safely under Vercel 4.5MB limit)
@@ -418,7 +483,15 @@ export const fetchBundle = async (companyId, colName, prefetchedSnap = null) => 
         }
         const batchResults = await runWithConcurrency(chunkSlices, 3, (slice) => getDocsByRefs(slice));
         const chunkSnaps = batchResults.flat();
-        rawList = chunkSnaps.flatMap(s => (s.exists() && s.data()?.list) ? s.data().list : []);
+        fetchedChunkHashes = [];
+        rawList = [];
+        for (const s of chunkSnaps) {
+          const chunkItems = (s.exists() && Array.isArray(s.data()?.list)) ? s.data().list : [];
+          fetchedChunkHashes.push(computeBundleChunkHash(JSON.stringify(chunkItems)));
+          for (let k = 0; k < chunkItems.length; k++) {
+            rawList.push(chunkItems[k]);
+          }
+        }
       } else {
         rawList = data.list || data.items || [];
       }
@@ -442,6 +515,7 @@ export const fetchBundle = async (companyId, colName, prefetchedSnap = null) => 
       // automatically reconcile and recover from the collection (only once per empty state)!
       const reconciledFlagKey = `bundle_reconciled_${colName}_${companyId}`;
       if (data.isReset) {
+        clearSyncedChunkHashes(companyId, colName);
         try {
           localStorage.setItem(reconciledFlagKey, 'true');
         } catch (e) {}
@@ -492,6 +566,15 @@ export const fetchBundle = async (companyId, colName, prefetchedSnap = null) => 
       }
 
       const version = Number(data.version || 1);
+      if (data.isChunked && Array.isArray(fetchedChunkHashes)) {
+        setSyncedChunkHashes(companyId, colName, {
+          version,
+          chunkCount: Number(data.chunkCount || 0),
+          hashes: fetchedChunkHashes
+        });
+      } else {
+        clearSyncedChunkHashes(companyId, colName);
+      }
       try {
         localStorage.setItem(`bundle_chunks_${colName}_${companyId}`, String(data.isChunked ? Number(data.chunkCount || 0) : 0));
       } catch (e) {}
@@ -576,17 +659,33 @@ const prepareBundleCleanList = (companyId, colName, list) => {
   }).filter(Boolean);
 };
 
-const writeChunksBatched = async (companyId, colName, chunks, nowIso, totalItems, onProgress) => {
+const writeChunksBatched = async (companyId, colName, chunks, nowIso, totalItems, onProgress, diffOptions = {}) => {
   const MAX_BATCH_WRITES = 6;
   const MAX_BATCH_BYTES = 1800000;
+  const CONCURRENCY = 4;
+  const { prevHashes = null, nextHashes = null, preSerializedChunks = null } = diffOptions || {};
   const batches = [];
   let currentEntries = [];
   let currentBytes = 0;
+  let skippedChunks = 0;
+  let skippedItems = 0;
 
   for (let chunkIdx = 0; chunkIdx < chunks.length; chunkIdx++) {
     const chunkList = chunks[chunkIdx];
+    if (
+      Array.isArray(prevHashes) &&
+      Array.isArray(nextHashes) &&
+      prevHashes[chunkIdx] &&
+      prevHashes[chunkIdx] === nextHashes[chunkIdx]
+    ) {
+      skippedChunks += 1;
+      skippedItems += chunkList.length;
+      continue;
+    }
     const payload = { list: chunkList, updatedAt: nowIso };
-    const entryBytes = getUtf8ByteLength(JSON.stringify(payload));
+    const entryBytes = preSerializedChunks?.[chunkIdx]
+      ? (getUtf8ByteLength(preSerializedChunks[chunkIdx]) + 45)
+      : getUtf8ByteLength(JSON.stringify(payload));
     if (
       currentEntries.length > 0 &&
       (currentEntries.length >= MAX_BATCH_WRITES || currentBytes + entryBytes > MAX_BATCH_BYTES)
@@ -603,16 +702,28 @@ const writeChunksBatched = async (companyId, colName, chunks, nowIso, totalItems
     batches.push(currentEntries);
   }
 
-  let uploadedChunks = 0;
-  let uploadedItems = 0;
-  for (let i = 0; i < batches.length; i += 2) {
-    const pair = batches.slice(i, i + 2);
+  let uploadedChunks = skippedChunks;
+  let uploadedItems = skippedItems;
+  if (batches.length === 0) {
+    if (typeof onProgress === 'function') {
+      onProgress({
+        uploadedChunks: chunks.length,
+        totalChunks: chunks.length,
+        uploadedItems: totalItems,
+        totalItems
+      });
+    }
+    return { uploadedChunks: 0, skippedChunks, totalChunks: chunks.length };
+  }
+
+  for (let i = 0; i < batches.length; i += CONCURRENCY) {
+    const group = batches.slice(i, i + CONCURRENCY);
     await Promise.all(
-      pair.map((batchEntries) =>
+      group.map((batchEntries) =>
         writeWithRetry(() => writeDocsBatch(batchEntries.map(({ ref, data }) => ({ ref, data }))))
       )
     );
-    for (const batchEntries of pair) {
+    for (const batchEntries of group) {
       uploadedChunks += batchEntries.length;
       uploadedItems += batchEntries.reduce((sum, e) => sum + e.itemCount, 0);
     }
@@ -625,6 +736,7 @@ const writeChunksBatched = async (companyId, colName, chunks, nowIso, totalItems
       });
     }
   }
+  return { uploadedChunks: uploadedChunks - skippedChunks, skippedChunks, totalChunks: chunks.length };
 };
 
 /**
@@ -637,7 +749,8 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
   try {
     const cleanList = prepareBundleCleanList(companyId, colName, list);
 
-    const nextVer = Math.max(getLocalVersion(companyId, colName) + 1, Math.floor(Date.now() / 1000));
+    const curLocalVer = getLocalVersion(companyId, colName);
+    const nextVer = Math.max(curLocalVer + 1, Math.floor(Date.now() / 1000));
     const nowIso = new Date().toISOString();
     const bundleDocRef = doc(db, 'companies', companyId, 'bundles', colName);
     const jsonStr = JSON.stringify(cleanList);
@@ -681,7 +794,22 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
       }
       chunkCount = chunks.length;
 
-      await writeChunksBatched(companyId, colName, chunks, nowIso, cleanList.length, options?.onProgress);
+      const preSerializedChunks = chunks.map(c => JSON.stringify(c));
+      const nextHashes = preSerializedChunks.map(computeBundleChunkHash);
+      const prevHashState = getSyncedChunkHashes(companyId, colName);
+      const prevHashes = (
+        !options?.forceFullUpload &&
+        prevHashState &&
+        Number(prevHashState.version) === Number(curLocalVer) &&
+        Number(prevHashState.chunkCount) === Number(oldChunkCount) &&
+        Array.isArray(prevHashState.hashes)
+      ) ? prevHashState.hashes : null;
+
+      await writeChunksBatched(companyId, colName, chunks, nowIso, cleanList.length, options?.onProgress, {
+        prevHashes,
+        nextHashes,
+        preSerializedChunks
+      });
 
       // Delete surplus chunks if new chunk count is smaller
       if (oldChunkCount > chunks.length) {
@@ -713,6 +841,11 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
           options: { merge: true }
         }
       ]));
+      setSyncedChunkHashes(companyId, colName, {
+        version: nextVer,
+        chunkCount: chunks.length,
+        hashes: nextHashes
+      });
       try { localStorage.setItem(chunkCountKey, String(chunks.length)); } catch (e) {}
     } else {
       // Prune old chunks if shrinking from chunked to non-chunked (or empty)
@@ -744,6 +877,7 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
           options: { merge: true }
         }
       ]));
+      clearSyncedChunkHashes(companyId, colName);
       try { localStorage.setItem(chunkCountKey, '0'); } catch (e) {}
       if (typeof options?.onProgress === 'function') {
         options.onProgress({

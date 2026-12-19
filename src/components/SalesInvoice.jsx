@@ -4,6 +4,7 @@ import { FileText, Plus, Search, Trash2, Printer, Save, Wallet, BookOpen, Refres
 import { format } from 'date-fns';
 import WindowModal from './WindowModal';
 import PartnerSearchInput from './PartnerSearchInput';
+import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 import { matchesInitialSound, convertEnToKo } from '../utils/koreanUtils';
 import { getStaffWarehouse, isMainWarehouse } from '../utils/warehouseUtils';
 import './PurchaseInvoice.css';
@@ -22,6 +23,7 @@ import { buildSalesInvoiceReceiptData } from '../utils/thermalPrinter/escposRast
 import { printReceiptData, classifyPrinterError } from '../utils/thermalPrinter/bluetoothPrinter';
 
 const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInvoices = [], editingInvoice = null, onOpenLedger, onOpenDepositSlip, onDeleteInvoice, onPrintTaxInvoice, zIndex, selectedDate, currentUser, warehouses = [], specialPrices = [], setSpecialPrices, inventory = [], warnNoStock = true, saveMode = 'auto', themeColor: propThemeColor }) => {
+  const { confirm: openConfirm, dialogProps: confirmDialogProps } = useConfirmDialog();
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [showReceiptSignature, setShowReceiptSignature] = useState(() => {
     try {
@@ -327,11 +329,18 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   const outstandingBalance = totalAmount - (Number(invoiceData.receivedAmount) || 0) - (Number(invoiceData.discount) || 0);
 
   const handleClearAllItems = async () => {
-    if (!window.confirm('품목전체를 삭제하시겠습니까?')) return;
+    const confirmed = await openConfirm({
+      title: '품목 전체 삭제 확인',
+      message: '품목전체를 삭제하시겠습니까?',
+      confirmText: '삭제',
+      cancelText: '취소',
+      variant: 'danger'
+    });
+    if (!confirmed) return;
     
     // 기존에 저장된 전표인 경우 Firebase 서버 삭제 완료 후 화면 초기화
-    const idToDelete = (currentIndex >= 0 && partnerDayInvoices[currentIndex]?.id) || invoiceData.id;
-    const isSavedInvoice = Boolean(idToDelete && (salesInvoices || []).some(si => String(si.id) === String(idToDelete)));
+    const idToDelete = (currentIndex >= 0 && (partnerDayInvoices[currentIndex]?.id || partnerDayInvoices[currentIndex]?._docId || partnerDayInvoices[currentIndex]?.docId)) || invoiceData.id || invoiceData._docId || invoiceData.docId;
+    const isSavedInvoice = Boolean(idToDelete && (salesInvoices || []).some(si => si && (String(si.id) === String(idToDelete) || String(si._docId || '') === String(idToDelete) || String(si.docId || '') === String(idToDelete))));
     if (isSavedInvoice && onDeleteInvoice) {
       const ok = await onDeleteInvoice(idToDelete);
       if (ok === false) return;
@@ -789,7 +798,14 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   };
 
   const handleDeletePaymentSlip = async (slipId) => {
-    if (!window.confirm('해당 입금/수금 전표 내역을 삭제하시겠습니까?')) return;
+    const confirmed = await openConfirm({
+      title: '입금/수금 전표 삭제 확인',
+      message: '해당 입금/수금 전표 내역을 삭제하시겠습니까?',
+      confirmText: '삭제',
+      cancelText: '취소',
+      variant: 'danger'
+    });
+    if (!confirmed) return;
     const currentList = Array.isArray(invoiceData.paymentList) ? invoiceData.paymentList : [];
     const nextList = currentList.filter(p => p.id !== slipId);
 
@@ -797,10 +813,11 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
 
     // 품목도 없고(입금전표), 남은 입금내역도 전혀 없다면 -> 전표 자체를 완전 삭제 처리!
     if (hasNoItems && nextList.length === 0) {
-      if (invoiceData.id && onDeleteInvoice) {
-        await onDeleteInvoice(invoiceData.id);
+      const idToDelete = invoiceData.id || invoiceData._docId || invoiceData.docId;
+      if (idToDelete && onDeleteInvoice) {
+        const ok = await onDeleteInvoice(idToDelete);
+        if (ok === false) return;
       }
-      alert('입금전표가 완전히 삭제되었습니다.');
       onClose && onClose();
       return;
     }
@@ -826,7 +843,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     await handleAutoSave(updatedInvoice);
   };
 
-  const handleAddItem = () => {
+  const handleAddItem = async () => {
     if (!invoiceData.partner) {
       alert('거래처가 등록되지 않았습니다.');
       return;
@@ -844,7 +861,13 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
       const stockQty = getStockQty(selectedProduct.id, currentWarehouse) || 0;
 
       if (qty > stockQty) {
-        const confirmed = window.confirm('재고가 부족합니다. 그래도 추가할까요?');
+        const confirmed = await openConfirm({
+          title: '재고 부족 확인',
+          message: '재고가 부족합니다. 그래도 추가할까요?',
+          confirmText: '추가 진행',
+          cancelText: '취소',
+          variant: 'primary'
+        });
         if (!confirmed) return;
       }
     }
@@ -967,8 +990,8 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   const handleDeleteItem = async (itemId) => {
     const updatedItems = (invoiceData.items || []).filter(i => i.id !== itemId);
     if (updatedItems.length === 0) {
-      const idToDelete = (currentIndex >= 0 && partnerDayInvoices[currentIndex]?.id) || invoiceData.id;
-      const isSavedInvoice = Boolean(idToDelete && (salesInvoices || []).some(si => String(si.id) === String(idToDelete)));
+      const idToDelete = (currentIndex >= 0 && (partnerDayInvoices[currentIndex]?.id || partnerDayInvoices[currentIndex]?._docId || partnerDayInvoices[currentIndex]?.docId)) || invoiceData.id || invoiceData._docId || invoiceData.docId;
+      const isSavedInvoice = Boolean(idToDelete && (salesInvoices || []).some(si => si && (String(si.id) === String(idToDelete) || String(si._docId || '') === String(idToDelete) || String(si.docId || '') === String(idToDelete))));
       if (isSavedInvoice && onDeleteInvoice) {
         const ok = await onDeleteInvoice(idToDelete);
         if (ok === false) return;
@@ -1324,9 +1347,16 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                       <button
                         onClick={async () => {
                           setIsMenuOpen(false);
-                          if (!window.confirm('현재 전표를 완전히 삭제하시겠습니까?')) return;
-                          const idToDelete = (currentIndex >= 0 && partnerDayInvoices[currentIndex]?.id) || invoiceData.id;
-                          const isSavedInvoice = Boolean(idToDelete && (salesInvoices || []).some(si => String(si.id) === String(idToDelete)));
+                          const confirmed = await openConfirm({
+                            title: '전표 삭제 확인',
+                            message: '현재 전표를 완전히 삭제하시겠습니까?',
+                            confirmText: '삭제',
+                            cancelText: '취소',
+                            variant: 'danger'
+                          });
+                          if (!confirmed) return;
+                          const idToDelete = (currentIndex >= 0 && (partnerDayInvoices[currentIndex]?.id || partnerDayInvoices[currentIndex]?._docId || partnerDayInvoices[currentIndex]?.docId)) || invoiceData.id || invoiceData._docId || invoiceData.docId;
+                          const isSavedInvoice = Boolean(idToDelete && (salesInvoices || []).some(si => si && (String(si.id) === String(idToDelete) || String(si._docId || '') === String(idToDelete) || String(si.docId || '') === String(idToDelete))));
                           if (isSavedInvoice && onDeleteInvoice) {
                             const ok = await onDeleteInvoice(idToDelete);
                             if (ok !== false) {
@@ -2640,6 +2670,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
           </div>
         </div>
       </div>
+      <ConfirmDialogModal {...confirmDialogProps} />
     </>
   );
 };

@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import WindowModal from './WindowModal';
 import PartnerSearchInput from './PartnerSearchInput';
+import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 import { DateNavButton, addDays } from '../utils/dateNavigationUtils';
 import { logPermissionViolation } from '../utils/errorLogger';
 
@@ -59,6 +60,7 @@ const DepositSlipModal = ({
   zIndex = 10200
 }) => {
   const todayStr = formatToday();
+  const { confirm: openConfirm, dialogProps: confirmDialogProps } = useConfirmDialog();
 
   const canIssuePastDateDeposit = useMemo(() => {
     if (
@@ -480,7 +482,14 @@ const DepositSlipModal = ({
       alert('과거일자 입금전표 삭제 권한이 없습니다.');
       return;
     }
-    if (!window.confirm(`[${formData.partner}] ${formData.date} 입금전표(${totalDeposit.toLocaleString()}원)를 삭제하시겠습니까?`)) return;
+    const confirmed = await openConfirm({
+      title: '입금전표 삭제 확인',
+      message: `[${formData.partner}] ${formData.date} 입금전표(${totalDeposit.toLocaleString()}원)를 삭제하시겠습니까?`,
+      confirmText: '삭제',
+      cancelText: '취소',
+      variant: 'danger'
+    });
+    if (!confirmed) return;
 
     try {
       const raw = formData.rawInvoice || (salesInvoices || []).find(inv => String(inv.id) === String(formData.invoiceId));
@@ -502,9 +511,9 @@ const DepositSlipModal = ({
         };
         await onSave(updated, false);
       } else if (onDeleteInvoice) {
-        await onDeleteInvoice(formData.invoiceId);
+        const ok = await onDeleteInvoice(formData.invoiceId);
+        if (ok === false) return;
       }
-      alert('입금전표가 삭제되었습니다.');
       onClose && onClose();
     } catch (err) {
       alert('삭제 처리 중 오류가 발생했습니다: ' + (err?.message || err));
@@ -1009,6 +1018,7 @@ const DepositSlipModal = ({
           </button>
         </div>
       </div>
+      <ConfirmDialogModal {...confirmDialogProps} />
     </WindowModal>
   );
 };

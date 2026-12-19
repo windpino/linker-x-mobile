@@ -3,6 +3,7 @@ import { ShoppingCart, Save, Package, RefreshCw, FileText, List, Check, AlertTri
 import WindowModal from './WindowModal';
 import PartnerSearchInput from './PartnerSearchInput';
 import HelpTooltip from './common/HelpTooltip';
+import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { getStaffWarehouse, isMainWarehouse } from '../utils/warehouseUtils';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
@@ -35,6 +36,7 @@ const SalesOrder = ({
   themeColor: propThemeColor 
 }) => {
   const mainWH = getMainWarehouseName(warehouses);
+  const { confirm: openConfirm, dialogProps: confirmDialogProps } = useConfirmDialog();
   const staffWH = resolveUserOwnWarehouse({ currentUser, staffList, warehouses });
   const specialPricesRef = useRef(specialPrices);
   specialPricesRef.current = specialPrices;
@@ -804,10 +806,17 @@ const SalesOrder = ({
             {editingOrder && onDeleteOrder && (
               <button 
                 type="button"
-                onClick={() => {
-                  if (window.confirm('정말 이 수주를 삭제하시겠습니까?')) {
-                    onDeleteOrder(orderData.id);
-                    onClose();
+                onClick={async () => {
+                  const confirmed = await openConfirm({
+                    title: '수주 삭제 확인',
+                    message: '정말 이 수주를 삭제하시겠습니까?',
+                    confirmText: '삭제',
+                    cancelText: '취소',
+                    variant: 'danger'
+                  });
+                  if (confirmed) {
+                    const ok = await onDeleteOrder(orderData.id);
+                    if (ok !== false) onClose();
                   }
                 }} 
                 style={{
@@ -871,6 +880,7 @@ const SalesOrder = ({
           {toast.message}
         </div>
       )}
+      <ConfirmDialogModal {...confirmDialogProps} />
 </WindowModal>
   );
 };

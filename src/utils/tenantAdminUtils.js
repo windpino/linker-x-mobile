@@ -312,20 +312,72 @@ export function normalizeStaffWithRepresentative(staffList = [], companyInfo = n
     return s;
   });
 
-  if (!foundRep && repEmail && cid && cid !== 'linker_x_hq') {
-    const repUserId = repEmail.includes('@') ? repEmail.split('@')[0] : 'admin';
+  const canSynthesizeRep = Boolean(
+    !foundRep &&
+    cid &&
+    cid !== 'linker_x_hq' &&
+    (repEmail || (allowCurrentUserRepFallback && (ownerUid || currentUser?.name || currentUser?.userId)))
+  );
+  if (canSynthesizeRep) {
+    const fallbackRepName =
+      (companyInfo?.ceo && String(companyInfo.ceo).trim()) ||
+      (allowCurrentUserRepFallback && currentUser?.name && String(currentUser.name).trim()) ||
+      '대표자';
+    const repUserId = repEmail.includes('@')
+      ? repEmail.split('@')[0]
+      : ((allowCurrentUserRepFallback && currentUser?.userId) ? String(currentUser.userId).trim() : 'admin');
     const synthesizedId = ownerUid || `rep_${cid}`;
-    const alreadyExists = nextList.some(
-      s => String(s.id || '') === String(synthesizedId) || String(s._docId || '') === String(synthesizedId)
-    );
-    if (!alreadyExists) {
+    const existingAdminIdx = nextList.findIndex(s => {
+      const isResigned = s.resigned === true || s.accountStatus === 'revoked' || s.membershipStatus === 'resigned';
+      if (isResigned) return false;
+      if (String(s.id || '') === String(synthesizedId) || String(s._docId || '') === String(synthesizedId)) {
+        return true;
+      }
+      if (ownerUid && [s.linkedUid, s.authUid, s.uid, s.id].filter(Boolean).map(String).includes(ownerUid)) {
+        return true;
+      }
+      if (repEmail && [s.linkedEmail, s.email, s.invitationEmail, s.userId].map(normalizeEmail).includes(repEmail)) {
+        return true;
+      }
+      if (
+        fallbackRepName !== '대표자' &&
+        String(s.name || '').trim() === fallbackRepName &&
+        isCompanyAdminIdentity(s, effectiveCompanyInfo)
+      ) {
+        return true;
+      }
+      return false;
+    });
+    if (existingAdminIdx >= 0) {
+      const existing = nextList[existingAdminIdx];
+      const nextJobTitle = isRepresentativeTitle(existing.jobTitle) ? existing.jobTitle : '대표';
+      const nextEmail = existing.email || repEmail || '';
+      const nextLinkedEmail = existing.linkedEmail || repEmail || existing.email || '';
+      const nextLinkedUid = existing.linkedUid || ownerUid || '';
+      nextList[existingAdminIdx] = {
+        ...existing,
+        ...(cid ? { companyId: cid } : {}),
+        isRepresentative: true,
+        isCompanyAdmin: true,
+        isMasterAdmin: true,
+        role: 'admin',
+        authRole: 'tenant_admin',
+        jobTitle: nextJobTitle,
+        email: nextEmail,
+        linkedEmail: nextLinkedEmail,
+        ...(nextLinkedUid ? { linkedUid: nextLinkedUid } : {}),
+        accountStatus: existing.accountStatus || 'linked',
+        permissions: { ...FULL_TENANT_ADMIN_PERMISSIONS, ...(existing.permissions || {}) }
+      };
+      changed = true;
+    } else {
       changed = true;
       nextList.unshift({
         id: synthesizedId,
         _docId: synthesizedId,
         userId: repUserId,
-        name: companyInfo?.ceo || (currentUser?.isRepresentative ? currentUser.name : '') || '대표자',
-        phone: (currentUser?.isRepresentative ? currentUser.phone : '') || '',
+        name: fallbackRepName,
+        phone: (allowCurrentUserRepFallback ? currentUser.phone : '') || '',
         email: repEmail,
         linkedEmail: repEmail,
         linkedUid: ownerUid || '',
@@ -334,7 +386,7 @@ export function normalizeStaffWithRepresentative(staffList = [], companyInfo = n
         jobTitle: '대표',
         department: '경영진',
         zone: '본사',
-        warehouse: '기본 창고',
+        warehouse: (allowCurrentUserRepFallback && currentUser?.warehouse && currentUser.warehouse !== '-') ? currentUser.warehouse : '기본 창고',
         isRepresentative: true,
         isCompanyAdmin: true,
         isMasterAdmin: true,

@@ -6,9 +6,11 @@ import { matchesInitialSound, convertEnToKo } from '../utils/koreanUtils';
 import './PurchaseInvoice.css';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 import HelpTooltip from './common/HelpTooltip';
+import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 
 const PurchaseInvoice = ({ onClose, products, partners, staffList, onSave, purchaseInvoices = [], editingInvoice = null, onOpenLedger, onDeleteInvoice, selectedDate, themeColor: propThemeColor, warehouses = [], currentUser }) => {
   const themeColor = propThemeColor || '#3b82f6';
+  const { confirm: openConfirm, dialogProps: confirmDialogProps } = useConfirmDialog();
 
   // ─── 컬럼 너비 (localStorage 복원) ───
   const COL_STORAGE_KEY = 'purchaseInvoice_colWidths';
@@ -289,12 +291,20 @@ const PurchaseInvoice = ({ onClose, products, partners, staffList, onSave, purch
 
   const handleClearAllItems = async () => {
     if (invoiceData.items.length === 0) return;
-    if (!window.confirm('품목전체를 삭제하시겠습니까?')) return;
+    const confirmed = await openConfirm({
+      title: '품목 전체 삭제 확인',
+      message: '품목전체를 삭제하시겠습니까?',
+      confirmText: '삭제',
+      cancelText: '취소',
+      variant: 'danger'
+    });
+    if (!confirmed) return;
     
     // 기존 저장된 전표인 경우 Firebase 서버 삭제 완료 후 화면 초기화
-    const isSavedInvoice = Boolean(invoiceData.id && (purchaseInvoices || []).some(inv => String(inv.id) === String(invoiceData.id)));
+    const idToDelete = invoiceData.id || invoiceData._docId || invoiceData.docId;
+    const isSavedInvoice = Boolean(idToDelete && (purchaseInvoices || []).some(inv => inv && (String(inv.id) === String(idToDelete) || String(inv._docId || '') === String(idToDelete) || String(inv.docId || '') === String(idToDelete))));
     if ((editingInvoice || isSavedInvoice) && onDeleteInvoice) {
-      const ok = await onDeleteInvoice(invoiceData.id);
+      const ok = await onDeleteInvoice(idToDelete);
       if (ok === false) return;
     }
     
@@ -875,6 +885,7 @@ const PurchaseInvoice = ({ onClose, products, partners, staffList, onSave, purch
           </div>
         </div>
       )}
+      <ConfirmDialogModal {...confirmDialogProps} />
     </WindowModal>
   );
 };

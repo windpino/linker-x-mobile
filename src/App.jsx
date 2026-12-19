@@ -4,7 +4,7 @@ import { withoutSecrets } from './auth/sanitize';
 import { persistProductsCollection, persistCategoriesCollection } from './utils/productSaveUtils';
 import { signOut } from 'firebase/auth';
 import { reauthenticate, callAuth } from './auth/client';
-import { FULL_TENANT_ADMIN_PERMISSIONS, isCompanyAdminIdentity, mergeSafeCurrentUserAfterStaffEdit } from './utils/tenantAdminUtils';
+import { FULL_TENANT_ADMIN_PERMISSIONS, isCompanyAdminIdentity, mergeSafeCurrentUserAfterStaffEdit, normalizeStaffWithRepresentative } from './utils/tenantAdminUtils';
 import { canUserViewSchedule, shouldNotifyUserForSchedule } from './utils/scheduleVisibility';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { 
@@ -1258,6 +1258,34 @@ function App({ authSession }) {
 
   const [companySettings, setCompanySettings] = useState(null);
 
+  const effectiveStaffList = React.useMemo(() => {
+    const baseList = Array.isArray(staffList) ? staffList : [];
+    const cid = currentUser?.companyId || '';
+    if (!cid || cid === 'linker_x_hq') return baseList;
+    if (
+      !currentUser ||
+      currentUser.authRole === 'tenant_staff' ||
+      currentUser.role === 'partner' ||
+      currentUser.authRole === 'partner' ||
+      currentUser.authRole === 'platform_admin' ||
+      currentUser.role === 'super_admin' ||
+      currentUser.isPlatformAdmin === true ||
+      !isCompanyAdminIdentity(currentUser)
+    ) {
+      return baseList;
+    }
+    const compInfo = {
+      companyId: cid,
+      name: companySettings?.name || systemSettings?.company?.name || currentUser?.companyName || '',
+      ceo: companySettings?.ceo || systemSettings?.company?.ceo || currentUser?.name || '',
+      ownerUid: companySettings?.ownerUid || currentUser?.authUid || currentUser?.uid || '',
+      representativeEmail: companySettings?.representativeEmail || companySettings?.email || currentUser?.representativeEmail || currentUser?.email || '',
+      email: companySettings?.email || currentUser?.email || ''
+    };
+    const { list: normalized } = normalizeStaffWithRepresentative(baseList, compInfo, currentUser);
+    return normalized;
+  }, [staffList, currentUser, companySettings, systemSettings?.company]);
+
   // Pre-fetch theme based on URL query (?company=ID)
   React.useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -1839,41 +1867,29 @@ function App({ authSession }) {
           }
 
           const resolvedStaff = resolveSyncedOrCachedList('staffList');
-          if ((!Array.isArray(resolvedStaff) || resolvedStaff.length === 0) && activeUserAfterSync.authRole !== 'tenant_staff' && activeUserAfterSync.role !== 'partner' && isCompanyAdminIdentity(activeUserAfterSync)) {
+          if (activeUserAfterSync.authRole !== 'tenant_staff' && activeUserAfterSync.role !== 'partner' && isCompanyAdminIdentity(activeUserAfterSync)) {
+            const baseStaff = Array.isArray(resolvedStaff) ? resolvedStaff : [];
             const repEmail = activeUserAfterSync.representativeEmail || activeUserAfterSync.email || '';
-            const repUserId = (repEmail && repEmail.includes('@'))
-              ? repEmail.split('@')[0]
-              : (activeUserAfterSync.userId || 'admin');
-            const repStaff = {
-              id: activeUserAfterSync.authUid || activeUserAfterSync.uid || `${companyId}_admin`,
-              _docId: activeUserAfterSync.authUid || activeUserAfterSync.uid || `${companyId}_admin`,
-              userId: repUserId,
-              name: activeUserAfterSync.name || '대표자',
-              phone: activeUserAfterSync.phone || '',
-              email: repEmail,
-              role: 'admin',
-              authRole: 'tenant_admin',
-              jobTitle: '대표',
-              department: '경영진',
-              zone: '본사',
-              warehouse: '기본 창고',
-              isRepresentative: true,
-              isCompanyAdmin: true,
-              isMasterAdmin: true,
-              _isSynthesizedRep: true,
-              accountStatus: 'linked',
-              linkedUid: activeUserAfterSync.authUid || activeUserAfterSync.uid || '',
-              linkedEmail: repEmail,
-              linkedAt: new Date().toISOString(),
-              sequence: 1,
-              permissions: { ...FULL_TENANT_ADMIN_PERMISSIONS },
+            const postSyncCompInfo = {
               companyId,
-              createdAt: '',
-              updatedAt: ''
+              name: companySettings?.name || systemSettings?.company?.name || activeUserAfterSync.companyName || '',
+              ceo: activeUserAfterSync.name || companySettings?.ceo || systemSettings?.company?.ceo || '대표자',
+              ownerUid: activeUserAfterSync.authUid || activeUserAfterSync.uid || '',
+              representativeEmail: repEmail,
+              email: repEmail
             };
-            setStaffList([repStaff]);
-            localStorage.setItem(`staffList_${companyId}`, JSON.stringify([repStaff]));
-            saveBundle(companyId, 'staffList', [repStaff]).catch(() => {});
+            const { list: normalizedStaff, changed: staffChanged } = normalizeStaffWithRepresentative(
+              baseStaff,
+              postSyncCompInfo,
+              activeUserAfterSync
+            );
+            if (staffChanged || normalizedStaff.length !== baseStaff.length) {
+              setStaffList(normalizedStaff);
+              try { localStorage.setItem(`staffList_${companyId}`, JSON.stringify(normalizedStaff)); } catch (e) {}
+              if (canWriteBundle(companyId, 'staffList')) {
+                saveBundle(companyId, 'staffList', normalizedStaff).catch(() => {});
+              }
+            }
           }
         } catch (initErr) {
           console.warn('Post-sync ensure rep staff & default warehouse error in mobile:', initErr);
@@ -2757,7 +2773,7 @@ function App({ authSession }) {
     }));
   };
 
-    const handleDeleteSalesInvoice = async (id) => enqueueInvoiceWrite(async () => {
+  const deleteSalesInvoiceInternal = async (id) => {
     const currentSalesInvoices = Array.isArray(salesInvoicesRef.current) ? salesInvoicesRef.current : (salesInvoices || []);
     const targetInv = currentSalesInvoices.find(si =>
       si && (
@@ -2770,15 +2786,19 @@ function App({ authSession }) {
       alert('수정/삭제 권한이 없습니다 (본인이 작성한 전표만 삭제 가능).');
       return false;
     }
+    const prevSalesInvoices = currentSalesInvoices;
+    const prevTransfers = Array.isArray(inventoryTransferHistoryRef.current) ? inventoryTransferHistoryRef.current : (inventoryTransferHistory || []);
+    const prevInventory = inventoryRef.current || inventory;
     try {
       const companyId = currentUser?.companyId;
       await ensureCompanyBundleScope(companyId, 'salesInvoices');
-      const nextInv = { ...inventory };
+      const nextInv = { ...prevInventory };
       const deletedTransferIds = new Set();
       const revertedMovements = [];
+      let directStockReverted = false;
 
       // 1. 매출전표와 연관된 재고이동 및 매출출고 이력 수집
-      const matchedTransfers = inventoryTransferHistory.filter(h => {
+      const matchedTransfers = prevTransfers.filter(h => {
         if (String(h.salesInvoiceId) === String(id) || (targetInv && String(h.salesInvoiceId) === String(targetInv.id))) return true;
         if (targetInv && (targetInv.salesOrderId || targetInv.orderId)) {
           const orderId = String(targetInv.salesOrderId || targetInv.orderId);
@@ -2796,8 +2816,8 @@ function App({ authSession }) {
         const { from, to, item, qty } = match;
         const numQty = Number(qty) || 0;
         if (from && to && item && numQty > 0) {
-          if (!nextInv[from]) nextInv[from] = { ...(inventory[from] || {}) };
-          if (!nextInv[to]) nextInv[to] = { ...(inventory[to] || {}) };
+          if (!nextInv[from]) nextInv[from] = { ...(prevInventory[from] || {}) };
+          if (!nextInv[to]) nextInv[to] = { ...(prevInventory[to] || {}) };
 
           if (to === '매출출고') {
             nextInv[from][item] = (nextInv[from][item] || 0) + numQty;
@@ -2820,8 +2840,9 @@ function App({ authSession }) {
           const itemQty = Number(item.qty) || 0;
           const wasReverted = revertedMovements.some(m => m.item === item.name && m.to === '매출출고');
           if (!wasReverted && itemQty > 0) {
-            if (!nextInv[targetWH]) nextInv[targetWH] = { ...(inventory[targetWH] || {}) };
+            if (!nextInv[targetWH]) nextInv[targetWH] = { ...(prevInventory[targetWH] || {}) };
             nextInv[targetWH][item.name] = (nextInv[targetWH][item.name] || 0) + itemQty;
+            directStockReverted = true;
           }
         }
       }
@@ -2842,34 +2863,49 @@ function App({ authSession }) {
           return true;
         })
       ));
-      const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', inventoryTransferHistory.filter(h => !deletedTransferIds.has(String(h.id)))));
+      const transfersChanged = deletedTransferIds.size > 0;
+      const inventoryChanged = revertedMovements.length > 0 || directStockReverted;
+      const nextTransfers = transfersChanged
+        ? withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', prevTransfers.filter(h => !deletedTransferIds.has(String(h.id)))))
+        : prevTransfers;
 
-      await Promise.all([
-        saveBundle(companyId, 'salesInvoices', nextSalesInvoices),
-        saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn)
-      ]);
-      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
-
-      // UI 상태 및 로컬 캐시 반영 (서버 삭제 확정 후 · 수주서는 독립 유지)
+      // 즉시 화면/메모리 상태 반영 (0ms 낙관적 업데이트 · 서버 실패 시 롤백)
       salesInvoicesRef.current = nextSalesInvoices;
-      inventoryRef.current = nextInv;
-      inventoryTransferHistoryRef.current = nextTransfers;
-      setInventory(nextInv);
       setSalesInvoices(nextSalesInvoices);
-      setInventoryTransferHistory(nextTransfers);
+      if (transfersChanged) {
+        inventoryTransferHistoryRef.current = nextTransfers;
+        setInventoryTransferHistory(nextTransfers);
+      }
+      if (inventoryChanged) {
+        inventoryRef.current = nextInv;
+        setInventory(nextInv);
+      }
+
+      const persistJobs = [
+        saveBundle(companyId, 'salesInvoices', nextSalesInvoices)
+      ];
+      if (transfersChanged) {
+        persistJobs.push(saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn));
+      }
+      if (inventoryChanged) {
+        persistJobs.push(syncSettingDocSafe(companyId, 'inventory', { value: nextInv }));
+      }
+      await Promise.all(persistJobs);
 
       try {
         localStorage.removeItem(`salesInvoices_${companyId}`);
         localStorage.removeItem(`bundle_salesInvoices_${companyId}`);
       } catch (e) {}
 
-      try {
-        const prefix = `_${companyId}`;
-        const curTransferCache = JSON.parse(localStorage.getItem(`inventoryTransferHistory${prefix}`)) || [];
-        const updatedTransferCache = curTransferCache.filter(h => !deletedTransferIds.has(String(h.id)));
-        localStorage.setItem(`inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
-        localStorage.setItem(`bundle_inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
-      } catch (e) {}
+      if (transfersChanged) {
+        try {
+          const prefix = `_${companyId}`;
+          const curTransferCache = JSON.parse(localStorage.getItem(`inventoryTransferHistory${prefix}`)) || [];
+          const updatedTransferCache = curTransferCache.filter(h => !deletedTransferIds.has(String(h.id)));
+          localStorage.setItem(`inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
+          localStorage.setItem(`bundle_inventoryTransferHistory_${companyId}`, JSON.stringify(updatedTransferCache));
+        } catch (e) {}
+      }
 
       logOperation({
         category: '삭제',
@@ -2881,14 +2917,22 @@ function App({ authSession }) {
         targetId: String(id)
       }).catch(console.warn);
 
-      alert('매출전표 및 관련 창고이동 내역이 삭제되었으며 실시간 재고에 복구되었습니다.');
+      showToast('매출전표가 삭제되었습니다.', 'info');
       return true;
     } catch (err) {
+      salesInvoicesRef.current = prevSalesInvoices;
+      setSalesInvoices(prevSalesInvoices);
+      inventoryTransferHistoryRef.current = prevTransfers;
+      setInventoryTransferHistory(prevTransfers);
+      inventoryRef.current = prevInventory;
+      setInventory(prevInventory);
       console.error(err);
-      alert('매출전표 삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
+      showToast('매출전표 삭제 중 오류가 발생했습니다: ' + (err?.message || ''), 'error');
       return false;
     }
-  });
+  };
+
+    const handleDeleteSalesInvoice = async (id) => enqueueInvoiceWrite(async () => deleteSalesInvoiceInternal(id));
 
   const handleDeleteQuotation = async (id) => {
     const targetQ = quotations.find(q => String(q.id) === String(id));
@@ -2923,20 +2967,24 @@ function App({ authSession }) {
   };
 
   const handleDeleteSalesOrder = async (id) => {
-    const targetOrder = salesOrders.find(so => String(so.id) === String(id));
+    const currentSalesOrders = Array.isArray(salesOrdersRef.current) ? salesOrdersRef.current : (salesOrders || []);
+    const targetOrder = currentSalesOrders.find(so => String(so.id) === String(id));
     if (!checkWritePermission(targetOrder?.creator)) {
       alert('수정/삭제 권한이 없습니다 (본인이 작성한 수주서만 삭제 가능).');
       return false;
     }
+    const prevSalesOrders = currentSalesOrders;
+    const prevTransfers = Array.isArray(inventoryTransferHistoryRef.current) ? inventoryTransferHistoryRef.current : (inventoryTransferHistory || []);
+    const prevInventory = inventoryRef.current || inventory;
     try {
       const companyId = currentUser?.companyId;
       await ensureCompanyBundleScope(companyId, 'salesOrders');
-      const nextInv = { ...inventory };
+      const nextInv = { ...prevInventory };
       const deletedIds = new Set();
       const revertedMovements = [];
 
       // 1. 주문서 ID(salesOrderId / orderId) 또는 연결된 매출전표(salesInvoiceId)에 매핑된 모든 이동 내역 탐색
-      const idMatches = inventoryTransferHistory.filter(h => 
+      const idMatches = prevTransfers.filter(h => 
         String(h.salesOrderId) === String(id) || 
         String(h.orderId) === String(id) ||
         (targetOrder?.salesInvoiceId && String(h.salesInvoiceId) === String(targetOrder.salesInvoiceId))
@@ -2946,8 +2994,8 @@ function App({ authSession }) {
         const { from, to, item, qty } = match;
         const numQty = Number(qty) || 0;
         if (from && to && item && numQty > 0) {
-          if (!nextInv[from]) nextInv[from] = { ...(inventory[from] || {}) };
-          if (!nextInv[to]) nextInv[to] = { ...(inventory[to] || {}) };
+          if (!nextInv[from]) nextInv[from] = { ...(prevInventory[from] || {}) };
+          if (!nextInv[to]) nextInv[to] = { ...(prevInventory[to] || {}) };
           
           if (to === '매출출고') {
             nextInv[from][item] = (nextInv[from][item] || 0) + numQty;
@@ -2997,7 +3045,7 @@ function App({ authSession }) {
           const matchedCount = revertedMovements.filter(m => m.item === item.name && m.from === itemFromWH && m.to === itemToWH).length;
           
           if (itemQty > 0 && (item.loaded || matchedCount === 0)) {
-            const unlinkedMatches = [...inventoryTransferHistory]
+            const unlinkedMatches = [...prevTransfers]
               .filter(h => 
                 !deletedIds.has(String(h.id)) &&
                 h.date === targetOrder.date &&
@@ -3014,8 +3062,8 @@ function App({ authSession }) {
               const uTo = unlinkedMatch.to;
 
               if (uFrom && uTo && item.name && uQty > 0) {
-                if (!nextInv[uFrom]) nextInv[uFrom] = { ...(inventory[uFrom] || {}) };
-                if (!nextInv[uTo]) nextInv[uTo] = { ...(inventory[uTo] || {}) };
+                if (!nextInv[uFrom]) nextInv[uFrom] = { ...(prevInventory[uFrom] || {}) };
+                if (!nextInv[uTo]) nextInv[uTo] = { ...(prevInventory[uTo] || {}) };
                 if (uTo === '매출출고') {
                   nextInv[uFrom][item.name] = (nextInv[uFrom][item.name] || 0) + uQty;
                 } else if (uFrom === '매입입고') {
@@ -3033,19 +3081,36 @@ function App({ authSession }) {
         }
       }
 
-      const nextSalesOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', salesOrders.filter(so => String(so.id) !== String(id))));
-      const nextTransfers = deletedIds.size > 0
-        ? withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', inventoryTransferHistory.filter(h => !deletedIds.has(String(h.id)))))
-        : inventoryTransferHistory;
+      const transfersChanged = deletedIds.size > 0;
+      const inventoryChanged = revertedMovements.length > 0;
 
-      await saveBundle(companyId, 'salesOrders', nextSalesOrders);
-      if (deletedIds.size > 0) {
-        await saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn);
-      }
-      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
+      const nextSalesOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', currentSalesOrders.filter(so => String(so.id) !== String(id))));
+      const nextTransfers = transfersChanged
+        ? withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', prevTransfers.filter(h => !deletedIds.has(String(h.id)))))
+        : prevTransfers;
 
-      setInventory(nextInv);
+      // 즉시 UI 반영 (0ms 낙관적 업데이트 · 실패 시 롤백)
+      salesOrdersRef.current = nextSalesOrders;
       setSalesOrders(nextSalesOrders);
+      if (transfersChanged) {
+        inventoryTransferHistoryRef.current = nextTransfers;
+        setInventoryTransferHistory(nextTransfers);
+      }
+      if (inventoryChanged) {
+        inventoryRef.current = nextInv;
+        setInventory(nextInv);
+      }
+
+      const persistJobs = [
+        saveBundle(companyId, 'salesOrders', nextSalesOrders)
+      ];
+      if (transfersChanged) {
+        persistJobs.push(saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn));
+      }
+      if (inventoryChanged) {
+        persistJobs.push(syncSettingDocSafe(companyId, 'inventory', { value: nextInv }));
+      }
+      await Promise.all(persistJobs);
 
       try {
         const curCache = JSON.parse(localStorage.getItem(`salesOrders_${companyId}`)) || [];
@@ -3054,8 +3119,7 @@ function App({ authSession }) {
         localStorage.setItem(`bundle_salesOrders_${companyId}`, JSON.stringify(updatedCache));
       } catch (e) {}
 
-      if (deletedIds.size > 0) {
-        setInventoryTransferHistory(nextTransfers);
+      if (transfersChanged) {
         try {
           const curTransferCache = JSON.parse(localStorage.getItem(`inventoryTransferHistory_${companyId}`)) || [];
           const updatedTransferCache = curTransferCache.filter(h => !deletedIds.has(String(h.id)));
@@ -3064,7 +3128,7 @@ function App({ authSession }) {
         } catch (e) {}
       }
 
-      // 6. 감사 로그 기록
+      // 6. 감사 로그 기록 (비차단)
       const orderItemsSummary = (targetOrder?.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-';
       const revertSummary = revertedMovements.length > 0 
         ? ` (상차 재고 복구 및 이동내역 ${revertedMovements.length}건 삭제: ${revertedMovements.map(m => `${m.item} ${m.qty}개 [${m.to} ➔ ${m.from}]`).join(', ')})`
@@ -3080,11 +3144,17 @@ function App({ authSession }) {
         targetId: String(id)
       }).catch(console.warn);
 
-      alert('수주서가 삭제되었으며 상차 및 창고 이동 내역도 함께 삭제되고 재고가 원상 복구되었습니다.');
+      showToast('수주서가 삭제되었습니다.', 'info');
       return true;
     } catch (err) {
+      salesOrdersRef.current = prevSalesOrders;
+      setSalesOrders(prevSalesOrders);
+      inventoryTransferHistoryRef.current = prevTransfers;
+      setInventoryTransferHistory(prevTransfers);
+      inventoryRef.current = prevInventory;
+      setInventory(prevInventory);
       console.error('Error deleting sales order:', err);
-      alert('수주서 삭제 중 오류가 발생했습니다: ' + err.message);
+      showToast('수주서 삭제 중 오류가 발생했습니다: ' + (err?.message || ''), 'error');
       return false;
     }
   };
@@ -3157,16 +3227,44 @@ function App({ authSession }) {
       ));
       const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', inventoryTransferHistory.filter(h => !deletedTransferIds.has(String(h.id)))));
 
-      await saveBundle(companyId, 'purchaseInvoices', nextPurchaseInvoices);
-      await saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn);
-      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
+      const prevPurchaseInvoices = currentPurchaseInvoices;
+      const prevTransfers = Array.isArray(inventoryTransferHistoryRef.current) ? inventoryTransferHistoryRef.current : (inventoryTransferHistory || []);
+      const prevInventory = inventoryRef.current || inventory;
+      const transfersChanged = deletedTransferIds.size > 0;
+      const inventoryChanged = Boolean(targetInv && Array.isArray(targetInv.items) && targetInv.items.some(it => Number(it.qty) > 0));
 
+      // 즉시 화면/메모리 반영 (0ms 낙관적 업데이트 · 서버 실패 시 롤백)
       purchaseInvoicesRef.current = nextPurchaseInvoices;
-      inventoryRef.current = nextInv;
-      inventoryTransferHistoryRef.current = nextTransfers;
-      setInventory(nextInv);
       setPurchaseInvoices(nextPurchaseInvoices);
-      setInventoryTransferHistory(nextTransfers);
+      if (transfersChanged) {
+        inventoryTransferHistoryRef.current = nextTransfers;
+        setInventoryTransferHistory(nextTransfers);
+      }
+      if (inventoryChanged) {
+        inventoryRef.current = nextInv;
+        setInventory(nextInv);
+      }
+
+      try {
+        const persistJobs = [
+          saveBundle(companyId, 'purchaseInvoices', nextPurchaseInvoices)
+        ];
+        if (transfersChanged) {
+          persistJobs.push(saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn));
+        }
+        if (inventoryChanged) {
+          persistJobs.push(syncSettingDocSafe(companyId, 'inventory', { value: nextInv }));
+        }
+        await Promise.all(persistJobs);
+      } catch (persistErr) {
+        purchaseInvoicesRef.current = prevPurchaseInvoices;
+        setPurchaseInvoices(prevPurchaseInvoices);
+        inventoryTransferHistoryRef.current = prevTransfers;
+        setInventoryTransferHistory(prevTransfers);
+        inventoryRef.current = prevInventory;
+        setInventory(prevInventory);
+        throw persistErr;
+      }
 
       logOperation({
         category: '삭제',
@@ -3178,11 +3276,11 @@ function App({ authSession }) {
         targetId: String(id)
       }).catch(console.warn);
 
-      alert('매입전표가 삭제되었으며 실시간 창고 재고 및 매입 이력이 실시간으로 복구되었습니다.');
+      showToast('매입전표가 삭제되었습니다.', 'info');
       return true;
     } catch (err) {
       console.error('Error deleting purchase invoice:', err);
-      alert('매입전표 삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
+      showToast('매입전표 삭제 중 오류가 발생했습니다: ' + (err?.message || ''), 'error');
       return false;
     }
   });
@@ -3259,7 +3357,7 @@ function App({ authSession }) {
       const nextPurchaseInvoices = withoutSecrets(filterBundleListForCompany(companyId, 'purchaseInvoices', (() => {
         const idx = currentPurchaseInvoices.findIndex(pi => String(pi.id) === String(id));
         if (idx >= 0) { const next = [...currentPurchaseInvoices]; next[idx] = finalData; return next; }
-        return [finalData, ...currentPurchaseInvoices];
+        return [...currentPurchaseInvoices, finalData];
       })()));
       const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...inventoryTransferHistory.filter(h => String(h.purchaseInvoiceId) !== String(id)), ...newHistoryEntries]));
 
@@ -3330,7 +3428,7 @@ function App({ authSession }) {
     // 품목도 없고 수금액도 0원이고 결제내역도 전혀 없는 빈 껍데기 전표는 저장하지 않고, 기존 전표면 자동 삭제 처리
     if (!hasItems && !hasReceived && !hasPaymentList && !hasPayments) {
       if (invData.id && currentSalesInvoices.some(si => String(si.id) === String(invData.id))) {
-        await handleDeleteSalesInvoice(invData.id);
+        await deleteSalesInvoiceInternal(invData.id);
       }
       return null;
     }
@@ -3510,7 +3608,7 @@ function App({ authSession }) {
       const nextSalesInvoices = withoutSecrets(filterBundleListForCompany(companyId, 'salesInvoices', (() => {
         const idx = currentSalesInvoices.findIndex(si => String(si.id) === String(id) || (si._docId && String(si._docId) === String(id)));
         if (idx >= 0) { const next = [...currentSalesInvoices]; next[idx] = finalData; return next; }
-        return [finalData, ...currentSalesInvoices];
+        return [...currentSalesInvoices, finalData];
       })()));
       const latestHistory = inventoryTransferHistoryRef.current || inventoryTransferHistory;
       const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...latestHistory.filter(h => !deletedHistoryIds.has(String(h.id)) && String(h.salesInvoiceId) !== String(id)), ...newHistoryEntries]));
@@ -6324,7 +6422,7 @@ function App({ authSession }) {
               purchaseOrders={purchaseOrders}
               purchaseInvoices={purchaseInvoices}
               inventoryTransferHistory={inventoryTransferHistory}
-              staffList={staffList}
+              staffList={effectiveStaffList}
               currentUser={currentUser}
               scheduleTypes={scheduleTypes}
               hiddenScheduleTypes={hiddenScheduleTypes}
@@ -6386,8 +6484,8 @@ function App({ authSession }) {
           onDeleteAllTransfers={onDeleteAllTransfers}
         />
       )}
-      {isWarehouseManagerOpen && <WarehouseManagement onClose={() => setIsWarehouseManagerOpen(false)} warehouses={warehouses} setWarehouses={setWarehouses} currentUser={currentUser} staffList={staffList} setStaffList={setStaffList} logOperation={logOperation} />}
-      {isStaffManagerOpen && <StaffManagement onClose={() => setIsStaffManagerOpen(false)} staffList={staffList} setStaffList={setStaffList} warehouses={warehouses} setWarehouses={setWarehouses} currentUser={currentUser} setCurrentUser={setCurrentUser} staffZones={staffZones} setStaffZones={setStaffZones} staffJobTitles={staffJobTitles} setStaffJobTitles={setStaffJobTitles} logOperation={logOperation} />}
+      {isWarehouseManagerOpen && <WarehouseManagement onClose={() => setIsWarehouseManagerOpen(false)} warehouses={warehouses} setWarehouses={setWarehouses} currentUser={currentUser} staffList={effectiveStaffList} setStaffList={setStaffList} logOperation={logOperation} />}
+      {isStaffManagerOpen && <StaffManagement onClose={() => setIsStaffManagerOpen(false)} staffList={effectiveStaffList} setStaffList={setStaffList} warehouses={warehouses} setWarehouses={setWarehouses} currentUser={currentUser} setCurrentUser={setCurrentUser} staffZones={staffZones} setStaffZones={setStaffZones} staffJobTitles={staffJobTitles} setStaffJobTitles={setStaffJobTitles} logOperation={logOperation} />}
       {isInventoryTransferOpen && <InventoryTransfer 
         onClose={() => { 
           setIsInventoryTransferOpen(false); 
@@ -6405,7 +6503,7 @@ function App({ authSession }) {
         setHistoryData={setInventoryTransferHistory}
         salesOrders={salesOrders}
         salesInvoices={salesInvoices}
-        staffList={staffList}
+        staffList={effectiveStaffList}
         onOpenSalesInvoice={openSalesInvoice}
         onOpenSalesOrder={(order) => { setEditingOrder(order); setIsSalesOrderOpen(true); }}
         purchaseInvoices={purchaseInvoices}
@@ -6416,7 +6514,7 @@ function App({ authSession }) {
       {isPartnerManagerOpen && (
         <PartnerManagement 
           onClose={() => { setIsPartnerManagerOpen(false); setPartnerInitialFilter('all'); }} 
-          staffList={staffList} 
+          staffList={effectiveStaffList} 
           partners={partners} 
           setPartners={setPartners} 
           onOrder={(p) => setOrderingPartner(p)} 
@@ -6443,7 +6541,7 @@ function App({ authSession }) {
           currentUser={currentUser}
           categories={categories}
           warehouses={warehouses}
-          staffList={staffList}
+          staffList={effectiveStaffList}
         />
       )}
       {isAccountManagerOpen && (
@@ -6539,7 +6637,7 @@ function App({ authSession }) {
           scheduleTypes={scheduleTypes}
           onUpdateTypes={setScheduleTypes}
           currentUser={currentUser}
-          staffList={staffList}
+          staffList={effectiveStaffList}
           onOpenTypeManagement={() => setIsTypeManagementOpen(true)}
           onSave={async (sd) => {
             try {
@@ -6618,7 +6716,7 @@ function App({ authSession }) {
         selectedDate={selectedDate}
         products={products} 
         partners={partners} 
-        staffList={staffList} 
+        staffList={effectiveStaffList} 
         purchaseInvoices={purchaseInvoices}
         editingInvoice={editingPurchaseInvoice}
         onOpenLedger={(partnerName, dateVal) => {
@@ -6664,7 +6762,7 @@ function App({ authSession }) {
         products={products} 
         purchaseOrders={purchaseOrders} 
         currentUser={currentUser}
-        staffList={staffList}
+        staffList={effectiveStaffList}
         warehouses={warehouses}
         themeColor={systemSettings.display?.purchaseThemeColor || '#cbd5e1'}
         onTransferToInvoice={(invData) => { setIsPurchaseOrderOpen(false); openPurchaseInvoice(invData); }}
@@ -6702,7 +6800,7 @@ function App({ authSession }) {
         salesInvoices={salesInvoices}
         products={products}
         partners={partners}
-        staffList={staffList}
+        staffList={effectiveStaffList}
         warehouses={warehouses}
         categories={categories}
         onOpenInvoice={(inv) => openSalesInvoice(inv)}
@@ -6734,7 +6832,7 @@ function App({ authSession }) {
         products={products}
         onOpenInvoice={(inv) => openSalesInvoice(inv)}
         zIndex={activeSalesModal === 'invoice_list' ? 5500 : 4000}
-        staffList={staffList}
+        staffList={effectiveStaffList}
       />}
 
       {isSalesInvoiceOpen && <SalesInvoice
@@ -6755,7 +6853,7 @@ function App({ authSession }) {
         partners={partners}
         specialPrices={specialPrices}
         setSpecialPrices={setSpecialPrices}
-        staffList={staffList}
+        staffList={effectiveStaffList}
         currentUser={currentUser}
         warehouses={warehouses}
         salesInvoices={salesInvoices}
@@ -6834,7 +6932,7 @@ function App({ authSession }) {
         }} 
         onOpenOrderList={(targetDate) => { setIsSalesOrderOpen(false); setSalesOrderSource(null); openOrderList('all', targetDate); }}
         currentUser={currentUser} 
-        staffList={staffList} 
+        staffList={effectiveStaffList} 
         warehouses={warehouses} 
         selectedDate={selectedDate} 
         editingOrder={editingOrder}
@@ -6860,7 +6958,7 @@ function App({ authSession }) {
         specialPrices={specialPrices}
         setSpecialPrices={setSpecialPrices}
         currentUser={currentUser}
-        staffList={staffList}
+        staffList={effectiveStaffList}
         warehouses={warehouses}
         selectedDate={selectedDate}
         editingQuotation={editingQuotation}
@@ -6918,7 +7016,7 @@ function App({ authSession }) {
         <QuotationManagement
           onClose={() => setIsQuotationManagementOpen(false)}
           quotations={quotations}
-          staffList={staffList}
+          staffList={effectiveStaffList}
           partners={partners}
           currentUser={currentUser}
           onEditQuotation={(q) => {
@@ -6947,7 +7045,7 @@ function App({ authSession }) {
           specialPrices={specialPrices}
           setSpecialPrices={setSpecialPrices}
           currentUser={currentUser}
-          staffList={staffList}
+          staffList={effectiveStaffList}
           initialPartner={orderingPartner}
           warehouses={warehouses}
           selectedDate={selectedDate}
@@ -7004,7 +7102,7 @@ function App({ authSession }) {
         products={products}
         partners={partners}
         selectedDate={selectedDate} 
-        staffList={staffList} 
+        staffList={effectiveStaffList} 
         warehouses={warehouses}
         currentUser={currentUser}
         initialSelectedStaff={orderListSelectedStaff}
@@ -7048,7 +7146,7 @@ function App({ authSession }) {
         onOpenInventoryTransfer={openInventoryTransfer}
       />}
       
-      {isCashReportOpen && <CashReport onClose={() => setIsCashReportOpen(false)} purchaseInvoices={purchaseInvoices} salesInvoices={salesInvoices} staffList={staffList} defaultTab={cashReportTab} />}
+      {isCashReportOpen && <CashReport onClose={() => setIsCashReportOpen(false)} purchaseInvoices={purchaseInvoices} salesInvoices={salesInvoices} staffList={effectiveStaffList} defaultTab={cashReportTab} />}
       {isSalesReportOpen && (
         <SalesReport 
           onClose={() => setIsSalesReportOpen(false)} 
@@ -7058,7 +7156,7 @@ function App({ authSession }) {
           partners={partners}
           warehouses={warehouses}
           categories={categories}
-          staffList={staffList}
+          staffList={effectiveStaffList}
           inventory={inventory}
           currentUser={currentUser}
         />
@@ -7071,7 +7169,7 @@ function App({ authSession }) {
           purchaseInvoices={purchaseInvoices}
           products={products}
           partners={partners}
-          staffList={staffList}
+          staffList={effectiveStaffList}
           expenses={expenses}
           actionLogs={actionLogs}
         />
@@ -7079,7 +7177,7 @@ function App({ authSession }) {
        {isOrderReportOpen && <OrderReport 
         onClose={() => setIsOrderReportOpen(false)} 
         salesOrders={salesOrders} 
-        staffList={staffList} 
+        staffList={effectiveStaffList} 
         onEditOrder={(order) => {
           setEditingOrder(order);
           setSalesOrderSource('orderReport');
@@ -7106,7 +7204,7 @@ function App({ authSession }) {
         onOpenPurchaseInvoice={openPurchaseInvoice}
         onOpenInventoryTransfer={openInventoryTransfer}
         defaultTab="daily" 
-        staffList={staffList}
+        staffList={effectiveStaffList}
         schedules={schedules}
         setSchedules={setSchedules}
         onMoveStock={onMoveStock}
@@ -7130,7 +7228,7 @@ function App({ authSession }) {
         onOpenPurchaseInvoice={openPurchaseInvoice}
         onOpenInventoryTransfer={openInventoryTransfer}
         defaultTab="final" 
-        staffList={staffList}
+        staffList={effectiveStaffList}
         schedules={schedules}
         setSchedules={setSchedules}
         onMoveStock={onMoveStock}
@@ -7154,12 +7252,12 @@ function App({ authSession }) {
         onOpenPurchaseInvoice={openPurchaseInvoice}
         onOpenInventoryTransfer={openInventoryTransfer}
         defaultTab="partner" 
-        staffList={staffList}
+        staffList={effectiveStaffList}
         schedules={schedules}
         setSchedules={setSchedules}
         onMoveStock={onMoveStock}
       />}
-      {isReceivablesReportOpen && <ReceivablesReport onClose={() => setIsReceivablesReportOpen(false)} partners={partners} salesInvoices={salesInvoices} setPartners={setPartners} staffList={staffList} />}
+      {isReceivablesReportOpen && <ReceivablesReport onClose={() => setIsReceivablesReportOpen(false)} partners={partners} salesInvoices={salesInvoices} setPartners={setPartners} staffList={effectiveStaffList} />}
       {isEditDeleteReportOpen && <EditDeleteReport onClose={() => setIsEditDeleteReportOpen(false)} actionLogs={actionLogs} />}
       {isCashBookOpen && (
         <CashBook 
@@ -7167,7 +7265,7 @@ function App({ authSession }) {
           expenses={expenses}
           salesInvoices={salesInvoices}
           purchaseInvoices={purchaseInvoices}
-          staffList={staffList}
+          staffList={effectiveStaffList}
           currentUser={currentUser}
           partners={partners}
           accounts={accounts}
@@ -7190,7 +7288,7 @@ function App({ authSession }) {
           salesInvoices={salesInvoices}
           partners={partners}
           accounts={accounts}
-          staffList={staffList}
+          staffList={effectiveStaffList}
           warehouses={warehouses}
           currentUser={currentUser}
           companySettings={companySettings}
@@ -7207,7 +7305,7 @@ function App({ authSession }) {
           salesInvoices={salesInvoices}
           partners={partners}
           accounts={accounts}
-          staffList={staffList}
+          staffList={effectiveStaffList}
           warehouses={warehouses}
           currentUser={currentUser}
           onSaveSalesInvoice={handleSaveSalesInvoice}
@@ -7223,7 +7321,7 @@ function App({ authSession }) {
           purchaseInvoices={purchaseInvoices}
           partners={partners}
           accounts={accounts}
-          staffList={staffList}
+          staffList={effectiveStaffList}
           warehouses={warehouses}
           currentUser={currentUser}
           onSavePurchaseInvoice={handleSavePurchaseInvoice}
@@ -7236,7 +7334,7 @@ function App({ authSession }) {
       {isExpenseRegistrationOpen && (
         <ExpenseRegistration 
           onClose={() => setIsExpenseRegistrationOpen(false)} 
-          staffList={staffList} 
+          staffList={effectiveStaffList} 
           expenses={expenses}
           onSave={async (newExp) => {
             try {
@@ -7256,7 +7354,7 @@ function App({ authSession }) {
           }}
         />
       )}
-      {isStaffPerformanceReportOpen && <StaffPerformanceReport onClose={() => setIsStaffPerformanceReportOpen(false)} staffList={staffList} salesInvoices={salesInvoices} />}
+      {isStaffPerformanceReportOpen && <StaffPerformanceReport onClose={() => setIsStaffPerformanceReportOpen(false)} staffList={effectiveStaffList} salesInvoices={salesInvoices} />}
       {isDataManagerOpen && (
         <DataManager 
           currentUser={currentUser}
@@ -8036,7 +8134,7 @@ function App({ authSession }) {
               alert('거래처 일괄 편집 저장 중 오류가 발생했습니다: ' + err.message);
             }
           }}
-          staffList={staffList}
+          staffList={effectiveStaffList}
           warehouses={warehouses}
         />
       )}
@@ -8113,7 +8211,7 @@ function App({ authSession }) {
           categories={categories}
         />
       )}
-      {isPartnerExcelOpen && <PartnerExcelManager onClose={() => setIsPartnerExcelOpen(false)} partners={partners} setPartners={setPartners} staffList={staffList} setStaffList={setStaffList} currentUser={currentUser} onLogout={handleLogout} />}
+      {isPartnerExcelOpen && <PartnerExcelManager onClose={() => setIsPartnerExcelOpen(false)} partners={partners} setPartners={setPartners} staffList={effectiveStaffList} setStaffList={setStaffList} currentUser={currentUser} onLogout={handleLogout} />}
       {isProductExcelOpen && <ProductExcelManager onClose={() => setIsProductExcelOpen(false)} products={products} setProducts={setProducts} categories={categories} setCategories={setCategories} currentUser={currentUser} />}
       {isInventoryTransferExcelOpen && (
         <InventoryTransferExcelManager 
@@ -8139,7 +8237,7 @@ function App({ authSession }) {
           currentUser={currentUser} 
           settings={systemSettings}
           companySettings={companySettings}
-          staffList={staffList}
+          staffList={effectiveStaffList}
           onSaveBranding={(newBranding) => {
             if (currentUser?.companyId) {
               updateDoc(doc(db, 'companies', currentUser.companyId), { theme: newBranding });
@@ -8451,7 +8549,7 @@ function App({ authSession }) {
           inventoryMovements={inventoryTransferHistory}
           inventoryAdjustments={inventoryAdjustments}
           activityLogs={actionLogs}
-          staffList={staffList}
+          staffList={effectiveStaffList}
           currentUser={currentUser}
           onDeleteActivity={handleDeleteActivityRecord}
           onDeleteMultipleActivities={handleDeleteMultipleActivities}

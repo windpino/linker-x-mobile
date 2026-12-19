@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { List, ShoppingCart, Users, Search, Trash2, Edit3, CheckCircle2, FileText, Calendar, Phone, Check, ArrowLeftRight } from 'lucide-react';
 import WindowModal from './WindowModal';
+import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 import { addDays, DateNavButton, formatMonthDay } from '../utils/dateNavigationUtils';
 import { playMenuClickSound, playLoadSound, playUnloadSound } from '../utils/audio';
 import {
@@ -47,6 +48,7 @@ const OrderList = ({
 }) => {
   const isSim = new URLSearchParams(window.location.search).get('mode') === 'sim';
   const isMobileView = true;
+  const { confirm: openConfirm, dialogProps: confirmDialogProps } = useConfirmDialog();
 
   const mainWH = getMainWarehouseName(warehouses);
 
@@ -730,7 +732,7 @@ const OrderList = ({
   };
 
   // 납품 완료 및 전표 화면 즉시 전송 핸들러
-  const handleTransferOrderToInvoice = (order) => {
+  const handleTransferOrderToInvoice = async (order) => {
     playMenuClickSound();
     const isCompleted = isOrderCompleted(order);
     // 연결된 기존 매출전표 탐색
@@ -744,7 +746,14 @@ const OrderList = ({
 
     // [납품완료 상태] 다시 클릭 → 매출전표 저장 이전 상태(대기)로 되돌림
     if (isCompleted) {
-      if (window.confirm('이미 납품 완료된 주문입니다.\n납품 완료를 취소하고 대기 상태로 변경하시겠습니까?')) {
+      const confirmed = await openConfirm({
+        title: '납품 완료 취소 확인',
+        message: '이미 납품 완료된 주문입니다.\n납품 완료를 취소하고 대기 상태로 변경하시겠습니까?',
+        confirmText: '대기 상태로 변경',
+        cancelText: '취소',
+        variant: 'primary'
+      });
+      if (confirmed) {
         onUpdateOrder(order.id, { status: '대기', isCompleted: false, deliveryReverted: true });
       }
       return;
@@ -1753,7 +1762,17 @@ const OrderList = ({
                               <Edit3 size={14} />
                             </button>
                             <button 
-                              onClick={(e) => { e.stopPropagation(); if (window.confirm('삭제하시겠습니까?')) onDeleteOrder(order.id); }}
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                const confirmed = await openConfirm({
+                                  title: '수주 삭제 확인',
+                                  message: '선택한 수주서를 삭제하시겠습니까?',
+                                  confirmText: '삭제',
+                                  cancelText: '취소',
+                                  variant: 'danger'
+                                });
+                                if (confirmed) onDeleteOrder(order.id);
+                              }}
                               style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', padding: '3px', display: 'flex', alignItems: 'center' }}
                               title="삭제"
                             >
@@ -2128,7 +2147,16 @@ const OrderList = ({
                             <Edit3 size={15} />
                           </button>
                           <button 
-                            onClick={() => { if(window.confirm('삭제하시겠습니까?')) onDeleteOrder(order.id); }} 
+                            onClick={async () => {
+                              const confirmed = await openConfirm({
+                                title: '수주 삭제 확인',
+                                message: '선택한 수주서를 삭제하시겠습니까?',
+                                confirmText: '삭제',
+                                cancelText: '취소',
+                                variant: 'danger'
+                              });
+                              if (confirmed) onDeleteOrder(order.id);
+                            }} 
                             style={{ 
                               color: '#f87171', 
                               background: isMobileView ? 'rgba(239,68,68,0.1)' : '#fee2e2',
@@ -2579,6 +2607,7 @@ const OrderList = ({
           }
         }
       `}</style>
+      <ConfirmDialogModal {...confirmDialogProps} />
     </WindowModal>
   );
 };
