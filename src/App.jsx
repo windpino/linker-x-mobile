@@ -71,6 +71,7 @@ import Quotation from './components/Quotation';
 import QuotationManagement from './components/QuotationManagement';
 import CashReport from './components/CashReport';
 import SalesReport from './components/SalesReport';
+import InteractiveAnalyticsModal from './components/InteractiveAnalyticsModal';
 import OrderReport from './components/OrderReport';
 import InventoryReport from './components/InventoryReport';
 import ReceivablesReport from './components/ReceivablesReport';
@@ -176,6 +177,7 @@ const ALL_FAVORITE_MENUS = [
   { id: 'cash_report_3',       name: '계좌별 입출금 현황', category: '입출금관리',   emoji: '📊' },
 
   { id: 'sales_report',        name: '종합매출보고서',  category: '스마트지원',     emoji: '📉' },
+  { id: 'interactive_analytics', name: '인터랙티브 분석', category: '스마트지원',  emoji: '✨' },
   { id: 'order_report',        name: '수주보고서',      category: '스마트지원',     emoji: '📊' },
   { id: 'edit_delete',         name: '전표수정/삭제 보고서', category: '스마트지원', emoji: '🔍' },
   { id: 'staff_perf',          name: '직원 실적 보고서', category: '스마트지원',     emoji: '🏆' },
@@ -613,6 +615,7 @@ function App({ authSession }) {
     setIsCashReportOpen(true);
   };
   const [isSalesReportOpen, setIsSalesReportOpen] = useState(false);
+  const [isInteractiveAnalyticsOpen, setIsInteractiveAnalyticsOpen] = useState(false);
   const [isOrderReportOpen, setIsOrderReportOpen] = useState(false);
   const [isDailyInventoryReportOpen, setIsDailyInventoryReportOpen] = useState(false);
   const [isFinalInventoryReportOpen, setIsFinalInventoryReportOpen] = useState(false);
@@ -803,6 +806,7 @@ function App({ authSession }) {
       if (typeof isAccountManagerOpen !== 'undefined' && isAccountManagerOpen) { setIsAccountManagerOpen(false); return true; }
       if (typeof isCashReportOpen !== 'undefined' && isCashReportOpen) { setIsCashReportOpen(false); return true; }
       if (typeof isSalesReportOpen !== 'undefined' && isSalesReportOpen) { setIsSalesReportOpen(false); return true; }
+      if (typeof isInteractiveAnalyticsOpen !== 'undefined' && isInteractiveAnalyticsOpen) { setIsInteractiveAnalyticsOpen(false); return true; }
       if (typeof isOrderReportOpen !== 'undefined' && isOrderReportOpen) { setIsOrderReportOpen(false); return true; }
       if (typeof isFinalInventoryReportOpen !== 'undefined' && isFinalInventoryReportOpen) { setIsFinalInventoryReportOpen(false); return true; }
       if (typeof isPartnerInventoryReportOpen !== 'undefined' && isPartnerInventoryReportOpen) { setIsPartnerInventoryReportOpen(false); return true; }
@@ -5988,6 +5992,7 @@ function App({ authSession }) {
           onOpenQuotationManagement={openQuotationManagement}
           onOpenCashReport={openCashReport}
           onOpenSalesReport={() => setIsSalesReportOpen(true)}
+          onOpenInteractiveAnalytics={() => setIsInteractiveAnalyticsOpen(true)}
           onOpenOrderReport={() => setIsOrderReportOpen(true)}
           onOpenInventoryReport={openInventoryReport}
           onOpenReceivablesReport={() => setIsReceivablesReportOpen(true)}
@@ -6078,6 +6083,7 @@ function App({ authSession }) {
               withdrawal_slip:            () => setIsWithdrawalSlipManagementOpen(true),
               expense:                    () => setIsExpenseRegistrationOpen(true),
               sales_report:               () => setIsSalesReportOpen(true),
+              interactive_analytics:      () => setIsInteractiveAnalyticsOpen(true),
               order_report:               () => setIsOrderReportOpen(true),
               edit_delete:                () => setIsEditDeleteReportOpen(true),
               staff_perf:                 () => setIsStaffPerformanceReportOpen(true),
@@ -7055,6 +7061,19 @@ function App({ authSession }) {
           staffList={staffList}
           inventory={inventory}
           currentUser={currentUser}
+        />
+      )}
+      {isInteractiveAnalyticsOpen && (
+        <InteractiveAnalyticsModal
+          onClose={() => setIsInteractiveAnalyticsOpen(false)}
+          salesInvoices={salesInvoices}
+          salesOrders={salesOrders}
+          purchaseInvoices={purchaseInvoices}
+          products={products}
+          partners={partners}
+          staffList={staffList}
+          expenses={expenses}
+          actionLogs={actionLogs}
         />
       )}
        {isOrderReportOpen && <OrderReport 
