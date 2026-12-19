@@ -321,3 +321,15 @@ export function getProductWarehouseCurrentStock({
 
   return initial + moveVal;
 }
+
+export function computeOrderSummaryDiff(currentStock = 0, orderQty = 0) {
+  const stock = Number(currentStock) || 0;
+  const order = Number(orderQty) || 0;
+  const diff = stock - order;
+  return {
+    currentStock: stock,
+    orderQty: order,
+    diff,
+    status: diff < 0 ? 'shortage' : (diff > 0 ? 'surplus' : 'zero')
+  };
+}

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { List, ShoppingCart, Users, Search, Trash2, Edit3, CheckCircle2, FileText, Calendar, Phone, Check } from 'lucide-react';
+import { List, ShoppingCart, Users, Search, Trash2, Edit3, CheckCircle2, FileText, Calendar, Phone, Check, ArrowLeftRight } from 'lucide-react';
 import WindowModal from './WindowModal';
 import { addDays, DateNavButton, formatMonthDay } from '../utils/dateNavigationUtils';
 import { playMenuClickSound, playLoadSound, playUnloadSound } from '../utils/audio';
@@ -9,6 +9,7 @@ import {
   resolveUserOwnWarehouse,
   resolveActiveSummaryWarehouse,
   getProductWarehouseCurrentStock,
+  computeOrderSummaryDiff,
   resolveOrderTargetWarehouse,
   resolveOrderOutWarehouse,
   resolveOrderItemOutWarehouse,
@@ -41,7 +42,8 @@ const OrderList = ({
   initialSelectedStaff,
   initialStatusFilter = 'all',
   initialTab = 'list',
-  onOpenInventoryMismatch
+  onOpenInventoryMismatch,
+  onOpenInventoryTransfer
 }) => {
   const isSim = new URLSearchParams(window.location.search).get('mode') === 'sim';
   const isMobileView = true;
@@ -568,7 +570,8 @@ const OrderList = ({
         itemName: targetItem.name || item.name,
         qty: Number(targetItem.qty ?? item.qty ?? 0),
         orderDate: order.date,
-        parsedItems
+        parsedItems,
+        skipStockTransfer: true
       });
     });
 
@@ -592,7 +595,7 @@ const OrderList = ({
       return;
     }
 
-    // Fallback when onToggleOrderItemsLoad is not provided
+    // Fallback when onToggleOrderItemsLoad is not provided (check-only, no stock movement)
     const orderUpdates = new Map();
     batchChanges.forEach((ch) => {
       let currentItems = orderUpdates.get(ch.orderId);
@@ -600,26 +603,13 @@ const OrderList = ({
         currentItems = [...ch.parsedItems];
         orderUpdates.set(ch.orderId, currentItems);
       }
-      const needsTransfer = shouldTransferStockOnLoad(ch.outWarehouse, ch.inWarehouse, warehouses);
-      const wasTransferred = currentItems[ch.itemIdx]?.transferredOnLoad !== undefined
-        ? Boolean(currentItems[ch.itemIdx].transferredOnLoad)
-        : needsTransfer;
       currentItems[ch.itemIdx] = {
         ...currentItems[ch.itemIdx],
         loaded: ch.targetLoaded,
         outWarehouse: ch.outWarehouse,
         inWarehouse: ch.inWarehouse,
-        transferredOnLoad: ch.targetLoaded ? needsTransfer : false
+        transferredOnLoad: false
       };
-      if (ch.targetLoaded && needsTransfer) {
-        onMoveStock(ch.outWarehouse, ch.inWarehouse, ch.itemName, ch.qty, true, ch.orderDate, ch.orderId);
-      } else if (!ch.targetLoaded && wasTransferred) {
-        if (onRevertAutoMoveStock) {
-          onRevertAutoMoveStock(ch.outWarehouse, ch.inWarehouse, ch.itemName, ch.qty, ch.orderId);
-        } else {
-          onMoveStock(ch.inWarehouse, ch.outWarehouse, ch.itemName, ch.qty, true, ch.orderDate, ch.orderId);
-        }
-      }
     });
     orderUpdates.forEach((updatedItems, orderId) => {
       onUpdateOrder(orderId, { items: updatedItems });
@@ -677,6 +667,7 @@ const OrderList = ({
     };
 
     if (onToggleOrderItemsLoad) {
+      showFeedback(isNowLoaded ? '상차 확인 완료' : '상차 확인 취소');
       Promise.resolve(
         onToggleOrderItemsLoad([{
           orderId: order.id,
@@ -687,33 +678,10 @@ const OrderList = ({
           itemName: targetItem?.name || item.name,
           qty: qtyNum,
           orderDate: order.date,
-          parsedItems: currentItems
+          parsedItems: currentItems,
+          skipStockTransfer: true
         }])
-      ).then((res) => {
-        if (res && res.ok) {
-          const applied = res.appliedChanges?.[0];
-          const latestInv = res.inventory || inventory;
-          const whKey = applied?.outWarehouse || outWarehouse;
-          const itemKey = applied?.itemName || item.name;
-          const currentWhStock = latestInv[whKey]?.[itemKey] !== undefined
-            ? Number(latestInv[whKey][itemKey])
-            : Number(latestInv[mainWH]?.[itemKey] ?? latestInv['본사창고']?.[itemKey] ?? 0);
-          const actualStock = initialStock + currentWhStock;
-          if (isNowLoaded) {
-            if (applied?.transferred) {
-              showFeedback(`상차 [${whKey}→${applied.inWarehouse}] 재고: ${actualStock.toLocaleString()}`);
-            } else {
-              showFeedback(`본인창고 (이동없음 · 재고: ${actualStock.toLocaleString()})`);
-            }
-          } else {
-            if (applied?.transferred) {
-              showFeedback(`상차취소(재고): ${actualStock.toLocaleString()}`);
-            } else {
-              showFeedback(`상차취소 (이동없음)`);
-            }
-          }
-        }
-      }).finally(() => {
+      ).finally(() => {
         setProcessedItems(prev => {
           if (pendingLoadSeqRef.current[key] === nextSeq && key in prev) {
             const next = { ...prev };
@@ -726,47 +694,16 @@ const OrderList = ({
       return;
     }
 
-    // Fallback when onToggleOrderItemsLoad is not provided
+    // Fallback when onToggleOrderItemsLoad is not provided (check-only, no stock movement)
     const updatedItems = [...currentItems];
     updatedItems[itemIdx] = {
       ...updatedItems[itemIdx],
       loaded: isNowLoaded,
       outWarehouse,
       inWarehouse,
-      transferredOnLoad: isNowLoaded ? needsTransfer : false
+      transferredOnLoad: false
     };
-
-    const stockCacheKey = `${outWarehouse}_${item.name}`;
-    const cachedStock = stockOverrides.current[stockCacheKey];
-    const currentWhStock = (cachedStock !== undefined)
-      ? (cachedStock - initialStock)
-      : ((inventory[outWarehouse]?.[item.name] !== undefined)
-          ? inventory[outWarehouse][item.name]
-          : (inventory[mainWH]?.[item.name] ?? inventory['본사창고']?.[item.name] ?? 0));
-
-    if (isNowLoaded) {
-      if (needsTransfer) {
-        const nextStock = initialStock + currentWhStock - qtyNum;
-        stockOverrides.current[stockCacheKey] = nextStock;
-        onMoveStock(outWarehouse, inWarehouse, item.name, qtyNum, true, order.date, order.id);
-        showFeedback(`상차 [${outWarehouse}→${inWarehouse}] 재고: ${nextStock}`);
-      } else {
-        showFeedback(`본인창고 (이동없음 · 재고: ${initialStock + currentWhStock})`);
-      }
-    } else {
-      if (wasTransferred) {
-        const nextStock = initialStock + currentWhStock + qtyNum;
-        stockOverrides.current[stockCacheKey] = nextStock;
-        if (onRevertAutoMoveStock) {
-          onRevertAutoMoveStock(outWarehouse, inWarehouse, item.name, qtyNum, order.id);
-        } else {
-          onMoveStock(inWarehouse, outWarehouse, item.name, qtyNum, true, order.date, order.id);
-        }
-        showFeedback(`상차취소(재고): ${nextStock}`);
-      } else {
-        showFeedback(`상차취소 (이동없음)`);
-      }
-    }
+    showFeedback(isNowLoaded ? '상차 확인 완료' : '상차 확인 취소');
 
     onUpdateOrder(order.id, { items: updatedItems });
   };
@@ -1232,7 +1169,7 @@ const OrderList = ({
               border: isMobileView ? '1px solid #e2e8f0' : 'none',
               overflow: isMobileView ? 'hidden' : undefined
             }}>
-              <div style={{ fontSize: '0.9rem', fontWeight: 800, marginBottom: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
+              <div style={{ fontSize: '0.9rem', fontWeight: 800, marginBottom: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
                   <span style={{ color: isMobileView ? '#1e293b' : '#fff', whiteSpace: 'nowrap' }}>카테고리별 품목 합계</span>
                   {activeCurrentWarehouse && (
@@ -1247,18 +1184,43 @@ const OrderList = ({
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap'
                     }}>
-                      🚛 {activeCurrentWarehouse}
+                      {activeCurrentWarehouse}
                     </span>
                   )}
                 </div>
-                <span style={{ fontWeight: 600, fontSize: '0.75rem', color: isMobileView ? '#64748b' : 'rgba(255,255,255,0.8)', flexShrink: 0 }}>{dateStr}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                  {onOpenInventoryTransfer && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenInventoryTransfer(dateStr)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '3px',
+                        padding: '3px 7px',
+                        borderRadius: '6px',
+                        border: '1px solid #2563eb',
+                        backgroundColor: '#eff6ff',
+                        color: '#1d4ed8',
+                        fontSize: '0.68rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap'
+                      }}
+                      title="재고이동 메뉴 열기"
+                    >
+                      <ArrowLeftRight size={11} /> 재고이동
+                    </button>
+                  )}
+                  <span style={{ fontWeight: 600, fontSize: '0.72rem', color: isMobileView ? '#64748b' : 'rgba(255,255,255,0.8)', flexShrink: 0 }}>{dateStr}</span>
+                </div>
               </div>
               {hasTotals && (
                 <div style={{
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
-                  padding: '4px 10px',
+                  padding: '5px 10px',
                   marginBottom: '8px',
                   borderRadius: '8px',
                   backgroundColor: isMobileView ? '#f1f5f9' : 'rgba(15, 23, 42, 0.25)',
@@ -1268,9 +1230,10 @@ const OrderList = ({
                   flexShrink: 0
                 }}>
                   <span style={{ color: isMobileView ? '#475569' : '#cbd5e1' }}>품목명</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ minWidth: '48px', textAlign: 'center', color: isMobileView ? '#0369a1' : '#7dd3fc' }}>현재재고</span>
-                    <span style={{ minWidth: '44px', textAlign: 'center', color: isMobileView ? '#184686' : '#fde68a' }}>상차합계</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <span style={{ minWidth: '44px', textAlign: 'right', color: isMobileView ? '#0369a1' : '#7dd3fc' }}>현재고</span>
+                    <span style={{ minWidth: '40px', textAlign: 'right', color: isMobileView ? '#b45309' : '#fde68a' }}>주문</span>
+                    <span style={{ minWidth: '44px', textAlign: 'right', color: isMobileView ? '#0f172a' : '#f8fafc' }}>최종</span>
                   </div>
                 </div>
               )}
@@ -1287,6 +1250,8 @@ const OrderList = ({
                     }
                   });
                 });
+                const grandSummary = computeOrderSummaryDiff(grandStockSum, grandOrderSum);
+                const grandDiffColor = grandSummary.diff < 0 ? '#dc2626' : (grandSummary.diff > 0 ? '#2563eb' : '#475569');
 
                 return (
                 <div style={{ 
@@ -1305,77 +1270,77 @@ const OrderList = ({
                 }}>
                   <>
                   {Object.entries(categoryTotals).map(([category, items]) => {
-                    const catStyle = getCategoryBadgeStyle(category);
+                    const catBarStyle = getCategoryBarStyle(category);
                     const categoryTotalQty = Object.values(items).reduce((acc, curr) => acc + (curr.totalQty || 0), 0);
-                    const categoryLoadedQty = Object.values(items).reduce((acc, curr) => acc + (curr.loadedQty || 0), 0);
                     const categoryStockSum = Object.keys(items).reduce((acc, pName) => acc + getProductStockInWarehouse(pName, activeCurrentWarehouse), 0);
-                    const isCatAllLoaded = categoryLoadedQty >= categoryTotalQty && categoryTotalQty > 0;
+                    const catDiffInfo = computeOrderSummaryDiff(categoryStockSum, categoryTotalQty);
+                    const catDiffColor = catDiffInfo.diff < 0 ? '#dc2626' : (catDiffInfo.diff > 0 ? '#2563eb' : '#475569');
 
                     return (
                       <div key={category} style={{
                         backgroundColor: 'var(--lx-m-panel)',
                         borderRadius: '14px',
-                        border: isCatAllLoaded ? '1px solid #bbded3' : '1px solid var(--lx-m-line)',
+                        border: `1px solid ${catBarStyle.border}`,
+                        borderLeft: `4px solid ${catBarStyle.badgeBg}`,
                         overflow: 'hidden',
                         boxShadow: 'var(--lx-m-shadow)',
                         flexShrink: 0
                       }}>
-                        {/* 카테고리 헤더 */}
+                        {/* 카테고리 헤더 (카테고리별 색상 차이 적용) */}
                         <div className="mobile-work-row" style={{
-                          padding: '8px 12px',
-                          backgroundColor: isCatAllLoaded ? '#e9f7f1' : 'var(--lx-m-blue-soft)',
-                          borderBottom: '1px solid var(--lx-m-line)',
+                          padding: '8px 10px',
+                          backgroundColor: catBarStyle.barBg,
+                          borderBottom: `1px solid ${catBarStyle.border}`,
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
                           gap: '6px'
                         }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
                             <span style={{
                               fontSize: '0.74rem',
                               padding: '2px 8px',
                               borderRadius: '6px',
-                              backgroundColor: isCatAllLoaded ? '#d9f0e7' : '#d9eaff',
-                              border: isCatAllLoaded ? '1px solid #bbded3' : '1px solid #bed9fb',
-                              color: isCatAllLoaded ? '#145e4b' : '#184686',
+                              backgroundColor: catBarStyle.badgeBg,
+                              color: catBarStyle.badgeColor,
                               fontWeight: 800,
                               whiteSpace: 'nowrap'
                             }}>
                               {category}
                             </span>
-                            <span style={{ fontSize: '0.72rem', color: 'var(--lx-m-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                            <span style={{ fontSize: '0.7rem', color: catBarStyle.text, fontWeight: 700, whiteSpace: 'nowrap' }}>
                               ({Object.keys(items).length}종)
                             </span>
                           </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                            <span style={{
-                              fontSize: '0.72rem',
-                              fontWeight: 800,
-                              color: '#0369a1',
-                              backgroundColor: '#e0f2fe',
-                              border: '1px solid #bae6fd',
-                              padding: '1px 6px',
-                              borderRadius: '5px',
-                              whiteSpace: 'nowrap',
-                              fontVariantNumeric: 'tabular-nums'
-                            }}>
-                              재고 {categoryStockSum.toLocaleString()}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+                            <span style={{ minWidth: '44px', textAlign: 'right', fontSize: '0.76rem', fontWeight: 800, color: '#0369a1' }}>
+                              {categoryStockSum.toLocaleString()}
                             </span>
-                            <span style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--lx-m-ink)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-                              합 {categoryTotalQty.toLocaleString()}
+                            <span style={{ minWidth: '40px', textAlign: 'right', fontSize: '0.76rem', fontWeight: 800, color: '#b45309' }}>
+                              {categoryTotalQty.toLocaleString()}
+                            </span>
+                            <span style={{ minWidth: '44px', textAlign: 'right', fontSize: '0.78rem', fontWeight: 900, color: catDiffColor }}>
+                              {catDiffInfo.diff.toLocaleString()}
                             </span>
                           </div>
                         </div>
 
-                        {/* 품목 리스트 (클릭 시 전체 상차) */}
+                        {/* 품목 리스트 (앞 아이콘/번호 없음, 클릭 시 반전 체크만) */}
                         <div>
                           {Object.entries(items).map(([name, data], idx) => {
                             const isAllLoaded = data.loadedQty >= data.totalQty && data.totalQty > 0;
                             const isPartiallyLoaded = data.loadedQty > 0 && data.loadedQty < data.totalQty;
                             const currentStock = getProductStockInWarehouse(name, activeCurrentWarehouse);
-                            const stockColor = currentStock <= 0 ? '#dc2626' : (currentStock < data.totalQty ? '#d97706' : '#0369a1');
-                            const stockBg = currentStock <= 0 ? '#fef2f2' : (currentStock < data.totalQty ? '#fffbeb' : '#e0f2fe');
-                            const stockBorder = currentStock <= 0 ? '#fecaca' : (currentStock < data.totalQty ? '#fde68a' : '#bae6fd');
+                            const diffInfo = computeOrderSummaryDiff(currentStock, data.totalQty);
+                            const diffColor = isAllLoaded
+                              ? (diffInfo.diff < 0 ? '#fca5a5' : (diffInfo.diff > 0 ? '#93c5fd' : '#e2e8f0'))
+                              : (diffInfo.diff < 0 ? '#dc2626' : (diffInfo.diff > 0 ? '#2563eb' : '#475569'));
+                            const diffBg = isAllLoaded
+                              ? (diffInfo.diff < 0 ? 'rgba(220, 38, 38, 0.35)' : (diffInfo.diff > 0 ? 'rgba(37, 99, 235, 0.35)' : 'rgba(255,255,255,0.16)'))
+                              : (diffInfo.diff < 0 ? '#fef2f2' : (diffInfo.diff > 0 ? '#eff6ff' : '#f1f5f9'));
+                            const diffBorder = isAllLoaded
+                              ? '1px solid rgba(255,255,255,0.35)'
+                              : (diffInfo.diff < 0 ? '1px solid #fecaca' : (diffInfo.diff > 0 ? '1px solid #bfdbfe' : '1px solid #cbd5e1'));
 
                             return (
                               <div
@@ -1384,118 +1349,60 @@ const OrderList = ({
                                 style={{
                                   display: 'flex',
                                   alignItems: 'center',
-                                  gap: '8px',
-                                  padding: '9px 12px',
+                                  justifyContent: 'space-between',
+                                  gap: '6px',
+                                  padding: '10px 10px',
                                   borderBottom: idx === Object.keys(items).length - 1 ? 'none' : '1px solid var(--lx-m-line)',
-                                  backgroundColor: isAllLoaded ? '#f0f9f6' : 'var(--lx-m-panel)',
+                                  backgroundColor: isAllLoaded ? '#065f46' : (isPartiallyLoaded ? '#ecfdf5' : 'var(--lx-m-panel)'),
+                                  color: isAllLoaded ? '#ffffff' : 'var(--lx-m-ink)',
                                   cursor: 'pointer',
-                                  transition: 'background-color 0.18s ease'
+                                  transition: 'all 0.15s ease'
                                 }}
-                                title={`${name} | 현재창고(${activeCurrentWarehouse}) 재고: ${currentStock.toLocaleString()}개 | 상차: ${data.totalQty.toLocaleString()}개`}
+                                title={`${name} | 현재고(${activeCurrentWarehouse}): ${currentStock.toLocaleString()} | 주문: ${data.totalQty.toLocaleString()} | 최종(차액): ${diffInfo.diff.toLocaleString()}`}
                               >
-                                {/* 1) 번호 */}
-                                <span style={{ width: '20px', fontSize: '0.84rem', fontWeight: 800, color: 'var(--lx-m-muted)', textAlign: 'center', flexShrink: 0 }}>
-                                  {idx + 1}
+                                <span className="mobile-work-long-label" style={{
+                                  fontWeight: 800,
+                                  color: isAllLoaded ? '#ffffff' : 'var(--lx-m-ink)',
+                                  fontSize: '0.94rem',
+                                  lineHeight: 1.3,
+                                  flex: 1,
+                                  minWidth: 0
+                                }}>
+                                  {name}
                                 </span>
 
-                                {/* 2) 상차 체크 원 */}
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '20px', flexShrink: 0 }}>
-                                  {isAllLoaded ? (
-                                    <div style={{
-                                      width: '18px',
-                                      height: '18px',
-                                      borderRadius: '50%',
-                                      backgroundColor: '#3b82f6',
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'center'
-                                    }}>
-                                      <Check size={12} color="#ffffff" strokeWidth={3.5} />
-                                    </div>
-                                  ) : isPartiallyLoaded ? (
-                                    <div style={{
-                                      width: '18px',
-                                      height: '18px',
-                                      borderRadius: '50%',
-                                      border: '2px solid #f59e0b',
-                                      backgroundColor: '#fffbeb',
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'center'
-                                    }}>
-                                      <span style={{ fontSize: '10px', fontWeight: 900, color: '#f59e0b', lineHeight: 1 }}>-</span>
-                                    </div>
-                                  ) : (
-                                    <div style={{
-                                      width: '18px',
-                                      height: '18px',
-                                      borderRadius: '50%',
-                                      border: '2px solid #60a5fa',
-                                      backgroundColor: 'transparent'
-                                    }} />
-                                  )}
-                                </div>
-
-                                {/* 3) 품목명 (카테고리 뱃지 삭제됨, 상차 시 취소선 및 흐린 색상) */}
-                                <div style={{ display: 'flex', flex: 1, minWidth: 0, alignItems: 'center' }}>
-                                  <span className="mobile-work-long-label" style={{
-                                    fontWeight: 800,
-                                    color: isAllLoaded ? 'var(--lx-m-muted)' : 'var(--lx-m-ink)',
-                                    fontSize: '0.96rem',
-                                    lineHeight: 1.3,
-                                    textDecoration: isAllLoaded ? 'line-through' : 'none'
-                                  }}>
-                                    {name}
-                                  </span>
-                                </div>
-
-                                {/* 4) 현재창고 재고 (맨 앞) + 상차 수량 박스 (뒤) */}
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                                  <div
-                                    style={{
-                                      minWidth: '48px',
-                                      height: '28px',
-                                      padding: '0 7px',
-                                      borderRadius: '7px',
-                                      backgroundColor: stockBg,
-                                      border: `1px solid ${stockBorder}`,
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'center'
-                                    }}
-                                    title={`현재창고(${activeCurrentWarehouse}) 재고: ${currentStock.toLocaleString()}`}
-                                  >
-                                    <span style={{
-                                      fontSize: '0.88rem',
-                                      fontWeight: 800,
-                                      color: stockColor,
-                                      whiteSpace: 'nowrap',
-                                      fontVariantNumeric: 'tabular-nums'
-                                    }}>
-                                      {currentStock.toLocaleString()}
-                                    </span>
-                                  </div>
-                                  <div style={{
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+                                  <span style={{
                                     minWidth: '44px',
-                                    height: '28px',
-                                    padding: '0 8px',
-                                    borderRadius: '7px',
-                                    backgroundColor: isAllLoaded ? '#d9f0e7' : 'var(--lx-m-blue-soft)',
-                                    border: isAllLoaded ? '1px solid #bbded3' : '1px solid var(--lx-m-line)',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center'
+                                    textAlign: 'right',
+                                    fontSize: '0.86rem',
+                                    fontWeight: 800,
+                                    color: isAllLoaded ? '#bae6fd' : '#0369a1'
                                   }}>
-                                    <span style={{
-                                      fontSize: '0.94rem',
-                                      fontWeight: 800,
-                                      color: isAllLoaded ? '#145e4b' : '#184686',
-                                      whiteSpace: 'nowrap',
-                                      fontVariantNumeric: 'tabular-nums'
-                                    }}>
-                                      {isPartiallyLoaded ? `${data.loadedQty}/${data.totalQty}` : data.totalQty.toLocaleString()}
-                                    </span>
-                                  </div>
+                                    {currentStock.toLocaleString()}
+                                  </span>
+                                  <span style={{
+                                    minWidth: '40px',
+                                    textAlign: 'right',
+                                    fontSize: '0.86rem',
+                                    fontWeight: 800,
+                                    color: isAllLoaded ? '#fde68a' : '#b45309'
+                                  }}>
+                                    {isPartiallyLoaded ? `${data.loadedQty}/${data.totalQty}` : data.totalQty.toLocaleString()}
+                                  </span>
+                                  <span style={{
+                                    minWidth: '44px',
+                                    textAlign: 'center',
+                                    padding: '2px 5px',
+                                    borderRadius: '6px',
+                                    backgroundColor: diffBg,
+                                    border: diffBorder,
+                                    fontSize: '0.86rem',
+                                    fontWeight: 900,
+                                    color: diffColor
+                                  }}>
+                                    {diffInfo.diff.toLocaleString()}
+                                  </span>
                                 </div>
                               </div>
                             );
@@ -1508,21 +1415,24 @@ const OrderList = ({
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
-                    padding: '10px 12px',
+                    padding: '10px 10px',
                     borderRadius: '12px',
                     backgroundColor: '#f8fafc',
                     border: '1px solid #e2e8f0',
                     flexShrink: 0
                   }}>
-                    <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#334155' }}>
+                    <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#334155' }}>
                       전체 합계 ({uniqueStockSeen.size}종)
                     </span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0369a1', fontVariantNumeric: 'tabular-nums' }}>
-                        재고 {grandStockSum.toLocaleString()}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontVariantNumeric: 'tabular-nums' }}>
+                      <span style={{ minWidth: '44px', textAlign: 'right', fontSize: '0.82rem', fontWeight: 800, color: '#0369a1' }}>
+                        {grandStockSum.toLocaleString()}
                       </span>
-                      <span style={{ fontSize: '0.86rem', fontWeight: 900, color: '#184686', fontVariantNumeric: 'tabular-nums' }}>
-                        합계 {grandOrderSum.toLocaleString()}
+                      <span style={{ minWidth: '40px', textAlign: 'right', fontSize: '0.82rem', fontWeight: 800, color: '#b45309' }}>
+                        {grandOrderSum.toLocaleString()}
+                      </span>
+                      <span style={{ minWidth: '44px', textAlign: 'right', fontSize: '0.86rem', fontWeight: 900, color: grandDiffColor }}>
+                        {grandSummary.diff.toLocaleString()}
                       </span>
                     </div>
                   </div>
@@ -1927,30 +1837,31 @@ const OrderList = ({
                                             alignItems: 'center',
                                             gap: '8px',
                                             padding: '9px 12px',
-                                            borderBottom: isLastInOrder ? 'none' : '1px solid #f1f5f9',
-                                            backgroundColor: isProcessed ? '#f8fafc' : '#ffffff',
+                                            borderBottom: isLastInOrder ? 'none' : (isProcessed ? '1px solid #34d399' : '1px solid #f1f5f9'),
+                                            borderLeft: isProcessed ? '6px solid #34d399' : '6px solid transparent',
+                                            backgroundColor: isProcessed ? '#065f46' : '#ffffff',
+                                            color: isProcessed ? '#ffffff' : '#0f172a',
                                             cursor: 'pointer',
                                             position: 'relative',
-                                            transition: 'background-color 0.18s ease'
+                                            transition: 'all 0.15s ease'
                                           }}
                                         >
-                                          {/* 1) 품목 번호 */}
-                                          <span style={{ width: '20px', fontSize: '0.84rem', fontWeight: 800, color: isProcessed ? '#cbd5e1' : '#64748b', textAlign: 'center', flexShrink: 0 }}>
-                                            {originalIdx + 1}
+                                          {/* 1) 품목 번호 / 체크 */}
+                                          <span style={{ width: '20px', fontSize: '0.84rem', fontWeight: 800, color: isProcessed ? '#6ee7b7' : '#64748b', textAlign: 'center', flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                                            {isProcessed ? <Check size={15} color="#6ee7b7" strokeWidth={3.5} /> : (originalIdx + 1)}
                                           </span>
 
-                                          {/* 2) 체크 원형 표시 삭제됨! 품목명 (품목 위 카테고리 삭제, 상차시 줄 긋기 및 배경/글자색 차별화) */}
+                                          {/* 2) 품목명 (클릭 시 반전 표시) */}
                                           <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center' }}>
                                             <span 
                                               style={{
                                                 fontWeight: 800,
-                                                color: isProcessed ? '#94a3b8' : '#0f172a',
+                                                color: isProcessed ? '#ffffff' : '#0f172a',
                                                 fontSize: '1.02rem',
                                                 lineHeight: 1.3,
                                                 minWidth: 0,
                                                 wordBreak: 'keep-all',
                                                 overflowWrap: 'anywhere',
-                                                textDecoration: isProcessed ? 'line-through' : 'none',
                                                 cursor: 'pointer'
                                               }}
                                             >
@@ -1964,12 +1875,12 @@ const OrderList = ({
                                             height: '28px',
                                             padding: '0 8px',
                                             borderRadius: '7px',
-                                            backgroundColor: isProcessed ? '#f1f5f9' : '#f8fafc',
-                                            border: isProcessed ? '1px solid #e2e8f0' : '1px solid #cbd5e1',
+                                            backgroundColor: isProcessed ? 'rgba(255,255,255,0.18)' : '#f8fafc',
+                                            border: isProcessed ? '1px solid rgba(255,255,255,0.45)' : '1px solid #cbd5e1',
                                             display: 'flex',
                                             alignItems: 'center',
                                             justifyContent: 'center',
-                                            color: isProcessed ? '#94a3b8' : '#0f172a',
+                                            color: isProcessed ? '#ffffff' : '#0f172a',
                                             fontWeight: 800,
                                             fontSize: '0.96rem',
                                             flexShrink: 0

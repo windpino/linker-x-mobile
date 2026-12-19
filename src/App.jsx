@@ -2652,7 +2652,8 @@ function App({ authSession }) {
       products,
       warehouses,
       companyId,
-      operator: currentUser?.name || '시스템'
+      operator: currentUser?.name || '시스템',
+      skipStockTransfer: true
     });
 
     if (!result.changedOrders && !result.changedInventory && !result.changedHistory) {
@@ -6991,6 +6992,7 @@ function App({ authSession }) {
         onMoveStock={onMoveStock}
         onRevertAutoMoveStock={onRevertAutoMoveStock}
         onToggleOrderItemsLoad={onToggleOrderItemsLoad}
+        onOpenInventoryTransfer={openInventoryTransfer}
       />}
       
       {isCashReportOpen && <CashReport onClose={() => setIsCashReportOpen(false)} purchaseInvoices={purchaseInvoices} salesInvoices={salesInvoices} staffList={staffList} defaultTab={cashReportTab} />}

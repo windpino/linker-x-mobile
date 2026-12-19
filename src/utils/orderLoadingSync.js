@@ -25,6 +25,7 @@ export function applyOrderLoadingChanges({
   warehouses = [],
   companyId = '',
   operator = '시스템',
+  skipStockTransfer = false,
   now = new Date()
 }) {
   const nextOrders = Array.isArray(salesOrders) ? [...salesOrders] : [];
@@ -80,10 +81,11 @@ export function applyOrderLoadingChanges({
       ? String(change.inWarehouse || existingItem.inWarehouse || order.inWarehouse || '').trim()
       : String(existingItem.inWarehouse || change.inWarehouse || order.inWarehouse || '').trim();
 
-    const needsTransfer = shouldTransferStockOnLoad(outWarehouse, inWarehouse, warehouses);
-    const wasTransferred = existingItem.transferredOnLoad !== undefined
-      ? Boolean(existingItem.transferredOnLoad)
-      : needsTransfer;
+    const noStockMove = Boolean(skipStockTransfer || change.skipStockTransfer);
+    const needsTransfer = noStockMove ? false : shouldTransferStockOnLoad(outWarehouse, inWarehouse, warehouses);
+    const wasTransferred = noStockMove
+      ? false
+      : (existingItem.transferredOnLoad !== undefined ? Boolean(existingItem.transferredOnLoad) : needsTransfer);
 
     const itemName = existingItem.name || change.itemName || '';
     const qtyNum = Number(existingItem.qty ?? change.qty ?? 0);
@@ -94,7 +96,7 @@ export function applyOrderLoadingChanges({
       loaded: targetLoaded,
       outWarehouse,
       inWarehouse,
-      transferredOnLoad: targetLoaded ? needsTransfer : false
+      transferredOnLoad: noStockMove ? false : (targetLoaded ? needsTransfer : false)
     };
 
     nextOrders[orderIdx] = {
@@ -106,7 +108,7 @@ export function applyOrderLoadingChanges({
 
     let transferred = false;
 
-    if (targetLoaded) {
+    if (!noStockMove && targetLoaded) {
       if (needsTransfer && itemName && qtyNum !== 0) {
         ensureClonedWarehouse(outWarehouse);
         ensureClonedWarehouse(inWarehouse);
@@ -149,7 +151,7 @@ export function applyOrderLoadingChanges({
           time: moveTime
         });
       }
-    } else if (wasTransferred && itemName && qtyNum !== 0) {
+    } else if (!noStockMove && wasTransferred && itemName && qtyNum !== 0) {
       // Find the matching auto-transfer record (most recent first since entries are unshifted)
       let matchIdx = nextHistory.findIndex(
         h => h && h.memo === '상차(자동이동)' && h.orderItemKey === orderItemKey
