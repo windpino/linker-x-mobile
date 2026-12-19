@@ -196,8 +196,8 @@ const SmartAnalyticsBoard = ({
         fontWeight: 800,
         padding: '2px 7px',
         borderRadius: '999px',
-        backgroundColor: isUp ? 'rgba(16, 185, 129, 0.18)' : isDown ? 'rgba(244, 63, 94, 0.18)' : 'rgba(148, 163, 184, 0.18)',
-        color: isUp ? '#34d399' : isDown ? '#fb7185' : '#cbd5e1',
+        backgroundColor: isUp ? '#ecfdf5' : isDown ? '#fef2f2' : '#f1f5f9',
+        color: isUp ? '#059669' : isDown ? '#dc2626' : '#64748b',
         whiteSpace: 'nowrap'
       }}>
         {txt}
@@ -207,11 +207,11 @@ const SmartAnalyticsBoard = ({
 
   return (
     <div style={{
-      background: 'linear-gradient(145deg, #0b1220 0%, #111a2e 100%)',
-      color: '#f8fafc',
+      background: 'linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)',
+      color: '#0f172a',
       borderRadius: compact ? '12px' : '16px',
-      border: '1px solid rgba(148, 163, 184, 0.2)',
-      boxShadow: '0 8px 24px rgba(15, 23, 42, 0.18)',
+      border: '1px solid #cbd5e1',
+      boxShadow: '0 4px 16px rgba(15, 23, 42, 0.06)',
       marginBottom: compact ? '12px' : '16px',
       overflow: 'hidden'
     }}>
@@ -223,8 +223,8 @@ const SmartAnalyticsBoard = ({
           flexWrap: 'wrap',
           gap: '8px',
           padding: compact ? '10px 12px' : '12px 18px',
-          background: 'rgba(15, 23, 42, 0.72)',
-          borderBottom: expanded ? '1px solid rgba(148, 163, 184, 0.16)' : 'none'
+          background: '#f8fafc',
+          borderBottom: expanded ? '1px solid #e2e8f0' : 'none'
         }}
       >
         <div
@@ -244,13 +244,13 @@ const SmartAnalyticsBoard = ({
             <Sparkles size={14} color="#ffffff" />
           </span>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: compact ? '0.86rem' : '0.94rem', fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            <div style={{ fontSize: compact ? '0.86rem' : '0.94rem', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
               <span>{meta.title || '스마트 인터랙티브 분석'}</span>
-              <span style={{ fontSize: '0.68rem', fontWeight: 600, color: '#93c5fd', backgroundColor: 'rgba(59,130,246,0.16)', border: '1px solid rgba(96,165,250,0.3)', padding: '1px 6px', borderRadius: '999px' }}>
+              <span style={{ fontSize: '0.68rem', fontWeight: 600, color: '#1d4ed8', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', padding: '1px 6px', borderRadius: '999px' }}>
                 8종 조작
               </span>
             </div>
-            <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
+            <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
               {win.effectiveStartDate} ~ {win.effectiveEndDate}
               {win.isZoomed ? ' (구간 확대됨)' : ''}
               {records.length === 0 ? ' · 표시할 데이터 없음' : ''}
@@ -269,9 +269,9 @@ const SmartAnalyticsBoard = ({
                 gap: '6px',
                 padding: compact ? '4px 8px' : '5px 10px',
                 borderRadius: '999px',
-                border: comparePrevious ? '1px solid #60a5fa' : '1px solid rgba(148,163,184,0.28)',
-                backgroundColor: comparePrevious ? 'rgba(37, 99, 235, 0.28)' : 'rgba(30, 41, 59, 0.85)',
-                color: comparePrevious ? '#bfdbfe' : '#cbd5e1',
+                border: comparePrevious ? '1px solid #2563eb' : '1px solid #cbd5e1',
+                backgroundColor: comparePrevious ? '#eff6ff' : '#ffffff',
+                color: comparePrevious ? '#1d4ed8' : '#334155',
                 fontSize: '0.72rem',
                 fontWeight: 700,
                 cursor: 'pointer',
@@ -282,7 +282,7 @@ const SmartAnalyticsBoard = ({
                 width: '24px',
                 height: '13px',
                 borderRadius: '999px',
-                backgroundColor: comparePrevious ? '#3b82f6' : '#475569',
+                backgroundColor: comparePrevious ? '#2563eb' : '#cbd5e1',
                 position: 'relative',
                 display: 'inline-block'
               }}>
@@ -305,10 +305,10 @@ const SmartAnalyticsBoard = ({
             <div style={{
               display: 'inline-flex',
               alignItems: 'center',
-              backgroundColor: 'rgba(30, 41, 59, 0.9)',
+              backgroundColor: '#e2e8f0',
               borderRadius: '8px',
               padding: '2px',
-              border: '1px solid rgba(148,163,184,0.2)'
+              border: '1px solid #cbd5e1'
             }}>
               {DATE_RANGE_PRESETS.map((p) => {
                 const isActive = effectivePreset === p.key;
@@ -322,7 +322,7 @@ const SmartAnalyticsBoard = ({
                       borderRadius: '6px',
                       border: 'none',
                       backgroundColor: isActive ? '#2563eb' : 'transparent',
-                      color: isActive ? '#ffffff' : '#94a3b8',
+                      color: isActive ? '#ffffff' : '#475569',
                       fontSize: '0.72rem',
                       fontWeight: isActive ? 800 : 600,
                       cursor: 'pointer',
@@ -346,9 +346,9 @@ const SmartAnalyticsBoard = ({
                 gap: '4px',
                 padding: '4px 8px',
                 borderRadius: '7px',
-                border: '1px solid rgba(248,113,113,0.35)',
-                backgroundColor: 'rgba(239,68,68,0.14)',
-                color: '#fca5a5',
+                border: '1px solid #fecaca',
+                backgroundColor: '#fef2f2',
+                color: '#dc2626',
                 fontSize: '0.71rem',
                 fontWeight: 700,
                 cursor: 'pointer',
@@ -368,9 +368,9 @@ const SmartAnalyticsBoard = ({
               gap: '3px',
               padding: '4px 8px',
               borderRadius: '7px',
-              border: '1px solid rgba(148,163,184,0.22)',
-              backgroundColor: 'rgba(30,41,59,0.75)',
-              color: '#cbd5e1',
+              border: '1px solid #cbd5e1',
+              backgroundColor: '#ffffff',
+              color: '#475569',
               fontSize: '0.72rem',
               fontWeight: 700,
               cursor: 'pointer',
@@ -396,9 +396,9 @@ const SmartAnalyticsBoard = ({
                     gap: '4px',
                     padding: '3px 8px',
                     borderRadius: '999px',
-                    border: '1px solid rgba(59,130,246,0.5)',
-                    backgroundColor: 'rgba(37,99,235,0.24)',
-                    color: '#93c5fd',
+                    border: '1px solid #93c5fd',
+                    backgroundColor: '#eff6ff',
+                    color: '#1d4ed8',
                     fontSize: '0.72rem',
                     fontWeight: 700,
                     cursor: 'pointer'
@@ -419,9 +419,9 @@ const SmartAnalyticsBoard = ({
                     gap: '4px',
                     padding: '3px 8px',
                     borderRadius: '999px',
-                    border: '1px solid rgba(16,185,129,0.5)',
-                    backgroundColor: 'rgba(16,185,129,0.2)',
-                    color: '#6ee7b7',
+                    border: '1px solid #6ee7b7',
+                    backgroundColor: '#ecfdf5',
+                    color: '#047857',
                     fontSize: '0.72rem',
                     fontWeight: 700,
                     cursor: 'pointer'
@@ -441,9 +441,9 @@ const SmartAnalyticsBoard = ({
                     gap: '4px',
                     padding: '3px 8px',
                     borderRadius: '999px',
-                    border: '1px solid rgba(251,191,36,0.5)',
-                    backgroundColor: 'rgba(245,158,11,0.2)',
-                    color: '#fde68a',
+                    border: '1px solid #fcd34d',
+                    backgroundColor: '#fffbeb',
+                    color: '#b45309',
                     fontSize: '0.72rem',
                     fontWeight: 700,
                     cursor: 'pointer'
@@ -459,54 +459,54 @@ const SmartAnalyticsBoard = ({
 
           <div style={{ display: 'grid', gridTemplateColumns: compact ? 'repeat(2, minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))', gap: compact ? '8px' : '12px' }}>
             <div style={{
-              backgroundColor: 'rgba(30, 41, 59, 0.72)',
-              border: whatIfPct !== 0 ? '1px solid rgba(52, 211, 153, 0.45)' : '1px solid rgba(148, 163, 184, 0.16)',
+              backgroundColor: '#ffffff',
+              border: whatIfPct !== 0 ? '1px solid #34d399' : '1px solid #e2e8f0',
               borderRadius: '12px',
               padding: compact ? '10px 12px' : '12px 16px',
               gridColumn: compact ? '1 / -1' : undefined
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: whatIfPct !== 0 ? '#6ee7b7' : '#94a3b8' }}>
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: whatIfPct !== 0 ? '#047857' : '#64748b' }}>
                   {whatIfPct !== 0 ? `예상 ${meta.primaryLabel || '합계'} (${whatIfPct > 0 ? '+' : ''}${whatIfPct}%)` : (meta.primaryLabel || '총 합계')}
                 </span>
                 {renderDeltaBadge(kpis.deltaAmountPct)}
               </div>
-              <div style={{ fontSize: compact ? '1.15rem' : '1.4rem', fontWeight: 900, color: '#ffffff', letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }}>
+              <div style={{ fontSize: compact ? '1.15rem' : '1.4rem', fontWeight: 900, color: '#0f172a', letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }}>
                 {formatCompactKoreanCurrency(whatIfPct !== 0 ? kpis.projectedTotalAmount : kpis.totalAmount, unit)}
               </div>
               {whatIfPct !== 0 && (
-                <div style={{ fontSize: '0.7rem', color: kpis.projectedDeltaAmount >= 0 ? '#34d399' : '#fb7185', marginTop: '2px', fontWeight: 700 }}>
+                <div style={{ fontSize: '0.7rem', color: kpis.projectedDeltaAmount >= 0 ? '#059669' : '#dc2626', marginTop: '2px', fontWeight: 700 }}>
                   기준 대비 {kpis.projectedDeltaAmount >= 0 ? '+' : ''}{formatCompactKoreanCurrency(kpis.projectedDeltaAmount, unit)}
                 </div>
               )}
             </div>
 
             <div style={{
-              backgroundColor: 'rgba(30, 41, 59, 0.72)',
-              border: '1px solid rgba(148, 163, 184, 0.16)',
+              backgroundColor: '#ffffff',
+              border: '1px solid #e2e8f0',
               borderRadius: '12px',
               padding: compact ? '10px 12px' : '12px 16px'
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#94a3b8' }}>{meta.countLabel || '총 건수'}</span>
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b' }}>{meta.countLabel || '총 건수'}</span>
                 {renderDeltaBadge(kpis.deltaCountPct)}
               </div>
-              <div style={{ fontSize: compact ? '1.08rem' : '1.35rem', fontWeight: 900, color: '#ffffff', fontVariantNumeric: 'tabular-nums' }}>
+              <div style={{ fontSize: compact ? '1.08rem' : '1.35rem', fontWeight: 900, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
                 {Math.round(kpis.totalCount).toLocaleString()}건
               </div>
             </div>
 
             <div style={{
-              backgroundColor: 'rgba(30, 41, 59, 0.72)',
-              border: '1px solid rgba(148, 163, 184, 0.16)',
+              backgroundColor: '#ffffff',
+              border: '1px solid #e2e8f0',
               borderRadius: '12px',
               padding: compact ? '10px 12px' : '12px 16px'
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#94a3b8' }}>{meta.avgLabel || '건당 평균'}</span>
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b' }}>{meta.avgLabel || '건당 평균'}</span>
                 {renderDeltaBadge(kpis.deltaAvgPct)}
               </div>
-              <div style={{ fontSize: compact ? '1.08rem' : '1.35rem', fontWeight: 900, color: '#e2e8f0', fontVariantNumeric: 'tabular-nums' }}>
+              <div style={{ fontSize: compact ? '1.08rem' : '1.35rem', fontWeight: 900, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
                 {formatCompactKoreanCurrency(whatIfPct !== 0 ? kpis.projectedAvgAmount : kpis.avgAmount, unit)}
               </div>
             </div>
@@ -514,8 +514,8 @@ const SmartAnalyticsBoard = ({
 
           <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : 'minmax(260px, 1fr) minmax(360px, 1.7fr)', gap: '12px' }}>
             <div style={{
-              backgroundColor: 'rgba(15, 23, 42, 0.65)',
-              border: '1px solid rgba(148, 163, 184, 0.16)',
+              backgroundColor: '#ffffff',
+              border: '1px solid #e2e8f0',
               borderRadius: '12px',
               padding: '12px 14px',
               display: 'flex',
@@ -523,14 +523,14 @@ const SmartAnalyticsBoard = ({
               gap: '8px'
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#e2e8f0' }}>
+                <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0f172a' }}>
                   {meta.primaryChartTitle || '그룹별 비중 (크로스 필터)'}
                 </span>
                 {activeFilter?.type === 'primary' && (
                   <button
                     type="button"
                     onClick={() => setActiveFilter(null)}
-                    style={{ fontSize: '0.68rem', color: '#93c5fd', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
+                    style={{ fontSize: '0.68rem', color: '#1d4ed8', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
                   >
                     해제
                   </button>
@@ -550,14 +550,14 @@ const SmartAnalyticsBoard = ({
                         style={{ cursor: 'pointer', opacity: isDimmed ? 0.38 : 1, transition: 'opacity 0.15s ease' }}
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', marginBottom: '3px', gap: '6px' }}>
-                          <span style={{ fontWeight: isSelected ? 800 : 600, color: isSelected ? '#93c5fd' : '#e2e8f0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <span style={{ fontWeight: isSelected ? 800 : 600, color: isSelected ? '#1d4ed8' : '#334155', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {bar.label}
                           </span>
-                          <span style={{ fontWeight: 800, color: whatIfPct !== 0 ? '#6ee7b7' : '#f8fafc', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                          <span style={{ fontWeight: 800, color: whatIfPct !== 0 ? '#047857' : '#0f172a', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                             {formatCompactKoreanCurrency(whatIfPct !== 0 ? bar.projectedValue : bar.value, unit)}
                           </span>
                         </div>
-                        <div style={{ width: '100%', height: '9px', backgroundColor: 'rgba(148,163,184,0.14)', borderRadius: '999px', overflow: 'hidden', position: 'relative' }}>
+                        <div style={{ width: '100%', height: '9px', backgroundColor: '#e2e8f0', borderRadius: '999px', overflow: 'hidden', position: 'relative' }}>
                           {whatIfPct > 0 && (
                             <div style={{
                               position: 'absolute',
@@ -565,7 +565,7 @@ const SmartAnalyticsBoard = ({
                               left: 0,
                               height: '100%',
                               width: `${bar.projectedBarPct}%`,
-                              backgroundColor: 'rgba(16, 185, 129, 0.38)',
+                              backgroundColor: 'rgba(16, 185, 129, 0.28)',
                               borderRadius: '999px'
                             }} />
                           )}
@@ -586,8 +586,8 @@ const SmartAnalyticsBoard = ({
             </div>
 
             <div style={{
-              backgroundColor: 'rgba(15, 23, 42, 0.65)',
-              border: '1px solid rgba(148, 163, 184, 0.16)',
+              backgroundColor: '#ffffff',
+              border: '1px solid #e2e8f0',
               borderRadius: '12px',
               padding: '12px 14px',
               display: 'flex',
@@ -596,7 +596,7 @@ const SmartAnalyticsBoard = ({
               position: 'relative'
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <span>{meta.trendChartTitle || '일자별 추이'}</span>
                   <span style={{ fontSize: '0.66rem', color: '#64748b', fontWeight: 600 }}>(드래그 확대 · 터치 수치)</span>
                 </div>
@@ -612,9 +612,9 @@ const SmartAnalyticsBoard = ({
                         gap: '4px',
                         padding: '2px 7px',
                         borderRadius: '999px',
-                        border: '1px solid rgba(148,163,184,0.22)',
-                        backgroundColor: s.hidden ? 'transparent' : 'rgba(30,41,59,0.85)',
-                        color: s.hidden ? '#64748b' : '#e2e8f0',
+                        border: '1px solid #cbd5e1',
+                        backgroundColor: s.hidden ? '#f8fafc' : '#ffffff',
+                        color: s.hidden ? '#94a3b8' : '#1e293b',
                         fontSize: '0.68rem',
                         fontWeight: 700,
                         textDecoration: s.hidden ? 'line-through' : 'none',
@@ -627,13 +627,13 @@ const SmartAnalyticsBoard = ({
                     </button>
                   ))}
                   {comparePrevious && (
-                    <span style={{ fontSize: '0.66rem', color: '#cbd5e1', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                      <span style={{ width: '12px', borderTop: '2px dashed #cbd5e1', display: 'inline-block' }} /> 지난 기간
+                    <span style={{ fontSize: '0.66rem', color: '#475569', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <span style={{ width: '12px', borderTop: '2px dashed #64748b', display: 'inline-block' }} /> 지난 기간
                     </span>
                   )}
                   {whatIfPct !== 0 && (
-                    <span style={{ fontSize: '0.66rem', color: '#34d399', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                      <span style={{ width: '12px', borderTop: '2px solid #34d399', display: 'inline-block' }} /> 예상({whatIfPct > 0 ? '+' : ''}{whatIfPct}%)
+                    <span style={{ fontSize: '0.66rem', color: '#059669', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <span style={{ width: '12px', borderTop: '2px solid #059669', display: 'inline-block' }} /> 예상({whatIfPct > 0 ? '+' : ''}{whatIfPct}%)
                     </span>
                   )}
                 </div>
@@ -663,7 +663,7 @@ const SmartAnalyticsBoard = ({
                     const tickVal = maxY * ratio;
                     return (
                       <g key={ratio}>
-                        <line x1={PAD_L} y1={y} x2={SVG_W - PAD_R} y2={y} stroke="rgba(148,163,184,0.14)" strokeDasharray="3 3" />
+                        <line x1={PAD_L} y1={y} x2={SVG_W - PAD_R} y2={y} stroke="#e2e8f0" strokeDasharray="3 3" />
                         <text x={PAD_L - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="#64748b">
                           {ratio === 0 ? '0' : formatCompactKoreanCurrency(tickVal, unit).replace('원', '')}
                         </text>
@@ -685,8 +685,8 @@ const SmartAnalyticsBoard = ({
                       y={PAD_T}
                       width={Math.max(2, Math.abs(xAt(dragCurrentIdx) - xAt(dragStartIdx)))}
                       height={PLOT_H}
-                      fill="rgba(59, 130, 246, 0.24)"
-                      stroke="rgba(96, 165, 250, 0.7)"
+                      fill="rgba(37, 99, 235, 0.14)"
+                      stroke="#2563eb"
                       strokeWidth="1"
                     />
                   )}
@@ -694,7 +694,7 @@ const SmartAnalyticsBoard = ({
                   {comparePrevious && nPoints >= 2 && (
                     <polyline
                       fill="none"
-                      stroke="#cbd5e1"
+                      stroke="#64748b"
                       strokeWidth="1.6"
                       strokeDasharray="4 4"
                       opacity="0.85"
@@ -735,7 +735,7 @@ const SmartAnalyticsBoard = ({
                   {whatIfPct !== 0 && nPoints >= 2 && (
                     <polyline
                       fill="none"
-                      stroke="#34d399"
+                      stroke="#059669"
                       strokeWidth="2.2"
                       points={toPointsStr((pt) => pt.projectedTotal)}
                     />
@@ -751,14 +751,14 @@ const SmartAnalyticsBoard = ({
                       {seriesMeta.length > 1
                         ? seriesMeta.map((s) =>
                             !s.hidden ? (
-                              <circle key={s.key} cx={xAt(hoverIdx)} cy={yAt(hoverPoint.seriesValues[s.key] || 0)} r="3.5" fill={s.color} stroke="#0f172a" strokeWidth="1.5" />
+                              <circle key={s.key} cx={xAt(hoverIdx)} cy={yAt(hoverPoint.seriesValues[s.key] || 0)} r="3.5" fill={s.color} stroke="#ffffff" strokeWidth="1.5" />
                             ) : null
                           )
                         : (
-                          <circle cx={xAt(hoverIdx)} cy={yAt(hoverPoint.total)} r="4" fill="#3b82f6" stroke="#0f172a" strokeWidth="1.5" />
+                          <circle cx={xAt(hoverIdx)} cy={yAt(hoverPoint.total)} r="4" fill="#3b82f6" stroke="#ffffff" strokeWidth="1.5" />
                         )}
                       {whatIfPct !== 0 && (
-                        <circle cx={xAt(hoverIdx)} cy={yAt(hoverPoint.projectedTotal)} r="3.5" fill="#34d399" stroke="#0f172a" strokeWidth="1.5" />
+                        <circle cx={xAt(hoverIdx)} cy={yAt(hoverPoint.projectedTotal)} r="3.5" fill="#059669" stroke="#ffffff" strokeWidth="1.5" />
                       )}
                     </g>
                   )}
@@ -770,28 +770,28 @@ const SmartAnalyticsBoard = ({
                     top: '6px',
                     left: hoverIdx > nPoints * 0.55 ? '8px' : undefined,
                     right: hoverIdx <= nPoints * 0.55 ? '8px' : undefined,
-                    backgroundColor: 'rgba(15, 23, 42, 0.96)',
-                    border: '1px solid rgba(148, 163, 184, 0.35)',
+                    backgroundColor: '#ffffff',
+                    border: '1px solid #cbd5e1',
                     borderRadius: '8px',
                     padding: '8px 10px',
                     fontSize: '0.7rem',
                     pointerEvents: 'none',
-                    boxShadow: '0 8px 20px rgba(0,0,0,0.45)',
+                    boxShadow: '0 8px 24px rgba(15, 23, 42, 0.14)',
                     minWidth: '140px',
                     zIndex: 5
                   }}>
-                    <div style={{ fontWeight: 800, color: '#f8fafc', marginBottom: '4px', borderBottom: '1px solid rgba(148,163,184,0.2)', paddingBottom: '3px' }}>
+                    <div style={{ fontWeight: 800, color: '#0f172a', marginBottom: '4px', borderBottom: '1px solid #e2e8f0', paddingBottom: '3px' }}>
                       {hoverPoint.date}{hoverPoint.endDate && hoverPoint.endDate !== hoverPoint.date ? ` ~ ${hoverPoint.endDate.slice(5)}` : ''}
                     </div>
                     {seriesMeta.length > 1
                       ? seriesMeta.map((s) =>
                           !s.hidden ? (
                             <div key={s.key} style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', marginBottom: '2px' }}>
-                              <span style={{ color: '#cbd5e1', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                              <span style={{ color: '#475569', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                                 <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: s.color }} />
                                 {s.label}
                               </span>
-                              <strong style={{ color: '#ffffff', fontVariantNumeric: 'tabular-nums' }}>
+                              <strong style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
                                 {formatCompactKoreanCurrency(hoverPoint.seriesValues[s.key] || 0, unit)}
                               </strong>
                             </div>
@@ -799,20 +799,20 @@ const SmartAnalyticsBoard = ({
                         )
                       : (
                         <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
-                          <span style={{ color: '#cbd5e1' }}>합계</span>
-                          <strong style={{ color: '#60a5fa' }}>{formatCompactKoreanCurrency(hoverPoint.total, unit)}</strong>
+                          <span style={{ color: '#475569' }}>합계</span>
+                          <strong style={{ color: '#2563eb' }}>{formatCompactKoreanCurrency(hoverPoint.total, unit)}</strong>
                         </div>
                       )}
                     {comparePrevious && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', marginTop: '3px', paddingTop: '3px', borderTop: '1px dashed rgba(148,163,184,0.2)' }}>
-                        <span style={{ color: '#94a3b8' }}>지난 기간</span>
-                        <strong style={{ color: '#cbd5e1' }}>{formatCompactKoreanCurrency(hoverPoint.prevTotal, unit)}</strong>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', marginTop: '3px', paddingTop: '3px', borderTop: '1px dashed #cbd5e1' }}>
+                        <span style={{ color: '#64748b' }}>지난 기간</span>
+                        <strong style={{ color: '#475569' }}>{formatCompactKoreanCurrency(hoverPoint.prevTotal, unit)}</strong>
                       </div>
                     )}
                     {whatIfPct !== 0 && (
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', marginTop: '2px' }}>
-                        <span style={{ color: '#6ee7b7' }}>예상({whatIfPct > 0 ? '+' : ''}{whatIfPct}%)</span>
-                        <strong style={{ color: '#34d399' }}>{formatCompactKoreanCurrency(hoverPoint.projectedTotal, unit)}</strong>
+                        <span style={{ color: '#047857' }}>예상({whatIfPct > 0 ? '+' : ''}{whatIfPct}%)</span>
+                        <strong style={{ color: '#059669' }}>{formatCompactKoreanCurrency(hoverPoint.projectedTotal, unit)}</strong>
                       </div>
                     )}
                   </div>
@@ -823,8 +823,8 @@ const SmartAnalyticsBoard = ({
 
           <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : 'minmax(280px, 1.3fr) minmax(260px, 1fr)', gap: '12px' }}>
             <div style={{
-              backgroundColor: 'rgba(15, 23, 42, 0.65)',
-              border: '1px solid rgba(148, 163, 184, 0.16)',
+              backgroundColor: '#ffffff',
+              border: '1px solid #e2e8f0',
               borderRadius: '12px',
               padding: '12px 14px',
               display: 'flex',
@@ -832,7 +832,7 @@ const SmartAnalyticsBoard = ({
               gap: '8px'
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 800, color: '#e2e8f0' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 800, color: '#0f172a' }}>
                   {isDrilled ? (
                     <>
                       <button
@@ -844,9 +844,9 @@ const SmartAnalyticsBoard = ({
                           gap: '3px',
                           padding: '2px 7px',
                           borderRadius: '6px',
-                          border: '1px solid rgba(148,163,184,0.3)',
-                          backgroundColor: 'rgba(30,41,59,0.9)',
-                          color: '#93c5fd',
+                          border: '1px solid #cbd5e1',
+                          backgroundColor: '#f1f5f9',
+                          color: '#1d4ed8',
                           fontSize: '0.7rem',
                           fontWeight: 700,
                           cursor: 'pointer'
@@ -855,7 +855,7 @@ const SmartAnalyticsBoard = ({
                         <ArrowLeft size={11} /> 전체
                       </button>
                       <span style={{ color: '#64748b' }}>&gt;</span>
-                      <span style={{ color: '#6ee7b7' }}>{drillCategory}</span>
+                      <span style={{ color: '#047857' }}>{drillCategory}</span>
                     </>
                   ) : (
                     <span>{meta.categoryChartTitle || '카테고리별 비중 (드릴다운)'}</span>
@@ -873,14 +873,14 @@ const SmartAnalyticsBoard = ({
                   {categoryBars.map((bar) => (
                     <div key={bar.label} onClick={() => handleCategoryBarClick(bar.label)} style={{ cursor: 'pointer' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', marginBottom: '3px', gap: '8px' }}>
-                        <span style={{ color: '#e2e8f0', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <span style={{ color: '#0f172a', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {bar.label} <span style={{ color: '#64748b', fontSize: '0.68rem' }}>({bar.sharePct}%)</span>
                         </span>
-                        <span style={{ color: whatIfPct !== 0 ? '#6ee7b7' : '#f8fafc', fontWeight: 800, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                        <span style={{ color: whatIfPct !== 0 ? '#047857' : '#0f172a', fontWeight: 800, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                           {formatCompactKoreanCurrency(whatIfPct !== 0 ? bar.projectedValue : bar.value, unit)}
                         </span>
                       </div>
-                      <div style={{ width: '100%', height: '8px', backgroundColor: 'rgba(148,163,184,0.14)', borderRadius: '999px', overflow: 'hidden' }}>
+                      <div style={{ width: '100%', height: '8px', backgroundColor: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}>
                         <div style={{ height: '100%', width: `${bar.barPct}%`, backgroundColor: isDrilled ? '#10b981' : bar.color, borderRadius: '999px', transition: 'width 0.2s ease' }} />
                       </div>
                     </div>
@@ -890,8 +890,8 @@ const SmartAnalyticsBoard = ({
             </div>
 
             <div style={{
-              background: 'linear-gradient(135deg, rgba(30,41,59,0.85) 0%, rgba(15,23,42,0.92) 100%)',
-              border: whatIfPct !== 0 ? '1px solid rgba(52,211,153,0.45)' : '1px solid rgba(96,165,250,0.28)',
+              background: 'linear-gradient(135deg, #ffffff 0%, #f0f9ff 100%)',
+              border: whatIfPct !== 0 ? '1px solid #34d399' : '1px solid #bfdbfe',
               borderRadius: '12px',
               padding: '12px 14px',
               display: 'flex',
@@ -901,18 +901,18 @@ const SmartAnalyticsBoard = ({
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', fontWeight: 800, color: '#f8fafc' }}>
-                    <SlidersHorizontal size={14} color={whatIfPct !== 0 ? '#34d399' : '#60a5fa'} />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', fontWeight: 800, color: '#0f172a' }}>
+                    <SlidersHorizontal size={14} color={whatIfPct !== 0 ? '#059669' : '#2563eb'} />
                     {meta.whatIfTitle || '왓이프 시뮬레이션'}
                   </div>
-                  <div style={{ fontSize: '0.68rem', color: '#94a3b8', marginTop: '2px' }}>
+                  <div style={{ fontSize: '0.68rem', color: '#64748b', marginTop: '2px' }}>
                     {meta.whatIfSubtitle || '조건 변경 시 예상 결과를 즉시 계산합니다.'}
                   </div>
                 </div>
                 <span style={{
                   fontSize: '1.05rem',
                   fontWeight: 900,
-                  color: whatIfPct > 0 ? '#34d399' : whatIfPct < 0 ? '#fb7185' : '#93c5fd',
+                  color: whatIfPct > 0 ? '#059669' : whatIfPct < 0 ? '#dc2626' : '#2563eb',
                   fontVariantNumeric: 'tabular-nums',
                   whiteSpace: 'nowrap'
                 }}>
@@ -939,9 +939,9 @@ const SmartAnalyticsBoard = ({
                       style={{
                         padding: '2px 7px',
                         borderRadius: '6px',
-                        border: whatIfPct === mark ? '1px solid #34d399' : '1px solid rgba(148,163,184,0.22)',
-                        backgroundColor: whatIfPct === mark ? 'rgba(16,185,129,0.2)' : 'rgba(30,41,59,0.75)',
-                        color: whatIfPct === mark ? '#6ee7b7' : '#94a3b8',
+                        border: whatIfPct === mark ? '1px solid #10b981' : '1px solid #cbd5e1',
+                        backgroundColor: whatIfPct === mark ? '#ecfdf5' : '#f8fafc',
+                        color: whatIfPct === mark ? '#047857' : '#475569',
                         fontSize: '0.68rem',
                         fontWeight: 700,
                         cursor: 'pointer'
@@ -958,16 +958,16 @@ const SmartAnalyticsBoard = ({
                 justifyContent: 'space-between',
                 alignItems: 'center',
                 paddingTop: '8px',
-                borderTop: '1px solid rgba(148,163,184,0.16)',
+                borderTop: '1px solid #e2e8f0',
                 fontSize: '0.73rem'
               }}>
                 <div>
-                  <span style={{ color: '#94a3b8' }}>현재 기준: </span>
-                  <strong style={{ color: '#e2e8f0' }}>{formatCompactKoreanCurrency(kpis.totalAmount, unit)}</strong>
+                  <span style={{ color: '#64748b' }}>현재 기준: </span>
+                  <strong style={{ color: '#0f172a' }}>{formatCompactKoreanCurrency(kpis.totalAmount, unit)}</strong>
                 </div>
                 <div>
-                  <span style={{ color: '#94a3b8' }}>예상 결과: </span>
-                  <strong style={{ color: whatIfPct !== 0 ? '#34d399' : '#ffffff' }}>
+                  <span style={{ color: '#64748b' }}>예상 결과: </span>
+                  <strong style={{ color: whatIfPct !== 0 ? '#059669' : '#0f172a' }}>
                     {formatCompactKoreanCurrency(kpis.projectedTotalAmount, unit)}
                   </strong>
                 </div>

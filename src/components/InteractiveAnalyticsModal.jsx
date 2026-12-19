@@ -64,13 +64,18 @@ const InteractiveAnalyticsModal = ({
         padding: '10px 12px 24px 12px',
         gap: '10px',
         boxSizing: 'border-box',
-        backgroundColor: '#0f172a'
+        backgroundColor: '#f8fafc'
       }}>
         <div style={{
           display: 'flex',
           alignItems: 'center',
           gap: '8px',
-          flexShrink: 0
+          flexShrink: 0,
+          backgroundColor: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: '12px',
+          padding: '10px 12px',
+          boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)'
         }}>
           <div style={{
             width: '30px',
@@ -85,10 +90,10 @@ const InteractiveAnalyticsModal = ({
             <Sparkles size={16} color="#ffffff" />
           </div>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: '0.96rem', fontWeight: 800, color: '#f8fafc', lineHeight: 1.2 }}>
+            <div style={{ fontSize: '0.96rem', fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>
               인터랙티브 분석
             </div>
-            <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
+            <div style={{ fontSize: '0.68rem', color: '#64748b' }}>
               크로스 필터 · 드릴다운 · 기간비교 · 왓이프 시뮬레이션
             </div>
           </div>
@@ -112,9 +117,9 @@ const InteractiveAnalyticsModal = ({
                 style={{
                   padding: '6px 11px',
                   borderRadius: '8px',
-                  border: isActive ? '1px solid #38bdf8' : '1px solid rgba(148, 163, 184, 0.28)',
-                  backgroundColor: isActive ? 'rgba(37, 99, 235, 0.5)' : 'rgba(30, 41, 59, 0.9)',
-                  color: isActive ? '#ffffff' : '#cbd5e1',
+                  border: isActive ? '1px solid #2563eb' : '1px solid #cbd5e1',
+                  backgroundColor: isActive ? '#2563eb' : '#ffffff',
+                  color: isActive ? '#ffffff' : '#334155',
                   fontSize: '0.76rem',
                   fontWeight: isActive ? 800 : 600,
                   cursor: 'pointer',
