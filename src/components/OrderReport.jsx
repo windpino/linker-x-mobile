@@ -1,6 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import { ShoppingCart, Printer, Download, Search, Calendar, User, List } from 'lucide-react';
 import WindowModal from './WindowModal';
+import SmartAnalyticsBoard from './common/SmartAnalyticsBoard';
+import { buildOrderReportAnalytics } from '../utils/smartAnalyticsEngine';
 import { exportToExcel } from '../utils/excelUtils';
 import { addDays, DateInputWithArrows } from '../utils/dateNavigationUtils';
 import './CashReport.css';
@@ -112,6 +114,11 @@ const OrderReport = ({ onClose, salesOrders = [], staffList = [], onEditOrder })
     });
   }, [filteredOrders, searchTerm]);
 
+  const smartAnalytics = useMemo(
+    () => buildOrderReportAnalytics({ salesOrders }),
+    [salesOrders]
+  );
+
   return (
     <WindowModal title="수주보고서" onClose={onClose} width="100%" contentPadding="0" noScroll>
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', flex: 1, minHeight: 0, overflowY: 'auto', padding: '12px 14px', gap: '12px', boxSizing: 'border-box', backgroundColor: '#f8fafc' }}>
@@ -190,6 +197,9 @@ const OrderReport = ({ onClose, salesOrders = [], staffList = [], onEditOrder })
             />
           </div>
         </div>
+
+        {/* Interactive Smart Analytics Board (8 Interactions) */}
+        <SmartAnalyticsBoard compact={true} analytics={smartAnalytics} />
 
         {/* Staff Selector Pills */}
         <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', paddingBottom: '2px' }}>

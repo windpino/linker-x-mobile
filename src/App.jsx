@@ -7092,7 +7092,7 @@ function App({ authSession }) {
         onMoveStock={onMoveStock}
       />}
       {isReceivablesReportOpen && <ReceivablesReport onClose={() => setIsReceivablesReportOpen(false)} partners={partners} salesInvoices={salesInvoices} setPartners={setPartners} staffList={staffList} />}
-      {isEditDeleteReportOpen && <EditDeleteReport onClose={() => setIsEditDeleteReportOpen(false)} />}
+      {isEditDeleteReportOpen && <EditDeleteReport onClose={() => setIsEditDeleteReportOpen(false)} actionLogs={actionLogs} />}
       {isCashBookOpen && (
         <CashBook 
           onClose={() => setIsCashBookOpen(false)} 

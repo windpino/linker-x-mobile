@@ -1,6 +1,8 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { AlertCircle, TrendingDown, TrendingUp, Search, Download, Printer, RefreshCw, Save } from 'lucide-react';
 import WindowModal from './WindowModal';
+import SmartAnalyticsBoard from './common/SmartAnalyticsBoard';
+import { buildReceivablesAnalytics } from '../utils/smartAnalyticsEngine';
 import { exportToExcel } from '../utils/excelUtils';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
@@ -304,6 +306,11 @@ const ReceivablesReport = ({ onClose, partners = [], salesInvoices = [], setPart
     minWidth: '110px',
   });
 
+  const smartAnalytics = useMemo(
+    () => buildReceivablesAnalytics({ partners, salesInvoices }),
+    [partners, salesInvoices]
+  );
+
   return (
     <WindowModal title="미수금 관리 보고서" onClose={onClose} width="100%" contentPadding="0" noScroll>
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', flex: 1, minHeight: 0, overflowY: 'auto', padding: '12px 14px', gap: '12px', boxSizing: 'border-box', backgroundColor: '#f8fafc' }}>
@@ -373,6 +380,9 @@ const ReceivablesReport = ({ onClose, partners = [], salesInvoices = [], setPart
             미수 연령 분석
           </button>
         </div>
+
+        {/* Interactive Smart Analytics Board (8 Interactions) */}
+        <SmartAnalyticsBoard compact={true} analytics={smartAnalytics} />
 
         {/* 3 Grade Summary Cards Grid */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>

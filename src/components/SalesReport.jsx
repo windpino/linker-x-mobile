@@ -22,6 +22,8 @@ import {
   Filter
 } from 'lucide-react';
 import WindowModal from './WindowModal';
+import SmartAnalyticsBoard from './common/SmartAnalyticsBoard';
+import { buildSalesReportAnalytics } from '../utils/smartAnalyticsEngine';
 import { exportToExcel } from '../utils/excelUtils';
 import { getProductWarehouseInitialStock, getProductTotalInitialStock } from '../utils/productStockUtils';
 import { DateInputWithArrows } from '../utils/dateNavigationUtils';
@@ -884,6 +886,11 @@ const SalesReport = ({
     ? '상품별 매출 현황과 판매 추이를 분석하여 효율적인 상품 운영을 도와드립니다.'
     : '다양한 기준으로 매출 현황을 한눈에 확인할 수 있습니다.';
 
+  const smartAnalytics = useMemo(
+    () => buildSalesReportAnalytics({ salesInvoices, products }),
+    [salesInvoices, products]
+  );
+
   return (
     <WindowModal title={pageTitle} onClose={onClose} width="100%" height="92vh" contentPadding="0" noScroll={true}>
       <div className="comprehensive-sales-report">
@@ -1044,6 +1051,11 @@ const SalesReport = ({
             <LayoutGrid size={15} />
             카테고리별 매출분석
           </button>
+        </div>
+
+        {/* Interactive Smart Analytics Board (8 Interactions) */}
+        <div style={{ padding: '10px 12px 0 12px' }}>
+          <SmartAnalyticsBoard compact={true} analytics={smartAnalytics} />
         </div>
 
         {/* 3. Render Views based on activeTab */}

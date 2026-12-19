@@ -1,6 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import { UserCheck, Printer, Download, TrendingUp, FileText } from 'lucide-react';
 import WindowModal from './WindowModal';
+import SmartAnalyticsBoard from './common/SmartAnalyticsBoard';
+import { buildStaffPerformanceAnalytics } from '../utils/smartAnalyticsEngine';
 import { exportToExcel } from '../utils/excelUtils';
 import { addDays, DateInputWithArrows } from '../utils/dateNavigationUtils';
 
@@ -87,6 +89,11 @@ const StaffPerformanceReport = ({ onClose, staffList = [], salesInvoices = [] })
     exportToExcel(dataToExport, '직원실적보고서');
   };
 
+  const smartAnalytics = useMemo(
+    () => buildStaffPerformanceAnalytics({ salesInvoices, staffList }),
+    [salesInvoices, staffList]
+  );
+
   return (
     <WindowModal title="직원 실적 보고서" onClose={onClose} width="100%" contentPadding="0" noScroll>
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', flex: 1, minHeight: 0, overflowY: 'auto', padding: '12px 14px', gap: '12px', boxSizing: 'border-box', backgroundColor: '#f8fafc' }}>
@@ -153,6 +160,9 @@ const StaffPerformanceReport = ({ onClose, staffList = [], salesInvoices = [] })
             ))}
           </div>
         </div>
+
+        {/* Interactive Smart Analytics Board (8 Interactions) */}
+        <SmartAnalyticsBoard compact={true} analytics={smartAnalytics} />
 
         {/* 2 Summary Cards Grid */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>

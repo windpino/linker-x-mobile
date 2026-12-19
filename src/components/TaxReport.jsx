@@ -1,6 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import { FileSpreadsheet, Download, Calculator, TrendingUp, TrendingDown, Users, FileText, Calendar as CalendarIcon, PieChart } from 'lucide-react';
 import WindowModal from './WindowModal';
+import SmartAnalyticsBoard from './common/SmartAnalyticsBoard';
+import { buildTaxReportAnalytics } from '../utils/smartAnalyticsEngine';
 import { addDays, DateInputWithArrows } from '../utils/dateNavigationUtils';
 
 const TaxReport = ({ onClose, salesInvoices = [], purchaseInvoices = [], expenses = [] }) => {
@@ -120,6 +122,11 @@ const TaxReport = ({ onClose, salesInvoices = [], purchaseInvoices = [], expense
     setDateRange({ start, end });
   };
 
+  const smartAnalytics = useMemo(
+    () => buildTaxReportAnalytics({ salesInvoices, purchaseInvoices, expenses }),
+    [salesInvoices, purchaseInvoices, expenses]
+  );
+
   return (
     <WindowModal title="세금신고 지원 보고서" onClose={onClose} width="100%" contentPadding="0" noScroll>
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', flex: 1, minHeight: 0, overflowY: 'auto', padding: '12px 14px', gap: '12px', boxSizing: 'border-box', backgroundColor: '#f8fafc' }}>
@@ -204,6 +211,9 @@ const TaxReport = ({ onClose, salesInvoices = [], purchaseInvoices = [], expense
             ))}
           </div>
         </div>
+
+        {/* Interactive Smart Analytics Board (8 Interactions) */}
+        <SmartAnalyticsBoard compact={true} analytics={smartAnalytics} />
 
         {/* 2x2 Tax Summary Cards Grid */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
