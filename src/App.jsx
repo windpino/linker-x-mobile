@@ -3621,11 +3621,8 @@ function App({ authSession }) {
           const deficit = Math.max(0, itemQty - currentTargetStock);
           
           if (deficit > 0) {
-            const sourceInitialStock = (product && (product.warehouse === autoSourceWH || (!product.warehouse && isMainWHName(autoSourceWH)))) ? (Number(product.initialStock) || 0) : 0;
-            const sourceWHChanges = nextInv[autoSourceWH]?.[item.name] || 0;
-            const sourceWHStock = sourceInitialStock + sourceWHChanges;
-            
-            const transferQty = Math.max(0, Math.min(deficit, sourceWHStock));
+            // 부족 재고 상태에서도 마이너스 재고 허용 (PC와 동일: 부족분 전량을 상차 자동이동 처리하여 출발창고 재고가 음수로 기록되며 추후 매입 시 상쇄)
+            const transferQty = deficit;
             
             if (transferQty > 0) {
               if (!nextInv[autoSourceWH]) nextInv[autoSourceWH] = {};

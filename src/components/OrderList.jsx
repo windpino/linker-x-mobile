@@ -1386,7 +1386,9 @@ const OrderList = ({
                                     textAlign: 'right',
                                     fontSize: '0.86rem',
                                     fontWeight: 800,
-                                    color: isAllLoaded ? '#bae6fd' : '#0369a1'
+                                    color: currentStock < 0
+                                      ? (isAllLoaded ? '#fca5a5' : '#dc2626')
+                                      : (isAllLoaded ? '#bae6fd' : '#0369a1')
                                   }}>
                                     {currentStock.toLocaleString()}
                                   </span>

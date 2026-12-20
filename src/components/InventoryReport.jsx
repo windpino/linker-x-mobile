@@ -12,6 +12,7 @@ import { getProductWarehouseInitialStock, getProductTotalInitialStock } from '..
 import { BatchWarehouseInitialStockModal } from './WarehouseInitialStockModal';
 import { formatMonthDay } from '../utils/dateNavigationUtils';
 import HelpTooltip from './common/HelpTooltip';
+import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 import './InventoryReport.css';
 
 const InventoryReport = ({ 
@@ -1328,7 +1329,7 @@ const InventoryReport = ({
                     </div>
 
                     <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontSize: '0.95rem', fontWeight: 800, color: p.status === 'shortage' ? '#ef4444' : '#60a5fa' }}>
+                      <div style={{ fontSize: '0.95rem', fontWeight: 800, color: (p.totalStock < 0 || p.status === 'shortage') ? '#ef4444' : '#60a5fa' }}>
                         {p.totalStock.toLocaleString()}개
                       </div>
                       <span style={{ fontSize: '0.68rem', padding: '2px 4px', borderRadius: '4px', fontWeight: 700, backgroundColor: p.status === 'shortage' ? 'rgba(239, 68, 68, 0.2)' : 'rgba(16, 185, 129, 0.2)', color: p.status === 'shortage' ? '#f87171' : '#34d399' }}>
@@ -1413,6 +1414,7 @@ function SingleProductWarehouseModal({
 
   const [moveQuantities, setMoveQuantities] = useState({});
   const [isMoving, setIsMoving] = useState({});
+  const { confirmDialogProps, openConfirm } = useConfirmDialog();
 
   const handleQtyChange = (whName, val) => {
     const clean = val.replace(/[^0-9]/g, '');
@@ -1458,13 +1460,20 @@ function SingleProductWarehouseModal({
     const initVal = getProductWarehouseInitialStock(product, fromWh, warehouses);
     const moveVal = inventory[fromWh]?.[product.name] || 0;
     const currentStock = initVal + moveVal;
+    const projectedStock = currentStock - qty;
 
-    let confirmMsg = `[${product.name}] ${qty.toLocaleString()}개를 [${fromWh}]에서 [${toWh}]으로 이동하시겠습니까?\n\n출고 창고 담당자(${targetManager})의 일정에 개인 알림으로 등록됩니다.`;
-    if (qty > currentStock) {
-      confirmMsg = `⚠️ 주의: 이동 수량(${qty}개)이 현재 재고(${currentStock}개)보다 많습니다.\n\n계속 진행하시겠습니까?\n출고 창고 담당자(${targetManager})의 일정에 개인 알림으로 등록됩니다.`;
-    }
+    const confirmMsg =
+      `[${product.name}] ${qty.toLocaleString()}개를 [${fromWh}]에서 [${toWh}]으로 이동하시겠습니까?` +
+      (projectedStock < 0 ? `\n이동 후 [${fromWh}] 예상 재고: ${projectedStock.toLocaleString()}개 (마이너스 재고 표기)` : '') +
+      `\n\n출고 창고 담당자(${targetManager})의 일정에 개인 알림으로 등록됩니다.`;
 
-    if (!window.confirm(confirmMsg)) return;
+    const ok = await openConfirm({
+      title: '재고 이동 확인',
+      message: confirmMsg,
+      confirmText: '이동',
+      cancelText: '취소'
+    });
+    if (!ok) return;
 
     setIsMoving(prev => ({ ...prev, [fromWh]: true }));
     try {
@@ -1679,6 +1688,7 @@ function SingleProductWarehouseModal({
           </button>
         </div>
       </div>
+      <ConfirmDialogModal {...confirmDialogProps} />
     </WindowModal>
   );
 }

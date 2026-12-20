@@ -5,6 +5,7 @@ import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModa
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { exportToExcel } from '../utils/excelUtils';
 import { addDays, DateNavButton, formatMonthDay } from '../utils/dateNavigationUtils';
+import { getProductWarehouseInitialStock } from '../utils/productStockUtils';
 import './InventoryTransfer.css';
 
 const InventoryTransfer = ({ 
@@ -114,11 +115,12 @@ const InventoryTransfer = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // 창고별 재고 조회 유틸
+  // 창고별 재고 조회 유틸 (창고별 기초재고 + 마이너스 변동재고 정확 계산)
   const getStock = (whName, prodName) => {
+    if (!whName || whName === '전체창고') return 0;
     const prod = products.find(p => p.name === prodName);
-    const initStock = prod?.initialStock || 0;
-    const invStock = inventory[whName]?.[prodName] !== undefined ? inventory[whName][prodName] : 0;
+    const initStock = prod ? getProductWarehouseInitialStock(prod, whName, warehouses) : 0;
+    const invStock = inventory[whName]?.[prodName] !== undefined ? Number(inventory[whName][prodName]) || 0 : 0;
     return initStock + invStock;
   };
 
@@ -690,7 +692,7 @@ const InventoryTransfer = ({
                               padding: '2px 6px',
                               borderRadius: '4px'
                             }}>
-                              현재고: {curStock}
+                              현재고: {curStock.toLocaleString()}
                             </span>
                           </div>
                         );
@@ -774,7 +776,10 @@ const InventoryTransfer = ({
                   위 검색창에서 이동할 상품을 검색하여 추가하세요.
                 </div>
               ) : (
-                transferItems.map((item, idx) => (
+                transferItems.map((item, idx) => {
+                  const curStock = fromWarehouse ? getStock(fromWarehouse, item.name) : null;
+                  const afterStock = curStock !== null ? curStock - (Number(item.qty) || 0) : null;
+                  return (
                   <div
                     key={item.id || idx}
                     style={{
@@ -798,6 +803,16 @@ const InventoryTransfer = ({
                       {item.spec && (
                         <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
                           {item.spec}
+                        </div>
+                      )}
+                      {curStock !== null && (
+                        <div style={{
+                          fontSize: '0.7rem',
+                          fontWeight: afterStock < 0 ? 800 : 600,
+                          color: afterStock < 0 ? '#dc2626' : '#64748b',
+                          marginTop: '1px'
+                        }}>
+                          출고재고 {curStock.toLocaleString()} → {afterStock.toLocaleString()}
                         </div>
                       )}
                     </div>
@@ -852,7 +867,8 @@ const InventoryTransfer = ({
                       </button>
                     </div>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
 
