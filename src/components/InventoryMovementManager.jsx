@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { ArrowLeftRight, Search, Calendar, Edit2, Trash2, ShieldAlert } from 'lucide-react';
 import WindowModal from './WindowModal';
+import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 import { addDays, DateInputWithArrows, DateNavButton } from '../utils/dateNavigationUtils';
 import './InventoryTransfer.css';
 
@@ -70,6 +71,7 @@ const InventoryMovementManager = ({
 
   const [editingId, setEditingId] = useState(null);
   const [editForm, setEditForm] = useState(null);
+  const { confirmDialogProps, openConfirm } = useConfirmDialog();
 
   const filteredHistory = useMemo(() => {
     return historyData
@@ -133,18 +135,20 @@ const InventoryMovementManager = ({
     setEditForm({ ...record });
   };
 
-  const handleSaveEdit = async () => {
-    if (editForm.from === editForm.to) {
+  const handleSaveEdit = async (overridePatch = null) => {
+    const merged = overridePatch ? { ...editForm, ...overridePatch } : editForm;
+    if (!merged) return;
+    if (merged.from === merged.to) {
       alert('출고창고와 입고창고가 같을 수 없습니다.');
       return;
     }
-    if (!editForm.item || editForm.qty <= 0) {
+    if (!merged.item || Number(merged.qty) <= 0) {
       alert('품목명과 수량을 올바르게 입력해주세요.');
       return;
     }
 
     try {
-      await onUpdateTransfer(editForm.id, editForm);
+      await onUpdateTransfer(merged.id, { ...merged, qty: Number(merged.qty) });
       setEditingId(null);
       setEditForm(null);
     } catch (err) {
@@ -152,8 +156,29 @@ const InventoryMovementManager = ({
     }
   };
 
+  const handleEditKeyDown = (e, field, currentValue) => {
+    if (e.nativeEvent?.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setEditingId(null);
+      setEditForm(null);
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSaveEdit({ [field]: field === 'qty' ? Number(currentValue) : currentValue });
+    }
+  };
+
   const handleDelete = async (id) => {
-    if (window.confirm('이 이동 내역을 삭제하시겠습니까?\n이동되었던 재고는 원래 창고로 자동 복구됩니다.')) {
+    const ok = await openConfirm({
+      title: '이동 내역 삭제',
+      message: '이 이동 내역을 삭제하시겠습니까?\n이동되었던 재고는 원래 창고로 자동 복구됩니다.',
+      confirmText: '삭제',
+      cancelText: '취소',
+      variant: 'danger'
+    });
+    if (ok) {
       try {
         await onDeleteTransfer(id);
       } catch (err) {
@@ -167,7 +192,14 @@ const InventoryMovementManager = ({
       alert('삭제할 내역이 없습니다.');
       return;
     }
-    if (window.confirm(`현재 검색된 ${filteredHistory.length}개의 이동 내역을 모두 삭제하시겠습니까?\n이동되었던 재고는 원래 창고로 자동 복구됩니다.`)) {
+    const ok = await openConfirm({
+      title: '전체 이동 내역 삭제',
+      message: `현재 검색된 ${filteredHistory.length}개의 이동 내역을 모두 삭제하시겠습니까?\n이동되었던 재고는 원래 창고로 자동 복구됩니다.`,
+      confirmText: '전체 삭제',
+      cancelText: '취소',
+      variant: 'danger'
+    });
+    if (ok) {
       try {
         const idsToDelete = filteredHistory.map(h => h.id);
         if (onDeleteAllTransfers) {
@@ -317,8 +349,10 @@ const InventoryMovementManager = ({
                         <DateNavButton direction="prev" onClick={() => setEditForm({...editForm, date: addDays(editForm.date, -1)})} size={11} style={{ width: '18px', height: '18px' }} />
                         <input 
                           type="date" 
+                          enterKeyHint="done"
                           value={editForm.date} 
                           onChange={e => setEditForm({...editForm, date: e.target.value})} 
+                          onKeyDown={e => handleEditKeyDown(e, 'date', e.currentTarget.value)}
                           style={{ padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: '4px', fontSize: '0.75rem', outline: 'none' }} 
                         />
                         <DateNavButton direction="next" onClick={() => setEditForm({...editForm, date: addDays(editForm.date, 1)})} size={11} style={{ width: '18px', height: '18px' }} />
@@ -331,6 +365,7 @@ const InventoryMovementManager = ({
                         <select 
                           value={editForm.from} 
                           onChange={e => setEditForm({...editForm, from: e.target.value})} 
+                          onKeyDown={e => handleEditKeyDown(e, 'from', e.currentTarget.value)}
                           style={{ width: '100%', padding: '4px', border: '1px solid #cbd5e1', borderRadius: '4px', fontSize: '0.75rem' }}
                         >
                           {warehouses.map(w => <option key={w.name} value={w.name}>{w.name}</option>)}
@@ -342,6 +377,7 @@ const InventoryMovementManager = ({
                         <select 
                           value={editForm.to} 
                           onChange={e => setEditForm({...editForm, to: e.target.value})} 
+                          onKeyDown={e => handleEditKeyDown(e, 'to', e.currentTarget.value)}
                           style={{ width: '100%', padding: '4px', border: '1px solid #cbd5e1', borderRadius: '4px', fontSize: '0.75rem' }}
                         >
                           {warehouses.map(w => <option key={w.name} value={w.name}>{w.name}</option>)}
@@ -355,18 +391,20 @@ const InventoryMovementManager = ({
                         <span style={{ fontSize: '0.75rem', color: '#64748b' }}>수량:</span>
                         <input 
                           type="number" 
+                          enterKeyHint="done"
                           value={editForm.qty} 
                           onChange={e => setEditForm({...editForm, qty: Number(e.target.value)})} 
+                          onKeyDown={e => handleEditKeyDown(e, 'qty', e.currentTarget.value)}
                           style={{ width: '70px', padding: '4px', border: '1px solid #cbd5e1', borderRadius: '4px', textAlign: 'right', fontWeight: 800, fontSize: '0.85rem' }} 
                         />
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px', marginTop: '4px' }}>
-                      <button onClick={handleSaveEdit} style={{ padding: '5px 12px', background: '#3b82f6', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 700 }}>
-                        저장
-                      </button>
-                      <button onClick={() => setEditingId(null)} style={{ padding: '5px 12px', background: '#e2e8f0', color: '#475569', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 700 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', marginTop: '4px' }}>
+                      <span style={{ padding: '2px 6px', background: '#dbeafe', color: '#1d4ed8', borderRadius: '4px', fontSize: '0.68rem', fontWeight: 700 }}>
+                        Enter 즉시 저장 (Esc 취소)
+                      </span>
+                      <button onClick={() => { setEditingId(null); setEditForm(null); }} style={{ padding: '5px 12px', background: '#e2e8f0', color: '#475569', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 700 }}>
                         취소
                       </button>
                     </div>
@@ -434,6 +472,7 @@ const InventoryMovementManager = ({
         </div>
 
       </div>
+      <ConfirmDialogModal {...confirmDialogProps} />
     </WindowModal>
   );
 };

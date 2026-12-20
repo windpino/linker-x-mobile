@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { ArrowLeftRight, Search, Plus, X, Printer, FileText, Check, Trash2, RotateCw } from 'lucide-react';
+import { ArrowLeftRight, Search, Plus, X, Printer, FileText, Check, Trash2, RotateCw, Edit2 } from 'lucide-react';
 import WindowModal from './WindowModal';
+import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { exportToExcel } from '../utils/excelUtils';
 import { addDays, DateNavButton, formatMonthDay } from '../utils/dateNavigationUtils';
@@ -13,6 +14,7 @@ const InventoryTransfer = ({
   products = [], 
   inventory = {}, 
   onMoveStock,
+  onMoveStockBatch,
   onDeleteMoveStock, 
   onUpdateMoveStock, 
   historyData = [], 
@@ -27,6 +29,9 @@ const InventoryTransfer = ({
   initialRecord = null, 
   staffList = []
 }) => {
+  const { confirmDialogProps, openConfirm } = useConfirmDialog();
+  const [editingRecordId, setEditingRecordId] = useState(null);
+  const [editRecordForm, setEditRecordForm] = useState(null);
   // ─── 탭 모드: 'register' (재고이동 등록 - 기본 모바일 양식) / 'history' (이동 이력조회) ───
   const [activeTab, setActiveTab] = useState('register');
   const [showWarehouseInputs, setShowWarehouseInputs] = useState(false);
@@ -196,9 +201,16 @@ const InventoryTransfer = ({
   };
 
   // 새전표 (초기화)
-  const handleNewSlip = () => {
+  const handleNewSlip = async () => {
     if (transferItems.length > 0) {
-      if (!window.confirm('입력 중인 품목이 모두 초기화됩니다. 새 전표를 작성하시겠습니까?')) {
+      const ok = await openConfirm({
+        title: '새 전표 작성',
+        message: '입력 중인 품목이 모두 초기화됩니다. 새 전표를 작성하시겠습니까?',
+        confirmText: '초기화',
+        cancelText: '취소',
+        variant: 'warning'
+      });
+      if (!ok) {
         return;
       }
     }
@@ -228,31 +240,135 @@ const InventoryTransfer = ({
       return;
     }
 
-    if (!window.confirm(`총 ${transferItems.length}건의 상품을\n[${fromWarehouse}] ➔ [${toWarehouse}] 로 이동하시겠습니까?`)) {
+    const ok = await openConfirm({
+      title: '재고이동 확인',
+      message: `총 ${transferItems.length}건의 상품을\n[${fromWarehouse}] ➔ [${toWarehouse}] 로 이동하시겠습니까?`,
+      confirmText: '이동 저장',
+      cancelText: '취소'
+    });
+    if (!ok) {
       return;
     }
 
     setIsSubmitting(true);
     try {
-      for (const item of transferItems) {
-        await onMoveStock(
-          fromWarehouse,
-          toWarehouse,
-          item.name,
-          Number(item.qty),
-          false,
-          transferDate,
-          null,
-          currentUser?.name || (staffList.length > 0 ? staffList[0].name : '관리자')
-        );
+      const rowOperator = currentUser?.name || (staffList.length > 0 ? staffList[0].name : '관리자');
+      const entries = transferItems.map(item => ({
+        from: fromWarehouse,
+        to: toWarehouse,
+        productName: item.name,
+        qty: Number(item.qty),
+        isAuto: false,
+        customDate: transferDate,
+        relatedOrderId: null,
+        operator: rowOperator,
+        customMemo: '간편수동이동'
+      }));
+      if (onMoveStockBatch) {
+        await onMoveStockBatch(entries);
+      } else {
+        for (const entry of entries) {
+          await onMoveStock(
+            entry.from,
+            entry.to,
+            entry.productName,
+            entry.qty,
+            false,
+            entry.customDate,
+            null,
+            entry.operator,
+            entry.customMemo
+          );
+        }
       }
-      alert(`재고이동이 정상적으로 완료되었습니다.`);
+      if (transferDate) {
+        if (!historyStartDate || transferDate < historyStartDate) setHistoryStartDate(transferDate);
+        if (!historyEndDate || transferDate > historyEndDate) setHistoryEndDate(transferDate);
+      }
       setTransferItems([]);
     } catch (e) {
       console.error(e);
       alert('재고이동 처리 중 오류가 발생했습니다.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  // 이력 카드 인라인 수정 (Enter 즉시 저장)
+  const isAutoHistoryRecord = (record) => {
+    if (!record) return false;
+    return (
+      record.memo === '상차(자동이동)' ||
+      (typeof record.memo === 'string' && record.memo.includes('상차')) ||
+      Boolean(record.salesOrderId) ||
+      Boolean(record.salesInvoiceId) ||
+      record.to === '매출출고' ||
+      record.from === '매입입고'
+    );
+  };
+
+  const handleSaveInlineHistoryEdit = async (overridePatch = null) => {
+    if (!editRecordForm) return;
+    const merged = overridePatch ? { ...editRecordForm, ...overridePatch } : editRecordForm;
+    if (merged.from === merged.to) {
+      alert('출고창고와 입고창고가 같을 수 없습니다.');
+      return;
+    }
+    if (!merged.item || Number(merged.qty) <= 0) {
+      alert('품목명과 수량을 올바르게 입력해주세요.');
+      return;
+    }
+    try {
+      const payload = { ...merged, qty: Number(merged.qty) };
+      if (onUpdateMoveStock) {
+        await onUpdateMoveStock(merged.id, payload);
+      } else if (setHistoryData) {
+        setHistoryData((historyData || []).map(h => String(h.id) === String(merged.id) ? { ...h, ...payload } : h));
+      }
+      setEditingRecordId(null);
+      setEditRecordForm(null);
+    } catch (err) {
+      console.error(err);
+      alert('수정 중 오류가 발생했습니다.');
+    }
+  };
+
+  const handleInlineHistoryKeyDown = (e, field, currentValue) => {
+    if (e.nativeEvent?.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setEditingRecordId(null);
+      setEditRecordForm(null);
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSaveInlineHistoryEdit({ [field]: field === 'qty' ? Number(currentValue) : currentValue });
+    }
+  };
+
+  const handleDeleteInlineHistory = async (record) => {
+    const ok = await openConfirm({
+      title: '재고이동 삭제',
+      message: '이 이동 내역을 삭제하시겠습니까?\n삭제 시 이동된 재고는 원래 창고로 자동 환원됩니다.',
+      confirmText: '삭제',
+      cancelText: '취소',
+      variant: 'danger'
+    });
+    if (!ok) return;
+    try {
+      if (onDeleteMoveStock) {
+        await onDeleteMoveStock(record.id);
+      } else if (setHistoryData) {
+        setHistoryData((historyData || []).filter(h => String(h.id) !== String(record.id)));
+      }
+      if (editingRecordId === record.id) {
+        setEditingRecordId(null);
+        setEditRecordForm(null);
+      }
+    } catch (err) {
+      console.error(err);
+      alert('삭제 중 오류가 발생했습니다.');
     }
   };
 
@@ -830,10 +946,10 @@ const InventoryTransfer = ({
                   }}>
                     <span style={{ color: '#94a3b8', fontSize: '0.7rem' }}>{h.date ? h.date.slice(5) : ''}</span>
                     <span style={{ fontWeight: 700, flex: 1, margin: '0 8px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {h.productName}
+                      {h.item || h.productName}
                     </span>
-                    <span style={{ color: '#38bdf8', fontWeight: 800 }}>{h.quantity}개</span>
-                    <span style={{ fontSize: '0.68rem', color: '#64748b', marginLeft: '6px' }}>{h.fromWarehouse}➔{h.toWarehouse}</span>
+                    <span style={{ color: '#38bdf8', fontWeight: 800 }}>{h.qty ?? h.quantity}개</span>
+                    <span style={{ fontSize: '0.68rem', color: '#64748b', marginLeft: '6px' }}>{h.from || h.fromWarehouse}➔{h.to || h.toWarehouse}</span>
                   </div>
                 ))
               )}
@@ -911,32 +1027,135 @@ const InventoryTransfer = ({
                   해당 기간 내의 재고이동 이력이 없습니다.
                 </div>
               ) : (
-                filteredHistory.map((item, idx) => (
-                  <div key={item.id || idx} style={{
-                    padding: '9px 12px',
-                    marginBottom: '6px',
-                    borderRadius: '8px',
-                    border: '1px solid #e2e8f0',
-                    backgroundColor: '#ffffff',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '4px'
-                  }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: '0.88rem', fontWeight: 800, color: '#1e293b' }}>{item.item}</span>
-                      <span style={{ fontSize: '0.88rem', fontWeight: 800, color: '#2563eb' }}>{item.qty}개</span>
+                filteredHistory.map((item, idx) => {
+                  const isEditing = editingRecordId === item.id && editRecordForm;
+                  const canEdit = !isAutoHistoryRecord(item);
+
+                  if (isEditing) {
+                    return (
+                      <div key={item.id || idx} style={{
+                        padding: '10px 12px',
+                        marginBottom: '6px',
+                        borderRadius: '8px',
+                        border: '1.5px solid #3b82f6',
+                        backgroundColor: '#eff6ff',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '6px'
+                      }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                          <span style={{ fontSize: '0.84rem', fontWeight: 800, color: '#1e293b' }}>{editRecordForm.item}</span>
+                          <input
+                            type="date"
+                            value={editRecordForm.date || ''}
+                            enterKeyHint="done"
+                            onChange={e => setEditRecordForm(prev => ({ ...prev, date: e.target.value }))}
+                            onKeyDown={e => handleInlineHistoryKeyDown(e, 'date', e.currentTarget.value)}
+                            style={{ padding: '4px 6px', fontSize: '0.76rem', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff' }}
+                          />
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                          <select
+                            value={editRecordForm.from || ''}
+                            onChange={e => setEditRecordForm(prev => ({ ...prev, from: e.target.value }))}
+                            onKeyDown={e => handleInlineHistoryKeyDown(e, 'from', e.currentTarget.value)}
+                            style={{ width: '100%', padding: '5px 6px', fontSize: '0.76rem', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff' }}
+                          >
+                            {warehouses.map((w, wIdx) => <option key={wIdx} value={w.name}>{w.name}</option>)}
+                          </select>
+                          <select
+                            value={editRecordForm.to || ''}
+                            onChange={e => setEditRecordForm(prev => ({ ...prev, to: e.target.value }))}
+                            onKeyDown={e => handleInlineHistoryKeyDown(e, 'to', e.currentTarget.value)}
+                            style={{ width: '100%', padding: '5px 6px', fontSize: '0.76rem', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff' }}
+                          >
+                            {warehouses.map((w, wIdx) => <option key={wIdx} value={w.name}>{w.name}</option>)}
+                          </select>
+                        </div>
+                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                          <input
+                            type="text"
+                            placeholder="비고"
+                            enterKeyHint="done"
+                            value={editRecordForm.memo || ''}
+                            onChange={e => setEditRecordForm(prev => ({ ...prev, memo: e.target.value }))}
+                            onKeyDown={e => handleInlineHistoryKeyDown(e, 'memo', e.currentTarget.value)}
+                            style={{ flex: 1, padding: '5px 8px', fontSize: '0.78rem', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff' }}
+                          />
+                          <input
+                            type="number"
+                            enterKeyHint="done"
+                            value={editRecordForm.qty}
+                            onChange={e => setEditRecordForm(prev => ({ ...prev, qty: Number(e.target.value) }))}
+                            onKeyDown={e => handleInlineHistoryKeyDown(e, 'qty', e.currentTarget.value)}
+                            style={{ width: '74px', padding: '5px 6px', fontSize: '0.84rem', fontWeight: 800, textAlign: 'right', border: '1px solid #3b82f6', borderRadius: '4px', background: '#fff', color: '#2563eb' }}
+                          />
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px' }}>
+                          <span style={{ padding: '2px 6px', background: '#dbeafe', color: '#1d4ed8', borderRadius: '4px', fontSize: '0.68rem', fontWeight: 700 }}>
+                            Enter 즉시 저장 (Esc 취소)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => { setEditingRecordId(null); setEditRecordForm(null); }}
+                            style={{ padding: '4px 10px', background: '#e2e8f0', color: '#475569', border: 'none', borderRadius: '4px', fontSize: '0.74rem', fontWeight: 700, cursor: 'pointer' }}
+                          >
+                            취소
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={item.id || idx}
+                      style={{
+                        padding: '9px 12px',
+                        marginBottom: '6px',
+                        borderRadius: '8px',
+                        border: '1px solid #e2e8f0',
+                        backgroundColor: '#ffffff',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '4px'
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ fontSize: '0.88rem', fontWeight: 800, color: '#1e293b', flex: 1, minWidth: 0 }}>{item.item}</span>
+                        <span style={{ fontSize: '0.88rem', fontWeight: 800, color: '#2563eb', whiteSpace: 'nowrap' }}>{item.qty}개</span>
+                        {canEdit && (
+                          <div style={{ display: 'flex', gap: '4px', flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              onClick={() => { setEditingRecordId(item.id); setEditRecordForm({ ...item }); }}
+                              style={{ padding: '3px 6px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '4px', color: '#2563eb', fontSize: '0.7rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '2px', cursor: 'pointer' }}
+                            >
+                              <Edit2 size={11} /> 수정
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteInlineHistory(item)}
+                              style={{ padding: '3px 6px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '4px', color: '#ef4444', fontSize: '0.7rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '2px', cursor: 'pointer' }}
+                            >
+                              <Trash2 size={11} /> 삭제
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.76rem', color: '#64748b' }}>
+                        <span>{item.date} {item.processedAt ? `· ${item.processedAt}` : ''}</span>
+                        <span>담당: {item.operator || '관리자'}</span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px', fontSize: '0.78rem', fontWeight: 600, color: '#059669', background: '#f0fdf4', padding: '3px 8px', borderRadius: '4px' }}>
+                        <span style={{ whiteSpace: 'nowrap' }}>출고: {item.from}</span>
+                        <span style={{ flexShrink: 0 }}>➔</span>
+                        <span style={{ whiteSpace: 'nowrap' }}>입고: {item.to}</span>
+                        {item.memo && <span style={{ marginLeft: 'auto', fontSize: '0.7rem', color: '#64748b', fontWeight: 600 }}>{item.memo}</span>}
+                      </div>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.76rem', color: '#64748b' }}>
-                      <span>{item.date} {item.processedAt ? `· ${item.processedAt}` : ''}</span>
-                      <span>담당: {item.operator || '관리자'}</span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px', fontSize: '0.78rem', fontWeight: 600, color: '#059669', background: '#f0fdf4', padding: '3px 8px', borderRadius: '4px' }}>
-                      <span style={{ whiteSpace: 'nowrap' }}>출고: {item.from}</span>
-                      <span style={{ flexShrink: 0 }}>➔</span>
-                      <span style={{ whiteSpace: 'nowrap' }}>입고: {item.to}</span>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -1080,6 +1299,7 @@ const InventoryTransfer = ({
           </div>
         </div>
       )}
+      <ConfirmDialogModal {...confirmDialogProps} />
     </WindowModal>
   );
 };

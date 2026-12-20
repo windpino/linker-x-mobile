@@ -2315,222 +2315,300 @@ function App({ authSession }) {
     }
   };
 
-  const onMoveStock = async (from, to, productName, qty, isAuto = false, customDate = null, relatedOrderId = null, operator = null) => {
+  const onMoveStockBatch = async (entries = []) => {
+    const normalizedList = (Array.isArray(entries) ? entries : [])
+      .map(entry => ({
+        from: entry?.from,
+        to: entry?.to,
+        productName: entry?.productName ?? entry?.item,
+        qty: Number(entry?.qty ?? 0),
+        isAuto: Boolean(entry?.isAuto),
+        customDate: entry?.customDate ?? entry?.date ?? null,
+        relatedOrderId: entry?.relatedOrderId ?? entry?.salesOrderId ?? null,
+        operator: entry?.operator ?? entry?.manager ?? null,
+        customMemo: entry?.customMemo ?? entry?.memo ?? null
+      }))
+      .filter(e => e.from && e.to && String(e.from).trim() !== String(e.to).trim() && e.productName && e.qty > 0);
+    if (normalizedList.length === 0) return [];
+
     return enqueueStockOrderOp(async () => {
+      const companyId = currentUser?.companyId;
+      const prevInv = inventoryRef.current || {};
+      const prevHistory = inventoryTransferHistoryRef.current || [];
       try {
-        if (!from || !to || String(from).trim() === String(to).trim()) return false;
-        const companyId = currentUser?.companyId;
         await ensureCompanyBundleScope(companyId, 'inventoryTransferHistory');
         const getLocalDateStr = () => {
           const d = new Date();
           return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         };
 
-        const prevInv = inventoryRef.current || {};
-        const prevHistory = inventoryTransferHistoryRef.current || [];
-
-        // 1. Update Inventory Snapshot (immutable warehouse map copies)
-        const nextInv = {
-          ...prevInv,
-          [from]: { ...(prevInv[from] || {}), [productName]: Number(prevInv[from]?.[productName] || 0) - Number(qty) },
-          [to]: { ...(prevInv[to] || {}), [productName]: Number(prevInv[to]?.[productName] || 0) + Number(qty) }
-        };
-
-        // 2. Build & persist Transfer History FIRST
-        const product = products.find(p => p.name === productName);
-        const historyId = Date.now() + Math.random();
-        const moveDate = customDate || getLocalDateStr();
+        // 1. Update Inventory Snapshot atomically using latest ref
+        const nextInv = { ...prevInv };
+        const baseId = Date.now();
         const moveTime = new Date().toLocaleTimeString('ko-KR', { hour12: false });
-        const newEntry = {
-          id: historyId,
-          date: moveDate,
-          from,
-          to,
-          item: productName,
-          spec: product?.spec || '',
-          qty: Number(qty),
-          processedAt: moveTime,
-          operator: operator || currentUser?.name || '시스템',
-          memo: isAuto ? '상차(자동이동)' : '수동이동',
-          salesOrderId: relatedOrderId ? String(relatedOrderId) : null,
-          companyId
-        };
-        const nextHistory = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [newEntry, ...prevHistory]));
+        const newEntries = [];
 
-        await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
-        await saveBundle(companyId, 'inventoryTransferHistory', nextHistory);
+        normalizedList.forEach((entry, idx) => {
+          const { from, to, productName, qty, isAuto, customDate, relatedOrderId, operator, customMemo } = entry;
+          nextInv[from] = { ...(nextInv[from] || {}), [productName]: Number(nextInv[from]?.[productName] || 0) - qty };
+          nextInv[to] = { ...(nextInv[to] || {}), [productName]: Number(nextInv[to]?.[productName] || 0) + qty };
 
+          const product = products.find(p => p.name === productName || p.abbreviation === productName);
+          const historyId = baseId + idx + Number((Math.random() * 0.0009).toFixed(6));
+          const moveDate = customDate || getLocalDateStr();
+          newEntries.push({
+            id: historyId,
+            date: moveDate,
+            from,
+            to,
+            item: productName,
+            spec: product?.spec || '',
+            qty,
+            processedAt: moveTime,
+            operator: operator || currentUser?.name || '시스템',
+            memo: customMemo || (isAuto ? '상차(자동이동)' : '수동이동'),
+            salesOrderId: relatedOrderId ? String(relatedOrderId) : null,
+            companyId
+          });
+        });
+
+        const nextHistory = withoutSecrets(
+          filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...newEntries.slice().reverse(), ...prevHistory])
+        );
+
+        // 2. Optimistic UI + ref update
         inventoryRef.current = nextInv;
         inventoryTransferHistoryRef.current = nextHistory;
         setInventory(nextInv);
         setInventoryTransferHistory(nextHistory);
 
-        // 3. 최근 처리 이력 로그 기록
-        logOperation({
-          category: '이동',
-          subCategory: '재고이동',
-          type: '이동',
-          title: `재고이동 (${from} ➔ ${to})`,
-          detail: `품목: ${productName} (${qty}개${product?.spec ? `, 규격: ${product.spec}` : ''}) | 구분: ${isAuto ? '상차(자동이동)' : '수동이동'}`,
-          user: operator || currentUser?.name || '시스템',
-          targetId: String(historyId),
-          date: moveDate,
-          time: moveTime
-        }).catch(console.warn);
+        // 3. Persist bundle & inventory snapshot in parallel
+        await Promise.all([
+          syncSettingDocSafe(companyId, 'inventory', { value: nextInv }),
+          saveBundle(companyId, 'inventoryTransferHistory', nextHistory)
+        ]);
+
+        // 4. 최근 처리 이력 로그 기록 (비동기 non-blocking)
+        for (const record of newEntries) {
+          logOperation({
+            category: '이동',
+            subCategory: '재고이동',
+            type: '이동',
+            title: `재고이동 (${record.from} ➔ ${record.to})`,
+            detail: `품목: ${record.item} (${record.qty}개${record.spec ? `, 규격: ${record.spec}` : ''}) | 구분: ${record.memo}`,
+            user: record.operator,
+            targetId: String(record.id),
+            date: record.date,
+            time: record.processedAt
+          }).catch(console.warn);
+        }
+        return newEntries;
+      } catch (err) {
+        inventoryRef.current = prevInv;
+        inventoryTransferHistoryRef.current = prevHistory;
+        setInventory(prevInv);
+        setInventoryTransferHistory(prevHistory);
+        console.error(err);
+        showToast?.('재고 이동 저장 중 오류가 발생했습니다: ' + (err?.message || ''), 'error');
+        throw err;
+      }
+    });
+  };
+
+  const onMoveStock = async (from, to, productName, qty, isAuto = false, customDate = null, relatedOrderId = null, operator = null, customMemo = null) => {
+    try {
+      const created = await onMoveStockBatch([{ from, to, productName, qty, isAuto, customDate, relatedOrderId, operator, customMemo }]);
+      return created.length > 0;
+    } catch {
+      return false;
+    }
+  };
+
+  const onDeleteMoveStock = async (historyIdOrIds) => {
+    const rawList = Array.isArray(historyIdOrIds) ? historyIdOrIds : [historyIdOrIds];
+    const ids = rawList.map(item => (typeof item === 'object' && item !== null) ? String(item.id) : String(item)).filter(Boolean);
+    if (ids.length === 0) return false;
+    return enqueueStockOrderOp(async () => {
+      const companyId = currentUser?.companyId;
+      const prevInv = inventoryRef.current || {};
+      const prevHistory = inventoryTransferHistoryRef.current || [];
+      const prevOrders = salesOrdersRef.current || [];
+      try {
+        await ensureCompanyBundleScope(companyId, 'inventoryTransferHistory');
+        const nextInv = { ...prevInv };
+        const ordersToUpdate = {};
+        const deletedRecords = [];
+
+        for (const id of ids) {
+          const record = prevHistory.find(h => String(h.id) === String(id));
+          if (!record) continue;
+          deletedRecords.push(record);
+
+          const { from, to, item, qty, memo, date, salesOrderId } = record;
+
+          // 1. 역방향 재고 복구 (immutable warehouse map copy)
+          if (to === '매출출고') {
+            nextInv[from] = { ...(nextInv[from] || {}), [item]: Number(nextInv[from]?.[item] || 0) + Number(qty) };
+          } else if (from === '매입입고') {
+            nextInv[to] = { ...(nextInv[to] || {}), [item]: Number(nextInv[to]?.[item] || 0) - Number(qty) };
+          } else {
+            nextInv[from] = { ...(nextInv[from] || {}), [item]: Number(nextInv[from]?.[item] || 0) + Number(qty) };
+            nextInv[to] = { ...(nextInv[to] || {}), [item]: Number(nextInv[to]?.[item] || 0) - Number(qty) };
+          }
+
+          // 2. 주문서 상차 기록인 경우 주문서(salesOrders)의 loaded 상태를 false로 자동 취소(동기화)
+          if (memo === '상차(자동이동)') {
+            let targetOrder = null;
+            if (salesOrderId) {
+              targetOrder = prevOrders.find(o => String(o.id) === String(salesOrderId));
+            }
+            if (!targetOrder) {
+              targetOrder = prevOrders.find(o =>
+                o.date === date &&
+                o.outWarehouse === from &&
+                o.inWarehouse === to &&
+                (o.items || []).some(i => i.name === item && Number(i.qty) === Number(qty) && i.loaded)
+              );
+            }
+
+            if (targetOrder) {
+              const currentItems = ordersToUpdate[targetOrder.id] || targetOrder.items;
+              ordersToUpdate[targetOrder.id] = currentItems.map(i => {
+                if (i.name === item && Number(i.qty) === Number(qty) && i.loaded) {
+                  return { ...i, loaded: false };
+                }
+                return i;
+              });
+            }
+          }
+        }
+
+        const nextHistory = withoutSecrets(
+          filterBundleListForCompany(companyId, 'inventoryTransferHistory', prevHistory.filter(h => !ids.includes(String(h.id))))
+        );
+        const orderUpdateIds = Object.keys(ordersToUpdate);
+        const nextOrders = orderUpdateIds.length > 0
+          ? withoutSecrets(
+              filterBundleListForCompany(
+                companyId,
+                'salesOrders',
+                prevOrders.map(o => ordersToUpdate[o.id] ? { ...o, items: ordersToUpdate[o.id], updatedAt: new Date().toISOString() } : o)
+              )
+            )
+          : null;
+
+        // 3. Optimistic UI + ref update
+        inventoryRef.current = nextInv;
+        inventoryTransferHistoryRef.current = nextHistory;
+        setInventory(nextInv);
+        setInventoryTransferHistory(nextHistory);
+        if (nextOrders) {
+          salesOrdersRef.current = nextOrders;
+          setSalesOrders(nextOrders);
+        }
+
+        const persistTasks = [
+          saveBundle(companyId, 'inventoryTransferHistory', nextHistory),
+          syncSettingDocSafe(companyId, 'inventory', { value: nextInv })
+        ];
+        if (nextOrders) {
+          persistTasks.push(saveBundle(companyId, 'salesOrders', nextOrders));
+        }
+        await Promise.all(persistTasks);
+
+        // 4. 재고이동 삭제 이력 로그 기록 (비동기 non-blocking)
+        for (const record of deletedRecords) {
+          logOperation({
+            category: '삭제',
+            subCategory: '재고이동',
+            type: '삭제',
+            title: `재고이동 삭제 (${record.from || '출발'} ➔ ${record.to || '도착'})`,
+            detail: `품목: ${record.item} (${record.qty}개${record.spec ? `, 규격: ${record.spec}` : ''}) | 이동일자: ${record.date || '-'} | ${record.memo || '재고이동'} 취소 및 재고 원상 복구`,
+            user: currentUser?.name || '시스템',
+            targetId: String(record.id)
+          }).catch(console.warn);
+        }
         return true;
       } catch (err) {
-        console.error(err);
-        alert('재고 이동 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+        inventoryRef.current = prevInv;
+        inventoryTransferHistoryRef.current = prevHistory;
+        salesOrdersRef.current = prevOrders;
+        setInventory(prevInv);
+        setInventoryTransferHistory(prevHistory);
+        setSalesOrders(prevOrders);
+        console.error('Error deleting move stock:', err);
+        showToast?.('재고 이동 삭제 중 오류가 발생했습니다: ' + (err?.message || ''), 'error');
         return false;
       }
     });
   };
 
-  const onDeleteMoveStock = async (historyIdOrIds) => {
-    try {
-      const companyId = currentUser?.companyId;
-      await ensureCompanyBundleScope(companyId, 'inventoryTransferHistory');
-      const rawList = Array.isArray(historyIdOrIds) ? historyIdOrIds : [historyIdOrIds];
-      const ids = rawList.map(item => (typeof item === 'object' && item !== null) ? String(item.id) : String(item)).filter(Boolean);
-      if (ids.length === 0) return false;
-
-      const nextInv = { ...inventory };
-      const ordersToUpdate = {};
-      const deletedRecords = [];
-
-      for (const id of ids) {
-        const record = inventoryTransferHistory.find(h => String(h.id) === String(id));
-        if (!record) continue;
-        deletedRecords.push(record);
-
-        const { from, to, item, qty, memo, date, salesOrderId } = record;
-
-        // 1. 역방향 재고 복구
-        if (to === '매출출고') {
-          if (!nextInv[from]) nextInv[from] = {};
-          nextInv[from][item] = (nextInv[from][item] || 0) + Number(qty);
-        } else if (from === '매입입고') {
-          if (!nextInv[to]) nextInv[to] = {};
-          nextInv[to][item] = (nextInv[to][item] || 0) - Number(qty);
-        } else {
-          if (!nextInv[from]) nextInv[from] = {};
-          if (!nextInv[to]) nextInv[to] = {};
-          nextInv[from][item] = (nextInv[from][item] || 0) + Number(qty);
-          nextInv[to][item] = (nextInv[to][item] || 0) - Number(qty);
-        }
-
-        // 2. 주문서 상차 기록인 경우 주문서(salesOrders)의 loaded 상태를 false로 자동 취소(동기화)
-        if (memo === '상차(자동이동)') {
-          let targetOrder = null;
-          if (salesOrderId) {
-            targetOrder = salesOrders.find(o => String(o.id) === String(salesOrderId));
-          }
-          if (!targetOrder) {
-            targetOrder = salesOrders.find(o => 
-              o.date === date &&
-              o.outWarehouse === from &&
-              o.inWarehouse === to &&
-              (o.items || []).some(i => i.name === item && Number(i.qty) === Number(qty) && i.loaded)
-            );
-          }
-
-          if (targetOrder) {
-            const currentItems = ordersToUpdate[targetOrder.id] || targetOrder.items;
-            const updatedItems = currentItems.map(i => {
-              if (i.name === item && Number(i.qty) === Number(qty) && i.loaded) {
-                return { ...i, loaded: false };
-              }
-              return i;
-            });
-            ordersToUpdate[targetOrder.id] = updatedItems;
-          }
-        }
-      }
-
-      const nextHistory = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', inventoryTransferHistory.filter(h => !ids.includes(String(h.id)))));
-      await saveBundle(companyId, 'inventoryTransferHistory', nextHistory);
-
-      let nextOrders = salesOrders;
-      if (Object.keys(ordersToUpdate).length > 0) {
-        nextOrders = salesOrders.map(o => ordersToUpdate[o.id] ? { ...o, items: ordersToUpdate[o.id], updatedAt: new Date().toISOString() } : o);
-        await saveBundle(companyId, 'salesOrders', withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', nextOrders))).catch(console.warn);
-      }
-      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
-
-      setInventory(nextInv);
-      setInventoryTransferHistory(nextHistory);
-      if (Object.keys(ordersToUpdate).length > 0) {
-        setSalesOrders(nextOrders);
-      }
-
-      // 4. 재고이동 삭제 이력 로그 기록 (건별 상세 기록)
-      for (const record of deletedRecords) {
-        logOperation({
-          category: '삭제',
-          subCategory: '재고이동',
-          type: '삭제',
-          title: `재고이동 삭제 (${record.from || '출발'} ➔ ${record.to || '도착'})`,
-          detail: `품목: ${record.item} (${record.qty}개${record.spec ? `, 규격: ${record.spec}` : ''}) | 이동일자: ${record.date || '-'} | ${record.memo || '재고이동'} 취소 및 재고 원상 복구`,
-          user: currentUser?.name || '시스템',
-          targetId: String(record.id)
-        }).catch(console.warn);
-      }
-      return true;
-    } catch (err) {
-      console.error('Error deleting move stock:', err);
-      alert('재고 이동 삭제 중 오류가 발생했습니다: ' + (err?.message || ''));
-      return false;
-    }
-  };
-
   const onUpdateInventoryTransfer = async (id, updatedEntry) => {
-    try {
+    return enqueueStockOrderOp(async () => {
       const companyId = currentUser?.companyId;
-      await ensureCompanyBundleScope(companyId, 'inventoryTransferHistory');
-      const oldRecord = inventoryTransferHistory.find(h => String(h.id) === String(id));
-      const cleanEntry = cleanForFirestore({ ...updatedEntry, updatedAt: new Date().toISOString() });
-      const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', inventoryTransferHistory.map(h => String(h.id) === String(id) ? { ...h, ...cleanEntry } : h)));
-      await saveBundle(companyId, 'inventoryTransferHistory', nextTransfers);
+      const prevInv = inventoryRef.current || {};
+      const prevHistory = inventoryTransferHistoryRef.current || [];
+      try {
+        await ensureCompanyBundleScope(companyId, 'inventoryTransferHistory');
+        const oldRecord = prevHistory.find(h => String(h.id) === String(id));
+        const cleanEntry = cleanForFirestore({ ...updatedEntry, updatedAt: new Date().toISOString() });
+        const nextTransfers = withoutSecrets(
+          filterBundleListForCompany(
+            companyId,
+            'inventoryTransferHistory',
+            prevHistory.map(h => String(h.id) === String(id) ? { ...h, ...cleanEntry } : h)
+          )
+        );
 
-      let nextInv = inventory;
-      // 창고 재고 수량 동기화 (기존 이동 복원 후 새 이동 적용)
-      if (oldRecord) {
-        nextInv = { ...inventory };
-        const oldFrom = oldRecord.from;
-        const oldTo = oldRecord.to;
-        const oldItem = oldRecord.item;
-        const oldQty = Number(oldRecord.qty || 0);
+        let nextInv = prevInv;
+        // 창고 재고 수량 동기화 (기존 이동 복원 후 새 이동 적용)
+        if (oldRecord) {
+          nextInv = { ...prevInv };
+          const oldFrom = oldRecord.from;
+          const oldTo = oldRecord.to;
+          const oldItem = oldRecord.item;
+          const oldQty = Number(oldRecord.qty || 0);
 
-        if (oldFrom && oldTo && oldItem && oldQty > 0) {
-          if (!nextInv[oldFrom]) nextInv[oldFrom] = {};
-          if (!nextInv[oldTo]) nextInv[oldTo] = {};
-          nextInv[oldFrom][oldItem] = (nextInv[oldFrom][oldItem] || 0) + oldQty;
-          nextInv[oldTo][oldItem] = (nextInv[oldTo][oldItem] || 0) - oldQty;
+          if (oldFrom && oldTo && oldItem && oldQty > 0) {
+            nextInv[oldFrom] = { ...(nextInv[oldFrom] || {}), [oldItem]: Number(nextInv[oldFrom]?.[oldItem] || 0) + oldQty };
+            nextInv[oldTo] = { ...(nextInv[oldTo] || {}), [oldItem]: Number(nextInv[oldTo]?.[oldItem] || 0) - oldQty };
+          }
+
+          const newFrom = cleanEntry.from || oldFrom;
+          const newTo = cleanEntry.to || oldTo;
+          const newItem = cleanEntry.item || oldItem;
+          const newQty = Number(cleanEntry.qty !== undefined ? cleanEntry.qty : oldQty);
+
+          if (newFrom && newTo && newItem && newQty > 0) {
+            nextInv[newFrom] = { ...(nextInv[newFrom] || {}), [newItem]: Number(nextInv[newFrom]?.[newItem] || 0) - newQty };
+            nextInv[newTo] = { ...(nextInv[newTo] || {}), [newItem]: Number(nextInv[newTo]?.[newItem] || 0) + newQty };
+          }
         }
 
-        const newFrom = cleanEntry.from || oldFrom;
-        const newTo = cleanEntry.to || oldTo;
-        const newItem = cleanEntry.item || oldItem;
-        const newQty = Number(cleanEntry.qty !== undefined ? cleanEntry.qty : oldQty);
-
-        if (newFrom && newTo && newItem && newQty > 0) {
-          if (!nextInv[newFrom]) nextInv[newFrom] = {};
-          if (!nextInv[newTo]) nextInv[newTo] = {};
-          nextInv[newFrom][newItem] = (nextInv[newFrom][newItem] || 0) - newQty;
-          nextInv[newTo][newItem] = (nextInv[newTo][newItem] || 0) + newQty;
+        // Optimistic UI + ref update
+        inventoryTransferHistoryRef.current = nextTransfers;
+        setInventoryTransferHistory(nextTransfers);
+        if (oldRecord) {
+          inventoryRef.current = nextInv;
+          setInventory(nextInv);
         }
 
-        await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
-        setInventory(nextInv);
+        const persistTasks = [saveBundle(companyId, 'inventoryTransferHistory', nextTransfers)];
+        if (oldRecord) {
+          persistTasks.push(syncSettingDocSafe(companyId, 'inventory', { value: nextInv }));
+        }
+        await Promise.all(persistTasks);
+        return true;
+      } catch (err) {
+        inventoryRef.current = prevInv;
+        inventoryTransferHistoryRef.current = prevHistory;
+        setInventory(prevInv);
+        setInventoryTransferHistory(prevHistory);
+        console.error('Error updating inventory transfer history:', err);
+        showToast?.('재고 이동 수정 중 오류가 발생했습니다: ' + (err?.message || ''), 'error');
+        return false;
       }
-
-      setInventoryTransferHistory(nextTransfers);
-      return true;
-    } catch (err) {
-      console.error('Error updating inventory transfer history:', err);
-      alert('재고 이동 수정 중 오류가 발생했습니다: ' + (err?.message || ''));
-      return false;
-    }
+    });
   };
 
   const onDeleteAllTransfers = async () => {
@@ -6497,6 +6575,7 @@ function App({ authSession }) {
         products={products}
         inventory={inventory}
         onMoveStock={onMoveStock}
+        onMoveStockBatch={onMoveStockBatch}
         onDeleteMoveStock={onDeleteMoveStock}
         onUpdateMoveStock={onUpdateInventoryTransfer}
         historyData={inventoryTransferHistory}
