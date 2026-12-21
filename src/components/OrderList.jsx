@@ -1640,7 +1640,7 @@ const OrderList = ({
                         }}>
                           <div className="loading-order-card-identity"
                             onClick={(e) => toggleOrderCollapse(order.id, e)}
-                            style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flexGrow: 1, cursor: 'pointer' }}
+                            style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px', minWidth: 0, flexGrow: 1, cursor: 'pointer' }}
                           >
                             {/* -, + 보이기/가리기 버튼 */}
                             <button
@@ -1685,24 +1685,53 @@ const OrderList = ({
                               {oIdx + 1}
                             </span>
 
-                            {partnerObj?.sequence && partnerObj?.sequence !== '-' && (
-                              <span style={{
-                                fontSize: '0.74rem',
-                                fontWeight: 800,
-                                padding: '2px 6px',
-                                borderRadius: '5px',
-                                backgroundColor: '#ffffff',
-                                color: '#1d4ed8',
-                                border: '1px solid #93c5fd',
-                                flexShrink: 0
-                              }}>
-                                {partnerObj.sequence}
-                              </span>
-                            )}
-
-                            <span style={{ flex: '1 1 auto', minWidth: 0, fontWeight: 800, fontSize: '1.05rem', lineHeight: 1.25, color: '#0f172a', wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>
+                            <span style={{ flex: '0 1 auto', minWidth: 0, fontWeight: 800, fontSize: '1.05rem', lineHeight: 1.25, color: '#0f172a', wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>
                               {order.partner}
                             </span>
+
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              title="날짜를 클릭해 달력에서 변경"
+                              style={{
+                                position: 'relative',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                padding: '2px 7px',
+                                borderRadius: '6px',
+                                backgroundColor: '#ffffff',
+                                border: '1px solid #cbd5e1',
+                                flexShrink: 0,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <Calendar size={11} color="#64748b" />
+                              <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#334155', whiteSpace: 'nowrap', pointerEvents: 'none' }}>
+                                {order.date}
+                              </span>
+                              <input
+                                type="date"
+                                value={order.date || ''}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  try { e.currentTarget.showPicker?.(); } catch {}
+                                }}
+                                onChange={(e) => {
+                                  e.stopPropagation();
+                                  if (e.target.value && onUpdateOrder) {
+                                    onUpdateOrder(order.id, { date: e.target.value });
+                                  }
+                                }}
+                                style={{
+                                  position: 'absolute',
+                                  inset: 0,
+                                  width: '100%',
+                                  height: '100%',
+                                  opacity: 0,
+                                  cursor: 'pointer'
+                                }}
+                              />
+                            </div>
 
                             {isCollapsed && (
                               <span style={{
@@ -2076,28 +2105,52 @@ const OrderList = ({
                             }}>MALL</span>
                           )}
                           
-                          <div style={{ 
-                            display: 'flex', 
-                            alignItems: 'center', 
-                            gap: '6px', 
-                            marginLeft: isMobileView ? '0' : '12px', 
-                            padding: '4px 8px', 
-                            background: '#f8fafc', 
-                            borderRadius: '8px', 
-                            border: '1px solid #e2e8f0' 
-                          }}>
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            title="날짜를 클릭해 달력에서 변경"
+                            style={{ 
+                              position: 'relative',
+                              display: 'inline-flex', 
+                              alignItems: 'center', 
+                              gap: '6px', 
+                              marginLeft: isMobileView ? '0' : '12px', 
+                              padding: '4px 10px', 
+                              background: '#f8fafc', 
+                              borderRadius: '8px', 
+                              border: '1px solid #e2e8f0',
+                              cursor: 'pointer',
+                              flexShrink: 0
+                            }}
+                          >
                             <Calendar size={12} color="#64748b" />
+                            <span style={{
+                              fontSize: '0.78rem',
+                              fontWeight: 600,
+                              color: '#1e293b',
+                              whiteSpace: 'nowrap',
+                              pointerEvents: 'none'
+                            }}>
+                              {order.date}
+                            </span>
                             <input 
                               type="date" 
-                              value={order.date} 
-                              onChange={(e) => onUpdateOrder(order.id, { date: e.target.value })}
+                              value={order.date || ''} 
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                try { e.currentTarget.showPicker?.(); } catch {}
+                              }}
+                              onChange={(e) => {
+                                e.stopPropagation();
+                                if (e.target.value && onUpdateOrder) {
+                                  onUpdateOrder(order.id, { date: e.target.value });
+                                }
+                              }}
                               style={{ 
-                                border: 'none', 
-                                background: 'transparent', 
-                                fontSize: '0.78rem', 
-                                fontWeight: 600, 
-                                color: '#1e293b', 
-                                outline: 'none',
+                                position: 'absolute',
+                                inset: 0,
+                                width: '100%',
+                                height: '100%',
+                                opacity: 0,
                                 cursor: 'pointer'
                               }}
                             />
