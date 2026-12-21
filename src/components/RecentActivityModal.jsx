@@ -505,7 +505,6 @@ const RecentActivityModal = ({
       '유형': act.type,
       '구분': act.subCategory,
       '처리내용': act.title,
-      '상세정보': act.detail,
       '실행직원': act.user
     }));
     const staffSuffix = selectedStaff !== '전체' ? `_${selectedStaff}` : '';
@@ -877,7 +876,7 @@ const RecentActivityModal = ({
       {/* Main Timeline List / Table */}
       <div className="report-v2-content" style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <div className="report-v2-table-container" style={{ flex: 1, minHeight: '420px', maxHeight: isFilterExpanded ? 'calc(80vh - 260px)' : 'calc(80vh - 110px)', overflowY: 'auto', overflowX: 'auto', border: '1px solid #e2e8f0', borderRadius: '10px', transition: 'max-height 0.2s ease-in-out' }}>
-          <table className="report-v2-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', minWidth: '700px' }}>
+          <table className="report-v2-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', minWidth: '520px' }}>
             <thead style={{ position: 'sticky', top: 0, backgroundColor: '#f1f5f9', zIndex: 10 }}>
               <tr style={{ borderBottom: '2px solid #cbd5e1', textAlign: 'left', color: '#475569' }}>
                 {canDelete && (
@@ -900,7 +899,6 @@ const RecentActivityModal = ({
                 <th style={{ padding: '8px 10px', width: '120px' }}>처리일시</th>
                 <th style={{ padding: '8px 10px', width: '90px' }}>구분</th>
                 <th style={{ padding: '8px 10px' }}>처리 내용</th>
-                <th style={{ padding: '8px 10px' }}>상세 정보</th>
                 <th style={{ padding: '8px 10px', width: '95px', textAlign: 'center' }}>실행 직원</th>
                 {canDelete && <th style={{ padding: '8px 10px', width: '55px', textAlign: 'center' }}>관리</th>}
               </tr>
@@ -908,7 +906,7 @@ const RecentActivityModal = ({
             <tbody>
               {filteredActivities.length === 0 ? (
                 <tr>
-                  <td colSpan={canDelete ? 8 : 6} style={{ padding: '36px', textAlign: 'center', color: '#94a3b8', fontSize: '0.85rem' }}>
+                  <td colSpan={canDelete ? 7 : 5} style={{ padding: '36px', textAlign: 'center', color: '#94a3b8', fontSize: '0.85rem' }}>
                     조건에 해당하는 최근 처리 내역이 없습니다.
                   </td>
                 </tr>
@@ -966,9 +964,6 @@ const RecentActivityModal = ({
                         </td>
                         <td style={{ padding: '8px 10px', fontWeight: 700, color: '#1e293b' }}>
                           {act.title}
-                        </td>
-                        <td style={{ padding: '8px 10px', color: '#475569', fontSize: '0.75rem' }}>
-                          {act.detail}
                         </td>
                         <td style={{ padding: '8px 10px', textAlign: 'center' }}>
                           <span 
@@ -1028,7 +1023,7 @@ const RecentActivityModal = ({
                   })}
                   {filteredActivities.length > visibleCount && (
                     <tr>
-                      <td colSpan={canDelete ? 8 : 6} style={{ padding: '12px', textAlign: 'center', backgroundColor: '#f8fafc' }}>
+                      <td colSpan={canDelete ? 7 : 5} style={{ padding: '12px', textAlign: 'center', backgroundColor: '#f8fafc' }}>
                         <button
                           type="button"
                           onClick={() => setVisibleCount(prev => prev + PAGE_SIZE)}
