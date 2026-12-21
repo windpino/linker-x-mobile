@@ -1283,23 +1283,24 @@ const OrderList = ({
                     const categoryTotalQty = Object.values(items).reduce((acc, curr) => acc + (curr.totalQty || 0), 0);
                     const categoryStockSum = Object.keys(items).reduce((acc, pName) => acc + getProductStockInWarehouse(pName, activeCurrentWarehouse), 0);
                     const catDiffInfo = computeOrderSummaryDiff(categoryStockSum, categoryTotalQty);
-                    const catDiffColor = catDiffInfo.diff < 0 ? '#dc2626' : (catDiffInfo.diff > 0 ? '#2563eb' : '#475569');
+                    const catDiffColor = catDiffInfo.diff < 0 ? '#fca5a5' : (catDiffInfo.diff > 0 ? '#93c5fd' : '#e2e8f0');
 
                     return (
                       <div key={category} style={{
                         backgroundColor: 'var(--lx-m-panel)',
                         borderRadius: '14px',
                         border: `1px solid ${catBarStyle.border}`,
-                        borderLeft: `4px solid ${catBarStyle.badgeBg}`,
+                        borderLeft: `5px solid ${catBarStyle.badgeBg}`,
                         overflow: 'hidden',
                         boxShadow: 'var(--lx-m-shadow)',
                         flexShrink: 0
                       }}>
-                        {/* 카테고리 헤더 (카테고리별 색상 차이 적용) */}
-                        <div className="mobile-work-row" style={{
+                        {/* 카테고리 합계 헤더 (품목 행과 확연히 구분되는 다크 카테고리 띠) */}
+                        <div className="mobile-work-row order-category-summary-header" style={{
                           padding: '8px 10px',
-                          backgroundColor: catBarStyle.barBg,
-                          borderBottom: `1px solid ${catBarStyle.border}`,
+                          backgroundColor: '#0f172a',
+                          backgroundImage: `linear-gradient(90deg, ${catBarStyle.badgeBg}42 0%, rgba(15, 23, 42, 0.96) 72%)`,
+                          borderBottom: `2px solid ${catBarStyle.badgeBg}`,
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
@@ -1311,24 +1312,33 @@ const OrderList = ({
                               padding: '2px 8px',
                               borderRadius: '6px',
                               backgroundColor: catBarStyle.badgeBg,
-                              color: catBarStyle.badgeColor,
+                              color: '#ffffff',
                               fontWeight: 800,
                               whiteSpace: 'nowrap'
                             }}>
                               {category}
                             </span>
-                            <span style={{ fontSize: '0.7rem', color: catBarStyle.text, fontWeight: 700, whiteSpace: 'nowrap' }}>
-                              ({Object.keys(items).length}종)
+                            <span style={{ fontSize: '0.68rem', padding: '1px 5px', borderRadius: '4px', backgroundColor: 'rgba(255,255,255,0.14)', color: '#e2e8f0', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                              {Object.keys(items).length}종 합계
                             </span>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-                            <span style={{ minWidth: '44px', textAlign: 'right', fontSize: '0.76rem', fontWeight: 800, color: '#0369a1' }}>
+                            <span style={{ minWidth: '44px', textAlign: 'right', fontSize: '0.76rem', fontWeight: 800, color: categoryStockSum < 0 ? '#fca5a5' : '#7dd3fc' }}>
                               {categoryStockSum.toLocaleString()}
                             </span>
-                            <span style={{ minWidth: '40px', textAlign: 'right', fontSize: '0.76rem', fontWeight: 800, color: '#b45309' }}>
+                            <span style={{ minWidth: '40px', textAlign: 'right', fontSize: '0.76rem', fontWeight: 800, color: '#fde68a' }}>
                               {categoryTotalQty.toLocaleString()}
                             </span>
-                            <span style={{ minWidth: '44px', textAlign: 'right', fontSize: '0.78rem', fontWeight: 900, color: catDiffColor }}>
+                            <span style={{
+                              minWidth: '44px',
+                              textAlign: 'right',
+                              fontSize: '0.78rem',
+                              fontWeight: 900,
+                              color: catDiffColor,
+                              backgroundColor: 'rgba(255,255,255,0.1)',
+                              padding: '1px 5px',
+                              borderRadius: '4px'
+                            }}>
                               {catDiffInfo.diff.toLocaleString()}
                             </span>
                           </div>
@@ -1354,6 +1364,7 @@ const OrderList = ({
                             return (
                               <div
                                 key={name}
+                                className="order-category-product-row"
                                 onClick={() => handleBatchToggleProduct(category, name)}
                                 style={{
                                   display: 'flex',
