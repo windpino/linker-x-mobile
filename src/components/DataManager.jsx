@@ -8,9 +8,8 @@ import {
 } from 'lucide-react';
 import WindowModal from './WindowModal';
 import HelpTooltip from './common/HelpTooltip';
-import { db } from '../firebase';
-import { collection, getDocs, writeBatch, doc, deleteDoc } from 'firebase/firestore';
-import { saveBundle } from '../utils/bundleSyncManager';
+import { callAuth } from '../auth/client';
+import { removeIdbBundle } from '../utils/idbBundleCache';
 import { 
   saveServerBackup, 
   fetchServerBackups, 
@@ -452,68 +451,48 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
         schedules: ['schedules', 'actionLogs']
       };
       const collections = colMap[catKey] || [catKey];
-      let totalDeletedCount = 0;
 
       window.__isResettingData = true;
+      setProgressState(prev => ({
+        ...prev,
+        percent: 35,
+        currentStep: '파이어베이스 서버 데이터 영구 삭제 요청 중...',
+        detail: `${collections.join(', ')} 컬렉션 및 번들 데이터를 서버에서 정리하고 있습니다...`
+      }));
 
-      for (let cIdx = 0; cIdx < collections.length; cIdx++) {
-        const col = collections[cIdx];
-        const snap = await getDocs(collection(db, 'companies', companyId, col));
-        const allDocs = snap.docs;
-        
-        let docsToDelete = allDocs;
-        if (effectivePeriod) {
-          docsToDelete = allDocs.filter(d => {
-            const data = d.data();
-            const dateVal = data.date || data.orderDate || (data.start ? data.start.slice(0, 10) : '') || (data.createdAt ? data.createdAt.slice(0, 10) : '');
-            return dateVal && dateVal >= deleteStartDate && dateVal <= deleteEndDate;
-          });
-        }
+      const clearRes = await callAuth('tenantClearCollections', {
+        companyId,
+        collections,
+        startDate: effectivePeriod ? deleteStartDate : null,
+        endDate: effectivePeriod ? deleteEndDate : null
+      });
+      if (!clearRes || clearRes.ok !== true) {
+        throw new Error('서버 개별 삭제 응답이 올바르지 않습니다.');
+      }
 
-        if (docsToDelete.length > 0) {
-          totalDeletedCount += docsToDelete.length;
-          const CHUNK_SIZE = 400;
-          for (let i = 0; i < docsToDelete.length; i += CHUNK_SIZE) {
-            const chunk = docsToDelete.slice(i, i + CHUNK_SIZE);
-            const batch = writeBatch(db);
-            chunk.forEach(d => batch.delete(d.ref));
-            await batch.commit();
+      const totalDeletedCount = Number(clearRes.totalDeletedCount || 0);
+      const resetVer = Number(clearRes.resetVer) || (Math.floor(Date.now() / 1000) + 100);
 
-            const pct = 15 + Math.round(((i + chunk.length) / docsToDelete.length) * 70);
-            setProgressState(prev => ({
-              ...prev,
-              percent: Math.min(85, pct),
-              currentStep: `[${col}] 문서 일괄 삭제 중`,
-              currentCount: i + chunk.length,
-              totalCount: docsToDelete.length,
-              detail: `${col} 컬렉션 ${i + chunk.length} / ${docsToDelete.length}건 삭제 반영...`
-            }));
-          }
-        }
+      setProgressState(prev => ({
+        ...prev,
+        percent: 90,
+        currentStep: '로컬 번들 캐시 정리 중...',
+        detail: `삭제된 데이터 캐시를 초기화하고 있습니다...`
+      }));
 
-        try {
-          setProgressState(prev => ({
-            ...prev,
-            percent: 92,
-            currentStep: '번들 캐시 갱신 중...',
-            detail: `${col} 남은 데이터 번들 재동기화 중...`
-          }));
-
-          if (effectivePeriod) {
-            const deletedIds = new Set(docsToDelete.map(d => d.id));
-            const memList = Array.isArray(fullData?.[col]) ? fullData[col] : allDocs.map(d => ({ ...d.data(), id: d.id }));
-            const remainingDocs = memList.filter(it => {
-              const idStr = String(it.id || it._docId || '');
-              if (deletedIds.has(idStr)) return false;
-              const dateVal = it.date || it.orderDate || (it.start ? it.start.slice(0, 10) : '') || (it.createdAt ? it.createdAt.slice(0, 10) : '');
-              return !(dateVal && dateVal >= deleteStartDate && dateVal <= deleteEndDate);
-            });
-            await saveBundle(companyId, col, remainingDocs);
-          } else {
-            await saveBundle(companyId, col, []);
-          }
-        } catch (e) {
-          console.warn('Bundle update error during category delete:', e);
+      for (const col of collections) {
+        const colInfo = clearRes.perCollection?.[col];
+        localStorage.removeItem(`${col}_${companyId}`);
+        localStorage.removeItem(`bundle_${col}_${companyId}`);
+        localStorage.removeItem(`bundle_ver_${col}_${companyId}`);
+        localStorage.removeItem(`bundle_chunks_${col}_${companyId}`);
+        localStorage.removeItem(`bundle_chunk_hashes_${col}_${companyId}`);
+        await removeIdbBundle(companyId, col).catch(() => {});
+        if (!effectivePeriod || colInfo?.isReset === true) {
+          localStorage.setItem(`bundle_${col}_${companyId}`, JSON.stringify([]));
+          localStorage.setItem(`bundle_ver_${col}_${companyId}`, String(resetVer));
+          localStorage.setItem(`bundle_chunks_${col}_${companyId}`, '0');
+          localStorage.setItem(`bundle_reconciled_${col}_${companyId}`, 'true');
         }
       }
 

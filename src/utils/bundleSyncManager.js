@@ -1280,54 +1280,115 @@ export const listenBundleSyncState = (companyId, onBundleChange) => {
  * Completely clear all bundle documents, chunk documents, IndexedDB, and syncState from Firestore and localStorage
  * Zero-read fast batch execution (under 0.5s)
  */
-export const clearAllBundles = async (companyId, preservedStaffList = []) => {
+export const clearAllBundles = async (companyId, preservedStaffList = [], options = {}) => {
   if (!companyId || !db) return;
+  const strict = options?.strict === true;
   try {
-    await clearAllIdbBundles();
-
-    const allCols = Array.from(new Set([...BUNDLE_COLLECTIONS, 'quotations', 'categories', 'scheduleTypes', 'staffZones', 'staffJobTitles']));
-    const batch = writeBatch(db);
+    const allCols = Array.from(new Set([...BUNDLE_COLLECTIONS, 'quotations', 'operations']));
     const nowIso = new Date().toISOString();
-    const resetVer = Math.floor(Date.now() / 1000);
-    const syncStatePayload = { lastResetAt: nowIso };
+    const resetVer = Math.floor(Date.now() / 1000) + 100;
 
-    // 1. Delete chunk documents directly without downloading them via getDocs (fast 0-read delete)
-    const chunkableCols = ['salesInvoices', 'purchaseInvoices', 'products', 'partners', 'salesOrders', 'purchaseOrders', 'inventoryTransferHistory', 'actionLogs'];
-    chunkableCols.forEach(cName => {
-      for (let i = 0; i < 25; i++) {
-        batch.delete(doc(db, 'companies', companyId, 'bundles', `${cName}_chunk_${i}`));
+    // 1. Inspect existing master bundle documents via tenant-authorized batched refs (never forbidden collection-level getDocs on bundles)
+    const chunkRefsToDelete = [];
+    for (let i = 0; i < allCols.length; i += 12) {
+      const slice = allCols.slice(i, i + 12);
+      const refs = slice.map((colName) => doc(db, 'companies', companyId, 'bundles', colName));
+      try {
+        const snaps = await getDocsByRefs(refs);
+        slice.forEach((colName, idx) => {
+          const snap = snaps[idx];
+          const data = snap?.exists?.() ? snap.data() : null;
+          let count = data?.isChunked ? Number(data.chunkCount || 0) : 0;
+          if (!count && typeof localStorage !== 'undefined') {
+            count = Number(localStorage.getItem(`bundle_chunks_${colName}_${companyId}`) || 0);
+          }
+          for (let c = 0; c < count; c += 1) {
+            chunkRefsToDelete.push(doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${c}`));
+          }
+        });
+      } catch (e) {
+        if (strict) throw e;
+        console.warn('[BundleSync] Error reading bundle metadata for clearAllBundles:', e);
       }
+    }
+
+    // 2. Delete known chunk documents through tenantDelete (explicitly allows bundles/*_chunk_\d+)
+    if (chunkRefsToDelete.length > 0) {
+      await runWithConcurrency(chunkRefsToDelete, 6, async (ref) => {
+        try {
+          await deleteDoc(ref);
+        } catch (err) {
+          if (strict) throw err;
+          console.warn('[BundleSync] Chunk delete warning:', err);
+        }
+      });
+    }
+
+    // 3. Overwrite all master bundle documents via tenant-authorized writeDocsBatch (max 10 per call)
+    const masterWrites = allCols.map((colName) => {
+      const targetList = (colName === 'staffList' && Array.isArray(preservedStaffList)) ? preservedStaffList : [];
+      const isReset = targetList.length === 0;
+      return {
+        ref: doc(db, 'companies', companyId, 'bundles', colName),
+        data: {
+          list: targetList,
+          isChunked: false,
+          chunkCount: 0,
+          totalItems: targetList.length,
+          isReset,
+          version: resetVer,
+          updatedAt: nowIso
+        },
+        merge: false
+      };
     });
 
-    // 2. Overwrite all bundle documents with explicit empty reset bundles (prevents legacy fallback resurrection!)
-    allCols.forEach(colName => {
-      const bundleDocRef = doc(db, 'companies', companyId, 'bundles', colName);
-      const resetList = colName === 'staffList' ? preservedStaffList : [];
-      batch.set(bundleDocRef, {
-        list: resetList,
-        isChunked: false,
-        chunkCount: 0,
-        totalItems: resetList.length,
-        isReset: true,
-        version: resetVer,
-        updatedAt: nowIso
-      });
-      syncStatePayload[colName] = { version: resetVer, updatedAt: nowIso, isReset: true };
+    for (let i = 0; i < masterWrites.length; i += 10) {
+      try {
+        await writeDocsBatch(masterWrites.slice(i, i + 10));
+      } catch (err) {
+        if (strict) throw err;
+        console.warn('[BundleSync] Master bundle batch write warning:', err);
+      }
+    }
+
+    // 4. Update syncState metadata via tenant-authorized setDoc
+    const nextSyncState = {};
+    allCols.forEach((colName) => {
+      const targetList = (colName === 'staffList' && Array.isArray(preservedStaffList)) ? preservedStaffList : [];
+      nextSyncState[colName] = { version: resetVer, isReset: targetList.length === 0, updatedAt: nowIso };
+    });
+    const syncStateRef = doc(db, 'companies', companyId, 'metadata', 'syncState');
+    try {
+      await setDoc(syncStateRef, nextSyncState);
+    } catch (err) {
+      if (strict) throw err;
+      console.warn('[BundleSync] syncState update warning:', err);
+    }
+
+    // 5. Clear localStorage, chunk hash caches, and IndexedDB cache
+    allCols.forEach((colName) => {
+      clearSyncedChunkHashes(companyId, colName);
+      const targetList = (colName === 'staffList' && Array.isArray(preservedStaffList)) ? preservedStaffList : [];
       try {
         removeIdbBundle(companyId, colName);
-        localStorage.setItem(`bundle_${colName}_${companyId}`, JSON.stringify(resetList));
-        localStorage.setItem(`${colName}_${companyId}`, JSON.stringify(resetList));
+        localStorage.removeItem(`bundle_${colName}_${companyId}`);
+        localStorage.removeItem(`${colName}_${companyId}`);
+        localStorage.removeItem(`${colName}`);
+        localStorage.setItem(`bundle_chunks_${colName}_${companyId}`, '0');
+        localStorage.setItem(`bundle_${colName}_${companyId}`, JSON.stringify(targetList));
         localStorage.setItem(`bundle_ver_${colName}_${companyId}`, String(resetVer));
         localStorage.setItem(`bundle_reconciled_${colName}_${companyId}`, 'true');
       } catch (e) {}
     });
+    await clearAllIdbBundles().catch(() => {});
 
-    const syncStateRef = doc(db, 'companies', companyId, 'metadata', 'syncState');
-    batch.set(syncStateRef, syncStatePayload);
-    await batch.commit();
     console.log(`[BundleSync] 🧹 All bundles, chunks, IndexedDB, and syncState completely reset for ${companyId}`);
+    return { ok: true, resetVer };
   } catch (err) {
+    if (strict) throw err;
     console.warn('[BundleSync] Error clearing all bundles:', err);
+    return { ok: false, error: err };
   }
 };
 

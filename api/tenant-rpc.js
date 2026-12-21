@@ -41,6 +41,89 @@ const READABLE_SETTINGS = [
   'payablesConfig'
 ];
 
+const RESET_BUNDLE_COLLECTIONS = [
+  'products',
+  'partners',
+  'warehouses',
+  'categories',
+  'staffList',
+  'schedules',
+  'accounts',
+  'vehicles',
+  'vehicleLogs',
+  'specialPrices',
+  'purchaseInvoices',
+  'purchaseOrders',
+  'salesInvoices',
+  'salesOrders',
+  'quotations',
+  'expenses',
+  'inventoryAdjustments',
+  'inventoryTransferHistory',
+  'actionLogs'
+];
+
+const KNOWN_OPERATIONAL_SUBCOLLECTIONS = [
+  'bundles',
+  'metadata',
+  'settings',
+  'systemSettings',
+  'userSettings',
+  'products',
+  'partners',
+  'warehouses',
+  'categories',
+  'staffList',
+  'schedules',
+  'scheduleTypes',
+  'schedule_types',
+  'accounts',
+  'vehicles',
+  'vehicleLogs',
+  'specialPrices',
+  'purchaseInvoices',
+  'purchaseOrders',
+  'salesInvoices',
+  'salesOrders',
+  'quotations',
+  'expenses',
+  'inventoryAdjustments',
+  'inventoryTransferHistory',
+  'inventoryCounts',
+  'operations',
+  'actionLogs',
+  'deletedLogs',
+  'activityLogs',
+  'staffZones',
+  'staffJobTitles',
+  'deliveryNotes',
+  'stockLogs',
+  'partnerOrders',
+  'payments'
+];
+
+const PRESERVED_SUBCOLLECTIONS = new Set(['serverBackups', 'billing', 'compliance', 'userDashboardConfig']);
+const PRESERVED_SETTINGS_DOCS = new Set(['licenseData', 'backupSettings']);
+const ALLOWED_CLEAR_COLLECTIONS = new Set([
+  'partners',
+  'products',
+  'salesInvoices',
+  'purchaseInvoices',
+  'salesOrders',
+  'purchaseOrders',
+  'quotations',
+  'inventoryTransferHistory',
+  'inventoryAdjustments',
+  'expenses',
+  'actionLogs',
+  'schedules',
+  'warehouses',
+  'vehicles',
+  'vehicleLogs',
+  'accounts',
+  'specialPrices'
+]);
+
 const TENANT_ADMIN_SESSION_PERMS = {
   ALL: true,
   orders: true, loading: true, delivery: true, invoices: true, inventory: true, catalog: true, reports: true,
@@ -836,6 +919,384 @@ async function handleTenantDelete(adminDb, account, decoded, data) {
   return { ok: true };
 }
 
+function matchesDeletePeriod(item, startDate, endDate) {
+  const dateVal = String(
+    item?.date ||
+    item?.orderDate ||
+    (item?.start ? String(item.start).slice(0, 10) : '') ||
+    (item?.createdAt ? String(item.createdAt).slice(0, 10) : '')
+  ).slice(0, 10);
+  return Boolean(dateVal && dateVal >= startDate && dateVal <= endDate);
+}
+
+function splitItemsIntoUtf8Chunks(items, maxBytes = 600000) {
+  const chunks = [];
+  let current = [];
+  let currentBytes = 2;
+  for (const item of items) {
+    const itemBytes = Buffer.byteLength(JSON.stringify(item ?? null), 'utf8') + 1;
+    if (current.length > 0 && currentBytes + itemBytes > maxBytes) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 2;
+    }
+    current.push(item);
+    currentBytes += itemBytes;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+async function commitDeleteRefsInBatches(adminDb, refs, chunkSize = 400, concurrency = 5) {
+  if (!Array.isArray(refs) || refs.length === 0) return 0;
+  const batches = [];
+  for (let i = 0; i < refs.length; i += chunkSize) {
+    batches.push(refs.slice(i, i + chunkSize));
+  }
+  let deleted = 0;
+  for (let i = 0; i < batches.length; i += concurrency) {
+    const slice = batches.slice(i, i + concurrency);
+    await Promise.all(slice.map(async (group) => {
+      const batch = adminDb.batch();
+      for (const ref of group) batch.delete(ref);
+      await batch.commit();
+      deleted += group.length;
+    }));
+  }
+  return deleted;
+}
+
+async function runWithConcurrencyLimit(items, limit, worker) {
+  const arr = Array.from(items || []);
+  if (arr.length === 0) return [];
+  const results = new Array(arr.length);
+  let idx = 0;
+  const runners = Array.from({ length: Math.min(limit, arr.length) }, async () => {
+    while (idx < arr.length) {
+      const cur = idx++;
+      results[cur] = await worker(arr[cur], cur);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+export async function handleTenantResetCompanyData(adminDb, account, decoded, data) {
+  const ctx = await resolveTenantContext(adminDb, account, decoded, data);
+  if (!active(ctx.company)) {
+    throw new RpcError(403, 'permission-denied', '활성 상태의 회원사가 아닙니다.');
+  }
+  if (ctx.m?.role !== 'tenant_admin') {
+    throw new RpcError(403, 'permission-denied', '전체 데이터 초기화는 회사 관리자만 실행할 수 있습니다.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const resetVer = Math.floor(Date.now() / 1000) + 100;
+
+  const cleanAdmin = (data?.preservedAdmin && typeof data.preservedAdmin === 'object' && !Array.isArray(data.preservedAdmin))
+    ? publicBusiness(data.preservedAdmin)
+    : {};
+  const initialAdminId = String(
+    cleanAdmin.userId || ctx.company?.adminId || ctx.company?.userId || ctx.userId || ctx.email || ctx.cid
+  ).trim() || ctx.cid;
+  const adminDocKey = initialAdminId.replace(/\//g, '_');
+  const adminCompositeId = `${ctx.cid}_${adminDocKey}`;
+
+  const preservedAdminDoc = {
+    ...cleanAdmin,
+    id: cleanAdmin.id || 1,
+    userId: initialAdminId,
+    name: String(cleanAdmin.name || ctx.company?.ceo || ctx.actorName || ctx.company?.name || '대표관리자').trim(),
+    jobTitle: '대표',
+    role: 'admin',
+    isRepresentative: true,
+    isCompanyAdmin: true,
+    isMasterAdmin: true,
+    accountStatus: 'linked',
+    linkedUid: ctx.company?.ownerUid || account.uid,
+    email: String(cleanAdmin.email || ctx.company?.representativeEmail || ctx.company?.email || account.email || '').trim(),
+    companyId: ctx.cid,
+    permissions: { ALL: true },
+    allowAllEditDelete: true,
+    allowMasterEdit: true,
+    allowPastDateSlip: true,
+    allowSpecialPriceSave: true,
+    createdAt: cleanAdmin.createdAt || ctx.company?.createdAt || nowIso,
+    updatedAt: nowIso
+  };
+
+  const companyRef = adminDb.doc(`companies/${ctx.cid}`);
+  const subColSet = new Set(KNOWN_OPERATIONAL_SUBCOLLECTIONS);
+  if (typeof companyRef.listCollections === 'function') {
+    try {
+      const discovered = await companyRef.listCollections();
+      if (Array.isArray(discovered)) {
+        for (const c of discovered) {
+          if (c?.id) subColSet.add(String(c.id));
+        }
+      }
+    } catch (listErr) {
+      console.warn('[tenantResetCompanyData] listCollections warning:', listErr?.message || listErr);
+    }
+  }
+  const targetSubCols = Array.from(subColSet).filter((name) => !PRESERVED_SUBCOLLECTIONS.has(name));
+
+  const refsByPath = new Map();
+  await runWithConcurrencyLimit(targetSubCols, 8, async (colName) => {
+    const colRef = adminDb.collection(`companies/${ctx.cid}/${colName}`);
+    const queryRef = (colName !== 'settings' && typeof colRef.select === 'function') ? colRef.select() : colRef;
+    const snap = await queryRef.get();
+    if (!snap || snap.empty) return;
+    for (const d of snap.docs) {
+      if (colName === 'settings' && PRESERVED_SETTINGS_DOCS.has(d.id)) continue;
+      const refPath = d.ref?.path || `companies/${ctx.cid}/${colName}/${d.id}`;
+      refsByPath.set(refPath, d.ref);
+    }
+  });
+
+  const deletedDocsCount = await commitDeleteRefsInBatches(adminDb, Array.from(refsByPath.values()), 400, 5);
+
+  const resetBatch = adminDb.batch();
+  const nextSyncState = {};
+  const allResetBundles = [...RESET_BUNDLE_COLLECTIONS, 'operations'];
+  for (const colName of allResetBundles) {
+    const isStaff = colName === 'staffList';
+    const targetList = isStaff ? [preservedAdminDoc] : [];
+    const isReset = !isStaff;
+    resetBatch.set(adminDb.doc(`companies/${ctx.cid}/bundles/${colName}`), {
+      list: targetList,
+      isChunked: false,
+      chunkCount: 0,
+      totalItems: targetList.length,
+      isReset,
+      version: resetVer,
+      updatedAt: nowIso
+    });
+    nextSyncState[colName] = { version: resetVer, isReset, updatedAt: nowIso };
+  }
+  resetBatch.set(adminDb.doc(`companies/${ctx.cid}/metadata/syncState`), nextSyncState);
+  resetBatch.set(adminDb.doc(`companies/${ctx.cid}/staffList/${adminCompositeId}`), preservedAdminDoc);
+  resetBatch.set(adminDb.doc(`companies/${ctx.cid}/settings/inventory`), { value: {}, companyId: ctx.cid, updatedAt: nowIso });
+  resetBatch.set(adminDb.doc(`companies/${ctx.cid}/settings/physicalInventory`), { value: {}, companyId: ctx.cid, updatedAt: nowIso });
+  await resetBatch.commit();
+
+  return {
+    ok: true,
+    companyId: ctx.cid,
+    deletedDocsCount,
+    resetVer,
+    preservedAdmin: preservedAdminDoc
+  };
+}
+
+export async function handleTenantClearCollections(adminDb, account, decoded, data) {
+  const ctx = await resolveTenantContext(adminDb, account, decoded, data);
+  if (!active(ctx.company)) {
+    throw new RpcError(403, 'permission-denied', '활성 상태의 회원사가 아닙니다.');
+  }
+  if (ctx.m?.role !== 'tenant_admin') {
+    throw new RpcError(403, 'permission-denied', '데이터 개별 삭제는 회사 관리자만 실행할 수 있습니다.');
+  }
+
+  const rawCols = Array.isArray(data?.collections) ? data.collections.map((c) => String(c || '').trim()).filter(Boolean) : [];
+  const collections = Array.from(new Set(rawCols));
+  if (collections.length === 0) {
+    throw new RpcError(400, 'invalid-argument', '삭제할 컬렉션 목록이 필요합니다.');
+  }
+  if (collections.length > 10) {
+    throw new RpcError(400, 'invalid-argument', '한 번에 최대 10개 컬렉션까지 삭제할 수 있습니다.');
+  }
+  for (const col of collections) {
+    if (!ALLOWED_CLEAR_COLLECTIONS.has(col) || !canWriteCollection(ctx.m, col)) {
+      throw new RpcError(403, 'permission-denied', `허용되지 않은 삭제 대상 컬렉션입니다: ${col}`);
+    }
+  }
+
+  const startDate = data?.startDate ? String(data.startDate).trim() : '';
+  const endDate = data?.endDate ? String(data.endDate).trim() : '';
+  const isPeriod = Boolean(
+    startDate &&
+    endDate &&
+    /^\d{4}-\d{2}-\d{2}$/.test(startDate) &&
+    /^\d{4}-\d{2}-\d{2}$/.test(endDate)
+  );
+
+  const bundlesSnap = await adminDb.collection(`companies/${ctx.cid}/bundles`).get();
+  const bundleDocsMap = new Map();
+  if (bundlesSnap && !bundlesSnap.empty) {
+    for (const d of bundlesSnap.docs) {
+      bundleDocsMap.set(d.id, d);
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const resetVer = Math.floor(Date.now() / 1000) + 100;
+  let totalDeletedCount = 0;
+  const perCollection = {};
+  const syncStatePatch = {};
+
+  for (const col of collections) {
+    const masterDoc = bundleDocsMap.get(col);
+    const masterData = masterDoc?.data?.() || null;
+
+    const chunkPrefix = `${col}_chunk_`;
+    const chunkEntries = [];
+    for (const [docId, docSnap] of bundleDocsMap.entries()) {
+      if (docId.startsWith(chunkPrefix) && /^\d+$/.test(docId.slice(chunkPrefix.length))) {
+        chunkEntries.push({
+          idx: Number(docId.slice(chunkPrefix.length)),
+          docId,
+          snap: docSnap
+        });
+      }
+    }
+    chunkEntries.sort((a, b) => a.idx - b.idx);
+
+    let bundleItems = [];
+    if (masterData) {
+      if (masterData.isChunked && Number(masterData.chunkCount || 0) > 0) {
+        const expectedCount = Number(masterData.chunkCount || 0);
+        for (let i = 0; i < expectedCount; i += 1) {
+          const chunkSnap = bundleDocsMap.get(`${col}_chunk_${i}`);
+          const chunkList = chunkSnap?.data?.()?.list;
+          if (Array.isArray(chunkList)) {
+            for (const item of chunkList) bundleItems.push(item);
+          }
+        }
+      } else if (Array.isArray(masterData.list)) {
+        bundleItems = masterData.list;
+      } else if (Array.isArray(masterData.items)) {
+        bundleItems = masterData.items;
+      }
+    }
+
+    const legacySnap = await adminDb.collection(`companies/${ctx.cid}/${col}`).get();
+    const legacyDocs = (legacySnap && !legacySnap.empty) ? legacySnap.docs : [];
+    const colIsPeriod = isPeriod && col !== 'partners' && col !== 'products';
+    const oldChunkRefs = chunkEntries.map((e) => e.snap.ref);
+
+    if (!colIsPeriod) {
+      const legacyRefs = legacyDocs.map((d) => d.ref);
+      const deletedCount = Math.max(bundleItems.length, legacyDocs.length);
+      totalDeletedCount += deletedCount;
+      perCollection[col] = { deletedCount, remainingCount: 0, isReset: true };
+
+      await commitDeleteRefsInBatches(adminDb, [...legacyRefs, ...oldChunkRefs], 400, 5);
+      await adminDb.doc(`companies/${ctx.cid}/bundles/${col}`).set({
+        list: [],
+        isChunked: false,
+        chunkCount: 0,
+        totalItems: 0,
+        isReset: true,
+        version: resetVer,
+        updatedAt: nowIso
+      });
+      syncStatePatch[col] = { version: resetVer, isReset: true, updatedAt: nowIso };
+    } else {
+      const seenKeys = new Set();
+      const combinedItems = [];
+      for (const item of bundleItems) {
+        if (!item || typeof item !== 'object') continue;
+        const key = String(item._docId || item.id || '');
+        if (key) seenKeys.add(key);
+        combinedItems.push(item);
+      }
+      for (const d of legacyDocs) {
+        const raw = d.data() || {};
+        const key = String(d.id || raw.id || '');
+        const altKey = raw.id !== undefined && raw.id !== null ? String(raw.id) : '';
+        if (!seenKeys.has(key) && (!altKey || !seenKeys.has(altKey))) {
+          combinedItems.push({ ...raw, id: raw.id !== undefined && raw.id !== null ? raw.id : d.id, _docId: d.id });
+          if (key) seenKeys.add(key);
+          if (altKey) seenKeys.add(altKey);
+        }
+      }
+
+      const removedItems = [];
+      const remainingItems = [];
+      for (const item of combinedItems) {
+        if (matchesDeletePeriod(item, startDate, endDate)) {
+          removedItems.push(item);
+        } else {
+          remainingItems.push(item);
+        }
+      }
+
+      const matchingLegacyRefs = legacyDocs
+        .filter((d) => matchesDeletePeriod(d.data() || {}, startDate, endDate))
+        .map((d) => d.ref);
+
+      const deletedCount = Math.max(removedItems.length, matchingLegacyRefs.length);
+      totalDeletedCount += deletedCount;
+      perCollection[col] = { deletedCount, remainingCount: remainingItems.length, isReset: remainingItems.length === 0 };
+
+      await commitDeleteRefsInBatches(adminDb, [...matchingLegacyRefs, ...oldChunkRefs], 400, 5);
+
+      if (remainingItems.length === 0) {
+        await adminDb.doc(`companies/${ctx.cid}/bundles/${col}`).set({
+          list: [],
+          isChunked: false,
+          chunkCount: 0,
+          totalItems: 0,
+          isReset: true,
+          version: resetVer,
+          updatedAt: nowIso
+        });
+        syncStatePatch[col] = { version: resetVer, isReset: true, updatedAt: nowIso };
+      } else {
+        const chunks = splitItemsIntoUtf8Chunks(remainingItems, 600000);
+        if (chunks.length <= 1) {
+          await adminDb.doc(`companies/${ctx.cid}/bundles/${col}`).set({
+            list: remainingItems,
+            isChunked: false,
+            chunkCount: 0,
+            totalItems: remainingItems.length,
+            isReset: false,
+            version: resetVer,
+            updatedAt: nowIso
+          });
+        } else {
+          const writeBatchGroups = [];
+          for (let i = 0; i < chunks.length; i += 4) {
+            writeBatchGroups.push(chunks.slice(i, i + 4).map((list, offset) => ({ idx: i + offset, list })));
+          }
+          for (const group of writeBatchGroups) {
+            const batch = adminDb.batch();
+            for (const entry of group) {
+              batch.set(adminDb.doc(`companies/${ctx.cid}/bundles/${col}_chunk_${entry.idx}`), {
+                list: entry.list,
+                chunkIndex: entry.idx,
+                version: resetVer,
+                updatedAt: nowIso
+              });
+            }
+            await batch.commit();
+          }
+          await adminDb.doc(`companies/${ctx.cid}/bundles/${col}`).set({
+            list: [],
+            isChunked: true,
+            chunkCount: chunks.length,
+            totalItems: remainingItems.length,
+            isReset: false,
+            version: resetVer,
+            updatedAt: nowIso
+          });
+        }
+        syncStatePatch[col] = { version: resetVer, isReset: false, updatedAt: nowIso };
+      }
+    }
+  }
+
+  await adminDb.doc(`companies/${ctx.cid}/metadata/syncState`).set(syncStatePatch, { merge: true });
+
+  return {
+    ok: true,
+    totalDeletedCount,
+    resetVer,
+    perCollection
+  };
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -901,6 +1362,10 @@ export default async function handler(req, res) {
       result = await handleTenantWriteBatch(adminDb, account, decoded, data);
     } else if (name === 'tenantDelete') {
       result = await handleTenantDelete(adminDb, account, decoded, data);
+    } else if (name === 'tenantResetCompanyData') {
+      result = await handleTenantResetCompanyData(adminDb, account, decoded, data);
+    } else if (name === 'tenantClearCollections') {
+      result = await handleTenantClearCollections(adminDb, account, decoded, data);
     } else if (name === 'authSession') {
       result = await handleAuthSession(adminDb, account, decoded, data);
     } else if (name === 'getMyWorkspaces') {

@@ -631,7 +631,7 @@ const SERVER_AUTHORITATIVE_CALLS = new Set([
   'tenantDelete'
 ]);
 const REVOCATION_CHECK_CALLS = new Set(['authSession', 'tenantRead', 'tenantWrite', 'tenantDelete']);
-const NON_REVOCATION_DENIAL_PATTERN = /기존 계정 식별자|해당 번들|회사 상태·권한·구독|설정 변경 권한|허용되지 않은|허용되지 않습니다|서버 연결 경로|재고 설정 권한|회계 설정 권한|본인의 대시보드|회사 관리자 권한이 필요합니다|해당 목록|동기화 항목|동기화 권한/;
+const NON_REVOCATION_DENIAL_PATTERN = /기존 계정 식별자|해당 번들|회사 상태·권한·구독|설정 변경 권한|허용되지 않은|허용되지 않습니다|서버 연결 경로|재고 설정 권한|회계 설정 권한|본인의 대시보드|회사 관리자 권한이 필요합니다|회사 관리자만 실행할 수 있습니다|활성 상태의 회원사가 아닙니다|해당 목록|동기화 항목|동기화 권한/;
 
 export function isCompanyAccessRevocationError(name, code = '', msg = '') {
   if (!REVOCATION_CHECK_CALLS.has(name)) return false;
@@ -662,6 +662,8 @@ const VERCEL_TENANT_RPC_CALLS = new Set([
   'tenantWrite',
   'tenantWriteBatch',
   'tenantDelete',
+  'tenantResetCompanyData',
+  'tenantClearCollections',
   'authSession',
   'getMyWorkspaces',
   'registerNewTenantDirect',
@@ -862,6 +864,162 @@ export async function callAuth(name, data) {
       await callAuth('tenantWrite', { companyId: data?.companyId, ...w });
     }
     return { ok: true, count: writes.length };
+  }
+
+  // Fallback for tenantResetCompanyData when /api/tenant-rpc is unavailable (e.g. emulator/dev)
+  if (name === 'tenantResetCompanyData') {
+    const cid = String(data?.companyId || '').trim();
+    if (!cid) throw new Error('회사 식별자(companyId)가 필요합니다.');
+    const nowIso = new Date().toISOString();
+    const resetVer = Math.floor(Date.now() / 1000) + 100;
+    const rawAdmin = (data?.preservedAdmin && typeof data.preservedAdmin === 'object') ? data.preservedAdmin : {};
+    const initialAdminId = String(rawAdmin.userId || cid).trim() || cid;
+    const adminCompositeId = `${cid}_${initialAdminId.replace(/\//g, '_')}`;
+    const preservedAdmin = {
+      ...rawAdmin,
+      id: rawAdmin.id || 1,
+      userId: initialAdminId,
+      name: String(rawAdmin.name || '대표관리자').trim(),
+      jobTitle: '대표',
+      role: 'admin',
+      isRepresentative: true,
+      isCompanyAdmin: true,
+      isMasterAdmin: true,
+      companyId: cid,
+      permissions: { ALL: true },
+      updatedAt: nowIso
+    };
+    const subCols = [
+      'bundles', 'metadata', 'settings', 'systemSettings', 'userSettings',
+      'products', 'partners', 'warehouses', 'categories', 'staffList',
+      'schedules', 'scheduleTypes', 'schedule_types', 'accounts', 'vehicles',
+      'vehicleLogs', 'specialPrices', 'purchaseInvoices', 'purchaseOrders',
+      'salesInvoices', 'salesOrders', 'quotations', 'expenses',
+      'inventoryAdjustments', 'inventoryTransferHistory', 'inventoryCounts',
+      'operations', 'actionLogs', 'deletedLogs', 'activityLogs',
+      'staffZones', 'staffJobTitles', 'deliveryNotes', 'stockLogs',
+      'partnerOrders', 'payments'
+    ];
+    const preservedSettings = new Set(['licenseData', 'backupSettings']);
+    let deletedDocsCount = 0;
+    if (db && typeof db === 'object') {
+      const refsToDelete = [];
+      for (const colName of subCols) {
+        try {
+          const snap = await getDocs(collection(db, 'companies', cid, colName));
+          snap.docs.forEach((d) => {
+            if (colName === 'settings' && preservedSettings.has(d.id)) return;
+            refsToDelete.push(d.ref);
+          });
+        } catch {}
+      }
+      for (let i = 0; i < refsToDelete.length; i += 400) {
+        const batch = writeBatch(db);
+        refsToDelete.slice(i, i + 400).forEach((r) => batch.delete(r));
+        await batch.commit();
+        deletedDocsCount += Math.min(400, refsToDelete.length - i);
+      }
+      const bundleCols = [
+        'products', 'partners', 'warehouses', 'categories', 'staffList',
+        'schedules', 'accounts', 'vehicles', 'vehicleLogs', 'specialPrices',
+        'purchaseInvoices', 'purchaseOrders', 'salesInvoices', 'salesOrders',
+        'quotations', 'expenses', 'inventoryAdjustments', 'inventoryTransferHistory',
+        'actionLogs', 'operations'
+      ];
+      const resetBatch = writeBatch(db);
+      const nextSyncState = {};
+      for (const colName of bundleCols) {
+        const isStaff = colName === 'staffList';
+        const targetList = isStaff ? [preservedAdmin] : [];
+        resetBatch.set(doc(db, 'companies', cid, 'bundles', colName), {
+          list: targetList,
+          isChunked: false,
+          chunkCount: 0,
+          totalItems: targetList.length,
+          isReset: !isStaff,
+          version: resetVer,
+          updatedAt: nowIso
+        });
+        nextSyncState[colName] = { version: resetVer, isReset: !isStaff, updatedAt: nowIso };
+      }
+      resetBatch.set(doc(db, 'companies', cid, 'metadata', 'syncState'), nextSyncState);
+      resetBatch.set(doc(db, 'companies', cid, 'staffList', adminCompositeId), preservedAdmin);
+      resetBatch.set(doc(db, 'companies', cid, 'settings', 'inventory'), { value: {}, companyId: cid, updatedAt: nowIso });
+      resetBatch.set(doc(db, 'companies', cid, 'settings', 'physicalInventory'), { value: {}, companyId: cid, updatedAt: nowIso });
+      await resetBatch.commit();
+    }
+    return { ok: true, companyId: cid, deletedDocsCount, resetVer, preservedAdmin };
+  }
+
+  // Fallback for tenantClearCollections when /api/tenant-rpc is unavailable (e.g. emulator/dev)
+  if (name === 'tenantClearCollections') {
+    const cid = String(data?.companyId || '').trim();
+    const collections = Array.isArray(data?.collections) ? Array.from(new Set(data.collections.filter(Boolean))) : [];
+    const startDate = data?.startDate ? String(data.startDate).trim() : '';
+    const endDate = data?.endDate ? String(data.endDate).trim() : '';
+    const isPeriod = Boolean(startDate && endDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate));
+    const matchesPeriod = (it) => {
+      const dateVal = String(it?.date || it?.orderDate || (it?.start ? String(it.start).slice(0, 10) : '') || (it?.createdAt ? String(it.createdAt).slice(0, 10) : '')).slice(0, 10);
+      return Boolean(dateVal && dateVal >= startDate && dateVal <= endDate);
+    };
+    const nowIso = new Date().toISOString();
+    const resetVer = Math.floor(Date.now() / 1000) + 100;
+    let totalDeletedCount = 0;
+    const perCollection = {};
+    if (db && typeof db === 'object') {
+      const syncStatePatch = {};
+      const bundlesSnap = await getDocs(collection(db, 'companies', cid, 'bundles')).catch(() => ({ docs: [] }));
+      for (const col of collections) {
+        const legacySnap = await getDocs(collection(db, 'companies', cid, col)).catch(() => ({ docs: [] }));
+        const colIsPeriod = isPeriod && col !== 'partners' && col !== 'products';
+        const chunkDocs = (bundlesSnap.docs || []).filter((d) => d.id.startsWith(`${col}_chunk_`));
+        const masterSnap = (bundlesSnap.docs || []).find((d) => d.id === col);
+        const masterData = masterSnap?.data?.() || {};
+        let bundleItems = Array.isArray(masterData.list) ? masterData.list : [];
+        if (masterData.isChunked && chunkDocs.length > 0) {
+          bundleItems = chunkDocs
+            .sort((a, b) => Number(a.id.split('_chunk_')[1] || 0) - Number(b.id.split('_chunk_')[1] || 0))
+            .flatMap((d) => Array.isArray(d.data()?.list) ? d.data().list : []);
+        }
+        if (!colIsPeriod) {
+          const refs = [...(legacySnap.docs || []).map((d) => d.ref), ...chunkDocs.map((d) => d.ref)];
+          for (let i = 0; i < refs.length; i += 400) {
+            const batch = writeBatch(db);
+            refs.slice(i, i + 400).forEach((r) => batch.delete(r));
+            await batch.commit();
+          }
+          const deletedCount = Math.max(bundleItems.length, (legacySnap.docs || []).length);
+          totalDeletedCount += deletedCount;
+          perCollection[col] = { deletedCount, remainingCount: 0, isReset: true };
+          await setDoc(doc(db, 'companies', cid, 'bundles', col), {
+            list: [], isChunked: false, chunkCount: 0, totalItems: 0, isReset: true, version: resetVer, updatedAt: nowIso
+          });
+          syncStatePatch[col] = { version: resetVer, isReset: true, updatedAt: nowIso };
+        } else {
+          const remaining = bundleItems.filter((it) => !matchesPeriod(it));
+          const removedCount = bundleItems.length - remaining.length;
+          const matchingLegacy = (legacySnap.docs || []).filter((d) => matchesPeriod(d.data() || {}));
+          const refs = [...matchingLegacy.map((d) => d.ref), ...chunkDocs.map((d) => d.ref)];
+          for (let i = 0; i < refs.length; i += 400) {
+            const batch = writeBatch(db);
+            refs.slice(i, i + 400).forEach((r) => batch.delete(r));
+            await batch.commit();
+          }
+          const deletedCount = Math.max(removedCount, matchingLegacy.length);
+          totalDeletedCount += deletedCount;
+          const isReset = remaining.length === 0;
+          perCollection[col] = { deletedCount, remainingCount: remaining.length, isReset };
+          await setDoc(doc(db, 'companies', cid, 'bundles', col), {
+            list: remaining, isChunked: false, chunkCount: 0, totalItems: remaining.length, isReset, version: resetVer, updatedAt: nowIso
+          });
+          syncStatePatch[col] = { version: resetVer, isReset, updatedAt: nowIso };
+        }
+      }
+      if (Object.keys(syncStatePatch).length > 0) {
+        await setDoc(doc(db, 'companies', cid, 'metadata', 'syncState'), syncStatePatch, { merge: true });
+      }
+    }
+    return { ok: true, totalDeletedCount, resetVer, perCollection };
   }
 
   const currentUser = (typeof window !== 'undefined' && window.__mockFirebaseUser) || auth.currentUser;

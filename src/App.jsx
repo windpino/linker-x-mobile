@@ -7900,18 +7900,16 @@ function App({ authSession }) {
               if (purchaseBundleSyncTimerRef.current) clearTimeout(purchaseBundleSyncTimerRef.current);
 
               // 보존할 최초 가입 관리자 ID 확정
-              const adminUserId = initialAdminId || uid;
-              const adminUserIdLower = String(adminUserId || '').toLowerCase();
-              const adminCompositeId = `${companyId}_${adminUserId}`;
+              const adminUserId = String(initialAdminId || uid || companyId).trim();
               const preservedAdmin = {
                 id: currentUser?.id || 1,
                 userId: adminUserId,
-
                 name: compData?.ceo || compData?.name || currentUser?.name || '대표관리자',
                 jobTitle: '대표',
                 role: 'admin',
                 warehouse: '',
                 zone: '',
+                email: currentUser?.email || compData?.email || '',
                 companyId: companyId,
                 permissions: {
                   ALL: true,
@@ -7927,175 +7925,40 @@ function App({ authSession }) {
                 createdAt: compData?.createdAt || new Date().toISOString()
               };
 
-              // 3. [최우선 1단계] 로컬 스토리지/IndexedDB 먼저 비운 뒤 파이어베이스 번들 캐시 + 설정 문서를 즉시 초기화 (데이터 부활 원천 차단)
+              // 3. 서버 관리자 권한(Admin SDK) 기반 전체 데이터 영구 삭제 실행 (실패 시 로컬 캐시를 지우지 않고 오류 반환)
               if (onProgress) {
                 onProgress({
                   percent: 25,
-                  currentStep: '파이어베이스 번들 및 로컬 캐시 즉시 초기화 중...',
+                  currentStep: '파이어베이스 서버 데이터 영구 삭제 요청 중...',
                   currentCount: 0,
                   totalCount: 0,
-                  detail: '모든 컬렉션 번들(청크 포함), 재고 및 로컬 캐시를 빈 상태로 덮어쓰는 중...'
+                  detail: '서버에서 모든 컬렉션, 번들, 청크 및 재고 문서를 영구 삭제하고 있습니다...'
                 });
               }
 
-              const license = localStorage.getItem(`licenseData_${companyId}`);
-              localStorage.clear();
-              try { sessionStorage.clear(); } catch (e) {}
-              if (license) localStorage.setItem(`licenseData_${companyId}`, license);
-              localStorage.setItem('system_cleaned_ver', '20260509_v3');
-              localStorage.setItem('currentUser', JSON.stringify(preservedAdmin));
+              const resetRes = await callAuth('tenantResetCompanyData', {
+                companyId,
+                preservedAdmin
+              });
+              if (!resetRes || resetRes.ok !== true) {
+                throw new Error('서버 전체 삭제 응답이 올바르지 않습니다.');
+              }
 
-              // 번들 초기화 + 설정 초기화 + 대표관리자 계정 보존을 병렬로 초고속 실행
-              const resetSettingsTask = (async () => {
-                try {
-                  const settingsBatch = writeBatch(db);
-                  const settingsDocsToDelete = ['systemSettings', 'favoriteMenus', 'dashboardConfig', 'cashBookData', 'recentActivity', 'staffZones', 'staffJobTitles'];
-                  settingsDocsToDelete.forEach(docName => {
-                    settingsBatch.delete(doc(db, 'companies', companyId, 'settings', docName));
-                    settingsBatch.delete(doc(db, 'companies', companyId, 'systemSettings', docName));
-                  });
-                  settingsBatch.set(doc(db, 'companies', companyId, 'settings', 'inventory'), { value: {}, companyId });
-                  settingsBatch.set(doc(db, 'companies', companyId, 'systemSettings', 'inventory'), { value: {}, companyId });
-                  settingsBatch.set(doc(db, 'companies', companyId, 'settings', 'physicalInventory'), { value: {}, companyId });
-                  settingsBatch.set(doc(db, 'companies', companyId, 'systemSettings', 'physicalInventory'), { value: {}, companyId });
-                  settingsBatch.set(doc(db, 'companies', companyId, 'staffList', adminCompositeId), preservedAdmin);
-                  await settingsBatch.commit();
-                } catch (e) {
-                  console.warn("[Delete All] Settings batch error:", e);
-                }
-              })();
+              const finalAdmin = resetRes.preservedAdmin || preservedAdmin;
+              const finalVer = Number(resetRes.resetVer) || (Math.floor(Date.now() / 1000) + 100);
+              const deletedDocsCount = Number(resetRes.deletedDocsCount || 0);
 
-              await Promise.all([
-                clearAllBundles(companyId, [preservedAdmin]).catch(err => console.warn("[Delete All] Clear bundles error:", err)),
-                resetSettingsTask
-              ]);
-
-              // 4. [2단계] 레거시 개별 서브컬렉션 문서 고속 병렬 정리 (메모리 수집 + 병렬 스캔)
               if (onProgress) {
                 onProgress({
-                  percent: 55,
-                  currentStep: '하위 컬렉션 잔여 문서 고속 정리 중...',
-                  currentCount: 0,
-                  totalCount: 0,
-                  detail: '레거시 개별 문서 스캔 및 일괄 삭제 진행 중...'
+                  percent: 85,
+                  currentStep: '로컬 캐시 및 화면 상태 초기화 중...',
+                  currentCount: deletedDocsCount,
+                  totalCount: deletedDocsCount,
+                  detail: `서버 문서 ${deletedDocsCount.toLocaleString()}건 삭제 완료. 로컬 캐시를 정리합니다...`
                 });
               }
 
-              const docRefsMap = new Map();
-              const addDocRef = (colName, docId) => {
-                if (docId && typeof docId === 'string' && docId.trim() && docId !== 'undefined' && docId !== 'null') {
-                  const ref = doc(db, 'companies', companyId, colName, docId.trim());
-                  docRefsMap.set(ref.path, ref);
-                }
-              };
-
-              const collectPossibleIds = (colName, list) => {
-                if (!Array.isArray(list)) return;
-                list.forEach(it => {
-                  if (!it) return;
-                  if (it.id !== undefined && it.id !== null) addDocRef(colName, String(it.id));
-                  if (it._docId) addDocRef(colName, String(it._docId));
-                  if (it.name && ['scheduleTypes', 'categories', 'staffZones', 'staffJobTitles', 'warehouses'].includes(colName)) {
-                    addDocRef(colName, String(it.name));
-                  }
-                  if (colName === 'partners') {
-                    if (it.loginId) addDocRef('partners', `${companyId}_${it.loginId}`);
-                    if (it.email) addDocRef('partners', `${companyId}_${it.email}`);
-                    if (it.name) addDocRef('partners', `${companyId}_${it.name}`);
-                  }
-                  if (colName === 'warehouses' && it.vehicleId) {
-                    addDocRef('warehouses', `wh_veh_${it.vehicleId}`);
-                  }
-                });
-              };
-
-              collectPossibleIds('schedules', schedules);
-              collectPossibleIds('scheduleTypes', scheduleTypes);
-              collectPossibleIds('products', products);
-              collectPossibleIds('categories', categories);
-              collectPossibleIds('partners', partners);
-              collectPossibleIds('accounts', accounts);
-              collectPossibleIds('purchaseInvoices', purchaseInvoices);
-              collectPossibleIds('purchaseOrders', purchaseOrders);
-              collectPossibleIds('salesInvoices', salesInvoices);
-              collectPossibleIds('salesOrders', salesOrders);
-              collectPossibleIds('quotations', quotations);
-              collectPossibleIds('warehouses', warehouses);
-              collectPossibleIds('inventoryTransferHistory', inventoryTransferHistory);
-              collectPossibleIds('inventoryAdjustments', inventoryAdjustments);
-              collectPossibleIds('expenses', expenses);
-              collectPossibleIds('specialPrices', specialPrices);
-              collectPossibleIds('staffZones', staffZones);
-              collectPossibleIds('staffJobTitles', staffJobTitles);
-              collectPossibleIds('actionLogs', actionLogs);
-
-              if (Array.isArray(staffList)) {
-                staffList.forEach(s => {
-                  if (!s) return;
-                  const sUid = String(s.userId || '').toLowerCase();
-                  if (sUid !== adminUserIdLower) {
-                    if (s.userId) addDocRef('staffList', `${companyId}_${s.userId}`);
-                    if (s.id) addDocRef('staffList', String(s.id));
-                    if (s._docId) addDocRef('staffList', String(s._docId));
-                  }
-                });
-              }
-
-              const collectionsToScan = [
-                'schedules', 'scheduleTypes', 'products', 'categories',
-                'partners', 'accounts', 'purchaseInvoices', 'purchaseOrders',
-                'salesInvoices', 'salesOrders', 'quotations', 'warehouses',
-                'vehicles', 'vehicleLogs',
-                'inventoryTransferHistory', 'inventoryAdjustments', 'expenses', 'specialPrices',
-                'staffZones', 'staffJobTitles', 'actionLogs', 'deletedLogs', 'activityLogs', 'staffList', 'userSettings'
-              ];
-
-              await Promise.all(collectionsToScan.map(async (colName) => {
-                try {
-                  const snap = await Promise.race([
-                    getDocs(collection(db, 'companies', companyId, colName)),
-                    new Promise((_, reject) => setTimeout(() => reject(new Error('scan timeout')), 3500))
-                  ]);
-                  if (snap && snap.docs) {
-                    snap.docs.forEach(d => {
-                      if (colName === 'staffList') {
-                        const sData = d.data() || {};
-                        const sUid = String(sData.userId || '').toLowerCase();
-                        const expectedDocId = `${companyId}_${adminUserId}`.toLowerCase();
-                        if (sUid !== adminUserIdLower && String(d.id || '').toLowerCase() !== expectedDocId) {
-                          docRefsMap.set(d.ref.path, d.ref);
-                        }
-                      } else {
-                        docRefsMap.set(d.ref.path, d.ref);
-                      }
-                    });
-                  }
-                } catch (e) {
-                  // Ignore scan timeout
-                }
-              }));
-
-              const allRefs = Array.from(docRefsMap.values());
-              const totalDocs = allRefs.length;
-
-              if (totalDocs > 0) {
-                const chunkSize = 450;
-                const batchPromises = [];
-                for (let i = 0; i < allRefs.length; i += chunkSize) {
-                  const chunk = allRefs.slice(i, i + chunkSize);
-                  const batch = writeBatch(db);
-                  chunk.forEach(ref => batch.delete(ref));
-                  batchPromises.push(
-                    Promise.race([
-                      batch.commit(),
-                      new Promise((_, reject) => setTimeout(() => reject(new Error('batch timeout')), 5000))
-                    ]).catch(err => console.warn(`[Delete All] Batch chunk ${i} commit warning:`, err))
-                  );
-                }
-                await Promise.all(batchPromises);
-              }
-
-              // 5. 메모리 React 상태 및 로컬 버전 재확정
+              // 4. 메모리 React 상태 초기화
               setProducts([]);
               setCategories([]);
               setPartners([]);
@@ -8117,23 +7980,55 @@ function App({ authSession }) {
               setSpecialPrices([]);
               setStaffZones([]);
               setStaffJobTitles([]);
-              setStaffList([preservedAdmin]);
+              setStaffList([finalAdmin]);
 
-              const finalVer = Math.floor(Date.now() / 1000) + 100;
+              // 5. 서버 삭제 성공 후 로컬 스토리지 / IndexedDB 정리 (라이선스, 인증 소유자, 활성 회사, 대시보드 레이아웃, 현재 계정 보존)
+              const license = localStorage.getItem(`licenseData_${companyId}`);
+              const savedAuthCacheOwner = localStorage.getItem('authCacheOwner');
+              const savedActiveCompanyId = localStorage.getItem('activeCompanyId');
+              const savedDashboardLayout = loadLocalDashboardLayout(currentUser);
+              const mergedCurrentUser = {
+                ...(currentUser || {}),
+                ...finalAdmin,
+                companyId,
+                role: finalAdmin.role || currentUser?.role || 'admin',
+                authRole: currentUser?.authRole || 'tenant_admin',
+                permissions: currentUser?.permissions || finalAdmin.permissions || { ALL: true }
+              };
+
+              localStorage.clear();
+              try { sessionStorage.clear(); } catch (e) {}
+              await clearAllIdbBundles();
+
+              if (license) localStorage.setItem(`licenseData_${companyId}`, license);
+              if (savedAuthCacheOwner) localStorage.setItem('authCacheOwner', savedAuthCacheOwner);
+              if (savedActiveCompanyId) localStorage.setItem('activeCompanyId', savedActiveCompanyId);
+              if (savedDashboardLayout) saveLocalDashboardLayout(currentUser, savedDashboardLayout);
+              localStorage.setItem('system_cleaned_ver', '20260509_v3');
+              localStorage.setItem('currentUser', JSON.stringify(mergedCurrentUser));
+
               BUNDLE_COLLECTIONS.forEach(col => {
-                const resetData = col === 'staffList' ? [preservedAdmin] : [];
+                const resetData = col === 'staffList' ? [finalAdmin] : [];
                 localStorage.setItem(`bundle_${col}_${companyId}`, JSON.stringify(resetData));
+                localStorage.setItem(`${col}_${companyId}`, JSON.stringify(resetData));
                 localStorage.setItem(`bundle_ver_${col}_${companyId}`, String(finalVer));
+                localStorage.setItem(`bundle_chunks_${col}_${companyId}`, '0');
                 localStorage.setItem(`bundle_reconciled_${col}_${companyId}`, 'true');
               });
+              localStorage.setItem(`bundle_operations_${companyId}`, JSON.stringify([]));
+              localStorage.setItem(`bundle_ver_operations_${companyId}`, String(finalVer));
+              localStorage.setItem(`bundle_chunks_operations_${companyId}`, '0');
+              localStorage.setItem(`bundle_reconciled_operations_${companyId}`, 'true');
+              localStorage.setItem(`inventory_${companyId}`, JSON.stringify({}));
+              localStorage.setItem(`physicalInventory_${companyId}`, JSON.stringify({}));
 
               if (onProgress) {
                 onProgress({
                   percent: 100,
                   currentStep: '전체 데이터 영구 삭제 완료!',
-                  currentCount: totalDocs,
-                  totalCount: totalDocs,
-                  detail: '최초 가입 아이디를 제외한 모든 데이터가 완전히 초기화되었습니다. 재부팅합니다.',
+                  currentCount: deletedDocsCount,
+                  totalCount: deletedDocsCount,
+                  detail: `파이어베이스 서버 문서 ${deletedDocsCount.toLocaleString()}건 및 로컬 캐시가 완전히 초기화되었습니다. 재부팅합니다.`,
                   isComplete: true
                 });
               }
