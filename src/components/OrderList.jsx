@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { List, ShoppingCart, Users, Search, Trash2, Edit3, CheckCircle2, FileText, Calendar, Phone, Check, ArrowLeftRight } from 'lucide-react';
+import { List, ShoppingCart, Users, Search, Trash2, Edit3, CheckCircle2, FileText, Calendar, Phone, Check, ArrowLeftRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import WindowModal from './WindowModal';
 import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 import { addDays, DateNavButton, formatMonthDay } from '../utils/dateNavigationUtils';
@@ -167,6 +167,19 @@ const OrderList = ({
     if (typeof d === 'string') return d.split('T')[0];
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   });
+  const summaryDateInputRef = React.useRef(null);
+  const openSummaryDatePicker = () => {
+    const el = summaryDateInputRef.current;
+    if (!el) return;
+    if (typeof el.showPicker === 'function') {
+      try {
+        el.showPicker();
+        return;
+      } catch {}
+    }
+    el.focus();
+    el.click();
+  };
 
   React.useEffect(() => {
     if (selectedDate) {
@@ -1178,10 +1191,99 @@ const OrderList = ({
               border: isMobileView ? '1px solid #e2e8f0' : 'none',
               overflow: isMobileView ? 'hidden' : undefined
             }}>
-              <div style={{ fontSize: '0.9rem', fontWeight: 800, marginBottom: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '8px', flexShrink: 0 }}>
+                <div style={{ fontSize: '0.9rem', fontWeight: 800, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
                   <span style={{ color: isMobileView ? '#1e293b' : '#fff', whiteSpace: 'nowrap' }}>카테고리별 품목 합계</span>
-                  {activeCurrentWarehouse && (
+                  <div style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '2px',
+                    padding: '2px 4px',
+                    borderRadius: '7px',
+                    backgroundColor: isMobileView ? '#f1f5f9' : 'rgba(15, 23, 42, 0.42)',
+                    border: isMobileView ? '1px solid #cbd5e1' : '1px solid rgba(147, 197, 253, 0.28)',
+                    flexShrink: 0
+                  }}>
+                    <button
+                      type="button"
+                      onClick={() => setDateStr(prev => addDays(prev, -1))}
+                      aria-label="이전 날짜"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: '20px',
+                        height: '20px',
+                        padding: 0,
+                        border: 'none',
+                        borderRadius: '4px',
+                        backgroundColor: 'transparent',
+                        color: isMobileView ? '#475569' : '#cbd5e1',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <ChevronLeft size={14} />
+                    </button>
+                    <span
+                      onClick={openSummaryDatePicker}
+                      title="날짜 클릭 시 달력 열기"
+                      style={{
+                        position: 'relative',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '2px 4px',
+                        fontWeight: 700,
+                        fontSize: '0.72rem',
+                        color: isMobileView ? '#1e293b' : '#f8fafc',
+                        whiteSpace: 'nowrap',
+                        cursor: 'pointer',
+                        fontVariantNumeric: 'tabular-nums'
+                      }}
+                    >
+                      {dateStr}
+                      <input
+                        ref={summaryDateInputRef}
+                        type="date"
+                        value={dateStr}
+                        onChange={(e) => { if (e.target.value) setDateStr(e.target.value); }}
+                        aria-label="합계 기준 날짜 선택"
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          width: '100%',
+                          height: '100%',
+                          opacity: 0,
+                          cursor: 'pointer',
+                          border: 'none',
+                          padding: 0
+                        }}
+                      />
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setDateStr(prev => addDays(prev, 1))}
+                      aria-label="다음 날짜"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: '20px',
+                        height: '20px',
+                        padding: 0,
+                        border: 'none',
+                        borderRadius: '4px',
+                        backgroundColor: 'transparent',
+                        color: isMobileView ? '#475569' : '#cbd5e1',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                  {activeCurrentWarehouse ? (
                     <span style={{
                       fontSize: '0.68rem',
                       fontWeight: 700,
@@ -1193,11 +1295,9 @@ const OrderList = ({
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap'
                     }}>
-                      {activeCurrentWarehouse}
+                      창고: {activeCurrentWarehouse}
                     </span>
-                  )}
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                  ) : <span />}
                   {onOpenInventoryTransfer && (
                     <button
                       type="button"
@@ -1214,14 +1314,14 @@ const OrderList = ({
                         fontSize: '0.68rem',
                         fontWeight: 800,
                         cursor: 'pointer',
-                        whiteSpace: 'nowrap'
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0
                       }}
                       title="재고이동 메뉴 열기"
                     >
                       <ArrowLeftRight size={11} /> 재고이동
                     </button>
                   )}
-                  <span style={{ fontWeight: 600, fontSize: '0.72rem', color: isMobileView ? '#64748b' : 'rgba(255,255,255,0.8)', flexShrink: 0 }}>{dateStr}</span>
                 </div>
               </div>
               {hasTotals && (
