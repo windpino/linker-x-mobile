@@ -773,8 +773,13 @@ const OrderList = ({
     }
 
     const allItems = (order.items && Array.isArray(order.items) && order.items.length > 0) ? order.items : parseOrderItems(order.itemsText, order.outWarehouse || mainWH);
-    const checkedItems = allItems.filter((item, idx) => (`${order.id}-${idx}` in processedItems ? processedItems[`${order.id}-${idx}`] : item.loaded));
-    const unloadedItems = allItems.filter((item, idx) => !(`${order.id}-${idx}` in processedItems ? processedItems[`${order.id}-${idx}`] : item.loaded));
+    const checkedEntries = allItems.map((item, idx) => ({
+      item,
+      idx,
+      isChecked: `${order.id}-${idx}` in processedItems ? Boolean(processedItems[`${order.id}-${idx}`]) : Boolean(item.loaded)
+    }));
+    const checkedItems = checkedEntries.filter(entry => entry.isChecked).map(entry => entry.item);
+    const unloadedItems = checkedEntries.filter(entry => !entry.isChecked).map(entry => entry.item);
 
     const outWH = resolveOrderOutWarehouse({ order, warehouses });
     const inWH = resolveOrderTargetWarehouse({ order, currentUser, staffList, warehouses });
@@ -788,6 +793,9 @@ const OrderList = ({
     }
 
     const itemsToTransfer = hadLoadedItems ? checkedItems : allItems;
+    const checkedOrderItemIndices = hadLoadedItems
+      ? checkedEntries.filter(entry => entry.isChecked).map(entry => entry.idx)
+      : allItems.map((_, idx) => idx);
     const remainingForOrder = hadLoadedItems ? unloadedItems : [];
     const shouldSkipAutoTransfer = isOwnWhMode || hadLoadedItems;
 
@@ -831,6 +839,7 @@ const OrderList = ({
         skipAutoTransfer: shouldSkipAutoTransfer,
         autoTransferFrom: shouldSkipAutoTransfer ? null : outWH,
         items: invoiceItems,
+        checkedOrderItemIndices,
         remainingOrderItems: remainingForOrder
       });
       return;
@@ -860,6 +869,7 @@ const OrderList = ({
         payments: { cash: 0, account: 0, card: 0, bill: 0 },
         discount: 0,
         isFromOrder: true,
+        checkedOrderItemIndices,
         remainingOrderItems: remainingForOrder
       });
     }

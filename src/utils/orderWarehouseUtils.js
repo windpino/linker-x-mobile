@@ -333,3 +333,219 @@ export function computeOrderSummaryDiff(currentStock = 0, orderQty = 0) {
     status: diff < 0 ? 'shortage' : (diff > 0 ? 'surplus' : 'zero')
   };
 }
+
+
+export function formatOrderItemsText(items = [], { preferRaw = true } = {}) {
+  if (!Array.isArray(items) || items.length === 0) return '';
+  return items
+    .filter(Boolean)
+    .map(item => {
+      const name = String(item?.name || '').trim();
+      const qty = Number(item?.qty) || 0;
+      if (preferRaw && item?.raw) return String(item.raw).trim();
+      return name ? `${name}${qty}` : '';
+    })
+    .filter(Boolean)
+    .join(' ');
+}
+
+function calcOrderItemsTotal(items = []) {
+  if (!Array.isArray(items) || items.length === 0) return 0;
+  return items.reduce((sum, item) => {
+    if (!item) return sum;
+    if (item.total !== undefined && item.total !== null && !Number.isNaN(Number(item.total))) {
+      return sum + Number(item.total);
+    }
+    const qty = Number(item.qty) || 0;
+    const price = Number(item.price) || 0;
+    return sum + (qty * price);
+  }, 0);
+}
+
+export function applySalesInvoiceDeliveryToOrders({
+  salesOrders = [],
+  invoiceData = null,
+  savedInvoiceId = null,
+  nowIso = new Date().toISOString()
+} = {}) {
+  const list = Array.isArray(salesOrders) ? salesOrders : [];
+  const defaultResult = {
+    changed: false,
+    isPartialSplit: false,
+    nextOrders: list,
+    resolvedSalesOrderId: invoiceData?.salesOrderId ?? invoiceData?.orderId ?? null,
+    completedOrderId: null,
+    remainingOrderId: null
+  };
+
+  if (!invoiceData || !Array.isArray(salesOrders)) return defaultResult;
+
+  const isOrderDelivery = Boolean(
+    invoiceData.isFromOrder ||
+    Array.isArray(invoiceData.checkedOrderItemIndices) ||
+    Array.isArray(invoiceData.remainingOrderItems)
+  );
+  if (!isOrderDelivery) return defaultResult;
+
+  const isDepositOrEmpty = Boolean(
+    invoiceData.isDepositOnly ||
+    invoiceData.type === 'deposit' ||
+    !Array.isArray(invoiceData.items) ||
+    invoiceData.items.length === 0
+  );
+  if (isDepositOrEmpty) return defaultResult;
+
+  const sourceOrderId = invoiceData.salesOrderId ?? invoiceData.orderId;
+  if (sourceOrderId === undefined || sourceOrderId === null || sourceOrderId === '') {
+    return defaultResult;
+  }
+
+  const sourceIdx = list.findIndex(o => o && String(o.id) === String(sourceOrderId));
+  if (sourceIdx < 0) return defaultResult;
+
+  const sourceOrder = list[sourceIdx];
+  const sourceItems = Array.isArray(sourceOrder.items) ? sourceOrder.items : [];
+
+  let remainingItems = [];
+  let deliveredSourceItems = [];
+
+  if (
+    sourceItems.length > 0 &&
+    Array.isArray(invoiceData.checkedOrderItemIndices) &&
+    invoiceData.checkedOrderItemIndices.length > 0
+  ) {
+    const checkedIdxSet = new Set(
+      invoiceData.checkedOrderItemIndices
+        .map(v => Number(v))
+        .filter(n => Number.isInteger(n) && n >= 0 && n < sourceItems.length)
+    );
+    if (checkedIdxSet.size > 0) {
+      remainingItems = sourceItems.filter((_, idx) => !checkedIdxSet.has(idx));
+      deliveredSourceItems = sourceItems.filter((_, idx) => checkedIdxSet.has(idx));
+    } else if (Array.isArray(invoiceData.remainingOrderItems)) {
+      remainingItems = invoiceData.remainingOrderItems.filter(Boolean);
+      deliveredSourceItems = [];
+    } else {
+      remainingItems = [];
+      deliveredSourceItems = sourceItems;
+    }
+  } else if (Array.isArray(invoiceData.remainingOrderItems)) {
+    remainingItems = invoiceData.remainingOrderItems.filter(Boolean);
+    deliveredSourceItems = [];
+  } else {
+    remainingItems = [];
+    deliveredSourceItems = sourceItems;
+  }
+
+  const deliveredItems = invoiceData.items
+    .filter(Boolean)
+    .map((item, idx) => {
+      const matchedSource =
+        deliveredSourceItems[idx] && deliveredSourceItems[idx].name === item.name
+          ? deliveredSourceItems[idx]
+          : deliveredSourceItems.find(si => si && si.name === item.name) || null;
+      const qty = Number(item.qty) || 0;
+      const price = Number(item.price !== undefined ? item.price : (matchedSource?.price ?? 0)) || 0;
+      const total = Number(item.total !== undefined ? item.total : (qty * price)) || 0;
+      return {
+        ...item,
+        ...(matchedSource?.category !== undefined ? { category: matchedSource.category } : {}),
+        ...(matchedSource?.categoryLarge !== undefined ? { categoryLarge: matchedSource.categoryLarge } : {}),
+        ...(matchedSource?.categoryMedium !== undefined ? { categoryMedium: matchedSource.categoryMedium } : {}),
+        ...(matchedSource?.categorySmall !== undefined ? { categorySmall: matchedSource.categorySmall } : {}),
+        outWarehouse: item.outWarehouse ?? matchedSource?.outWarehouse ?? sourceOrder.outWarehouse,
+        inWarehouse: item.inWarehouse ?? matchedSource?.inWarehouse ?? invoiceData.warehouse ?? sourceOrder.inWarehouse,
+        qty,
+        price,
+        total,
+        loaded: true
+      };
+    });
+
+  // Full delivery: mark original order completed in place
+  if (remainingItems.length === 0) {
+    const completedItems = deliveredItems.length > 0
+      ? deliveredItems
+      : sourceItems.map(it => ({ ...it, loaded: true }));
+    const updatedOrder = {
+      ...sourceOrder,
+      items: completedItems,
+      itemsText: formatOrderItemsText(completedItems, { preferRaw: false }),
+      totalAmount: calcOrderItemsTotal(completedItems),
+      status: '완료',
+      isCompleted: true,
+      deliveryReverted: false,
+      salesInvoiceId: savedInvoiceId ?? sourceOrder.salesInvoiceId ?? null,
+      completedAt: nowIso,
+      updatedAt: nowIso
+    };
+    const nextOrders = list.map((o, idx) => (idx === sourceIdx ? updatedOrder : o));
+    return {
+      changed: true,
+      isPartialSplit: false,
+      nextOrders,
+      resolvedSalesOrderId: sourceOrder.id,
+      completedOrderId: sourceOrder.id,
+      remainingOrderId: null
+    };
+  }
+
+  // Partial delivery: keep unchecked items on sourceOrder ('대기') and move checked items to a new completed split order ('완료')
+  const existingIds = new Set(list.map(o => String(o?.id)));
+  let completedOrderId = (Number(savedInvoiceId) || Date.now()) + 1;
+  while (existingIds.has(String(completedOrderId))) {
+    completedOrderId += 1;
+  }
+
+  const pendingItems = remainingItems.map(item => ({
+    ...item,
+    loaded: false
+  }));
+
+  const updatedPendingOrder = {
+    ...sourceOrder,
+    items: pendingItems,
+    itemsText: formatOrderItemsText(pendingItems, { preferRaw: true }),
+    totalAmount: calcOrderItemsTotal(pendingItems),
+    status: '대기',
+    isCompleted: false,
+    deliveryReverted: false,
+    salesInvoiceId: null,
+    round: (Number(sourceOrder.round) || 1) + 1,
+    updatedAt: nowIso
+  };
+
+  const completedSplitOrder = {
+    ...sourceOrder,
+    id: completedOrderId,
+    parentOrderId: sourceOrder.id,
+    isPartialDeliverySplit: true,
+    round: Number(sourceOrder.round) || 1,
+    date: sourceOrder.date || invoiceData.date,
+    invoicedDate: invoiceData.date || sourceOrder.date,
+    items: deliveredItems,
+    itemsText: formatOrderItemsText(deliveredItems, { preferRaw: false }),
+    totalAmount: calcOrderItemsTotal(deliveredItems),
+    status: '완료',
+    isCompleted: true,
+    deliveryReverted: false,
+    salesInvoiceId: savedInvoiceId ?? null,
+    completedAt: nowIso,
+    createdAt: sourceOrder.createdAt || nowIso,
+    updatedAt: nowIso
+  };
+
+  const nextOrders = [
+    ...list.map((o, idx) => (idx === sourceIdx ? updatedPendingOrder : o)),
+    completedSplitOrder
+  ];
+
+  return {
+    changed: true,
+    isPartialSplit: true,
+    nextOrders,
+    resolvedSalesOrderId: completedOrderId,
+    completedOrderId,
+    remainingOrderId: sourceOrder.id
+  };
+}

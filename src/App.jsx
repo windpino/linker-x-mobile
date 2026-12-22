@@ -2,6 +2,7 @@ import { getDocs, getDoc, getDocsByRefs } from './auth/tenantFirestore';
 import { clearSessionScope, prepareSessionScope, canWriteBundle } from './auth/sessionScope';
 import { withoutSecrets } from './auth/sanitize';
 import { persistProductsCollection, persistCategoriesCollection } from './utils/productSaveUtils';
+import { applySalesInvoiceDeliveryToOrders } from './utils/orderWarehouseUtils';
 import { signOut } from 'firebase/auth';
 import { reauthenticate, callAuth } from './auth/client';
 import { FULL_TENANT_ADMIN_PERMISSIONS, isCompanyAdminIdentity, mergeSafeCurrentUserAfterStaffEdit, normalizeStaffWithRepresentative } from './utils/tenantAdminUtils';
@@ -3670,8 +3671,37 @@ function App({ authSession }) {
       }
       nextInv[targetWH] = whInv;
       
+      const isDepositOnly = !hasItems && Boolean(invData.isDepositOnly || invData.type === 'deposit');
+      const {
+        isFromOrder: _isFromOrder,
+        remainingOrderItems: _remainingOrderItems,
+        checkedOrderItemIndices: _checkedOrderItemIndices,
+        ...cleanInvData
+      } = invData;
+      const currentSalesOrdersSnapshot = Array.isArray(salesOrdersRef.current) ? salesOrdersRef.current : (salesOrders || []);
+      const orderDeliveryResult = (!isSilent && !isDepositOnly && hasItems)
+        ? applySalesInvoiceDeliveryToOrders({
+            salesOrders: currentSalesOrdersSnapshot,
+            invoiceData: invData,
+            savedInvoiceId: normalizedId,
+            nowIso: now.toISOString()
+          })
+        : {
+            changed: false,
+            isPartialSplit: false,
+            nextOrders: currentSalesOrdersSnapshot,
+            resolvedSalesOrderId: invData.salesOrderId ?? invData.orderId ?? null,
+            completedOrderId: null,
+            remainingOrderId: null
+          };
+
       const finalData = cleanForFirestore({ 
-        ...invData, 
+        ...cleanInvData, 
+        ...(orderDeliveryResult.changed ? {
+          salesOrderId: orderDeliveryResult.resolvedSalesOrderId,
+          orderId: orderDeliveryResult.resolvedSalesOrderId,
+          ...(orderDeliveryResult.isPartialSplit ? { parentSalesOrderId: invData.salesOrderId ?? invData.orderId } : {})
+        } : {}),
         warehouse: targetWH,
         id: normalizedId, 
         companyId, 
@@ -3685,21 +3715,40 @@ function App({ authSession }) {
         if (idx >= 0) { const next = [...currentSalesInvoices]; next[idx] = finalData; return next; }
         return [...currentSalesInvoices, finalData];
       })()));
+      const safeNextSalesOrders = orderDeliveryResult.changed
+        ? withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', orderDeliveryResult.nextOrders))
+        : null;
       const latestHistory = inventoryTransferHistoryRef.current || inventoryTransferHistory;
       const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...latestHistory.filter(h => !deletedHistoryIds.has(String(h.id)) && String(h.salesInvoiceId) !== String(id)), ...newHistoryEntries]));
 
-      // 1. 테넌트 서버 번들 + 재고 병렬 저장 (수주서와 완전 분리 관리)
-      await Promise.all([
+      // 1. 테넌트 서버 번들 + 재고 병렬 저장
+      if (safeNextSalesOrders) {
+        await ensureCompanyBundleScope(companyId, 'salesOrders');
+      }
+      const saveJobs = [
         saveBundle(companyId, 'salesInvoices', nextSalesInvoices),
         saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn),
         syncSettingDocSafe(companyId, 'inventory', { value: nextInv })
-      ]);
+      ];
+      if (safeNextSalesOrders) {
+        saveJobs.push(saveBundle(companyId, 'salesOrders', safeNextSalesOrders));
+      }
+      await Promise.all(saveJobs);
 
       salesInvoicesRef.current = nextSalesInvoices;
+      if (safeNextSalesOrders) {
+        salesOrdersRef.current = safeNextSalesOrders;
+        setSalesOrders(safeNextSalesOrders);
+        try {
+          localStorage.setItem(`salesOrders_${companyId}`, JSON.stringify(safeNextSalesOrders));
+          localStorage.setItem(`bundle_salesOrders_${companyId}`, JSON.stringify(safeNextSalesOrders));
+        } catch (e) {}
+      }
       inventoryRef.current = nextInv;
       inventoryTransferHistoryRef.current = nextTransfers;
 
       // 2. 화면 전환, 모달 닫기 및 UI 상태 반영
+      const wasFromOrder = salesInvoiceSource === 'orderList' || Boolean(invData.isFromOrder);
       const isSavedDepositSlip = Boolean(
         finalData.isDepositOnly ||
         invData.type === 'deposit' ||
@@ -3715,6 +3764,15 @@ function App({ authSession }) {
         setSalesInvoiceSource(null);
         setIsSalesInvoiceOpen(false);
         setEditingInvoice(null);
+        if (wasFromOrder) {
+          setOrderListStatusFilter('waiting');
+          setIsOrderListOpen(true);
+        }
+        if (orderDeliveryResult.isPartialSplit) {
+          showToast('선택 품목 매출전표가 발행되어 완료 처리되었고, 미체크 품목은 대기 목록에 유지되었습니다.', 'success');
+        } else if (orderDeliveryResult.changed) {
+          showToast('매출전표가 발행되어 납품 완료 처리되었습니다.', 'success');
+        }
       }
 
       setInventory(nextInv);
