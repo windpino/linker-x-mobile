@@ -7234,6 +7234,7 @@ function App({ authSession }) {
         salesOrders={salesOrders} 
         salesInvoices={salesInvoices}
         products={products}
+        categories={categories}
         partners={partners}
         selectedDate={selectedDate} 
         staffList={effectiveStaffList} 

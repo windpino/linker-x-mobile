@@ -18,7 +18,10 @@ import {
   isOwnWarehouseSelected,
   applyOrderWarehouseChange,
   applyOrderInWarehouseChange,
-  getWarehouseSelectOptions
+  getWarehouseSelectOptions,
+  resolveOrderItemCategoryByLevel,
+  filterDisplayedOrdersByCategory,
+  computeVisibleCategoryTotals
 } from '../utils/orderWarehouseUtils';
 
 const OrderList = ({ 
@@ -29,6 +32,7 @@ const OrderList = ({
   staffList = [], 
   warehouses = [],
   products = [], 
+  categories = [],
   partners = [],
   onEditOrder, 
   onDeleteOrder, 
@@ -423,33 +427,104 @@ const OrderList = ({
     });
   }, [staffOrders, statusFilter, isOrderCompleted]);
 
-  // [성능 최적화] 매 렌더링마다 전체 주문 파싱/계산 반복 실행 방지
-  const categoryTotals = React.useMemo(() => {
-    const totals = {}; 
+  // 카테고리 집계 기준: 'large' (대분류), 'medium' (중분류), 'small' (소분류)
+  const [categoryLevel, setCategoryLevel] = useState(() => {
+    try {
+      return localStorage.getItem('order_list_category_level') || 'large';
+    } catch {
+      return 'large';
+    }
+  });
+  const [selectedCategory, setSelectedCategory] = useState('all');
+
+  const getItemCategoryByLevel = React.useCallback((item, level = categoryLevel) => {
+    return resolveOrderItemCategoryByLevel({ item, products, categories, level });
+  }, [products, categories, categoryLevel]);
+
+  const getOrderDisplayItems = React.useCallback((order) => {
+    if (!order) return [];
+    const isCompleted = isOrderCompleted(order);
+    const linkedInvoice = isCompleted
+      ? (salesInvoices || []).find(inv =>
+          inv && (
+            (order.salesInvoiceId && inv.id && String(inv.id) === String(order.salesInvoiceId)) ||
+            (order.id && inv.salesOrderId && String(inv.salesOrderId) === String(order.id)) ||
+            (order.id && inv.orderId && String(inv.orderId) === String(order.id))
+          )
+        )
+      : null;
+    const baseDisplayItems = (order.items && Array.isArray(order.items) && order.items.length > 0)
+      ? order.items
+      : parseOrderItems(order.itemsText);
+    if (isCompleted && linkedInvoice && Array.isArray(linkedInvoice.items) && linkedInvoice.items.length > 0) {
+      return linkedInvoice.items.map((invItem, idx) => {
+        const prod = (products || []).find(p => p.name === invItem.name || p.abbreviation === invItem.name);
+        const prevItem = baseDisplayItems.find(bi => bi && bi.name === invItem.name);
+        return {
+          ...prevItem,
+          id: invItem.id ?? idx,
+          name: invItem.name,
+          category: prod?.category || prevItem?.category || '기타',
+          categoryLarge: prod?.categoryLarge || prevItem?.categoryLarge || '',
+          categoryMedium: prod?.categoryMedium || prevItem?.categoryMedium || '',
+          categorySmall: prod?.categorySmall || prevItem?.categorySmall || '',
+          qty: Number(invItem.qty || 0),
+          price: Number(invItem.price || 0),
+          outWarehouse: invItem.outWarehouse || prevItem?.outWarehouse || order.outWarehouse || mainWH,
+          inWarehouse: invItem.inWarehouse || prevItem?.inWarehouse || linkedInvoice.warehouse || order.inWarehouse,
+          loaded: true
+        };
+      });
+    }
+    return baseDisplayItems;
+  }, [isOrderCompleted, salesInvoices, parseOrderItems, products, mainWH]);
+
+  const availableCategories = React.useMemo(() => {
+    const set = new Set();
     filteredOrders.forEach(order => {
-      const displayItems = (order.items && Array.isArray(order.items) && order.items.length > 0)
-        ? order.items
-        : parseOrderItems(order.itemsText);
-
-      displayItems.forEach((item, itemIdx) => {
-        const category = item.category || '기타';
-        const itemName = item.name || '품목';
-        const qty = Number(item.qty) || 0;
-        const key = `${order.id}-${itemIdx}`;
-        const isLoaded = key in processedItems ? Boolean(processedItems[key]) : Boolean(item.loaded);
-
-        if (!totals[category]) totals[category] = {};
-        if (!totals[category][itemName]) {
-          totals[category][itemName] = { totalQty: 0, loadedQty: 0 };
-        }
-        totals[category][itemName].totalQty += qty;
-        if (isLoaded) {
-          totals[category][itemName].loadedQty += qty;
-        }
+      const items = getOrderDisplayItems(order);
+      items.forEach(it => {
+        const cat = getItemCategoryByLevel(it, categoryLevel);
+        if (cat) set.add(cat);
       });
     });
-    return totals;
-  }, [filteredOrders, processedItems]);
+    const sorted = Array.from(set).sort((a, b) => a.localeCompare(b, 'ko'));
+    return ['all', ...sorted];
+  }, [filteredOrders, getOrderDisplayItems, getItemCategoryByLevel, categoryLevel]);
+
+  const effectiveSelectedCategory = (selectedCategory !== 'all' && availableCategories.includes(selectedCategory))
+    ? selectedCategory
+    : 'all';
+
+  React.useEffect(() => {
+    if (selectedCategory !== 'all' && !availableCategories.includes(selectedCategory)) {
+      setSelectedCategory('all');
+    }
+  }, [selectedCategory, availableCategories]);
+
+  // 카테고리 필터가 적용된 실제 표시 주문 목록
+  const displayedOrders = React.useMemo(() => {
+    return filterDisplayedOrdersByCategory({
+      orders: filteredOrders,
+      selectedCategory: effectiveSelectedCategory,
+      getOrderItems: getOrderDisplayItems,
+      getItemCategory: (item) => getItemCategoryByLevel(item, categoryLevel)
+    });
+  }, [filteredOrders, effectiveSelectedCategory, getOrderDisplayItems, getItemCategoryByLevel, categoryLevel]);
+
+  // 카테고리별 품목 합계 (실제로 거래처별 화면에 표시되는 displayedOrders 기준)
+  const categoryTotals = React.useMemo(() => {
+    return computeVisibleCategoryTotals({
+      displayedOrders,
+      getOrderItems: getOrderDisplayItems,
+      getItemCategory: (item) => getItemCategoryByLevel(item, categoryLevel),
+      isItemLoaded: (order, item, itemIdx) => {
+        if (isOrderCompleted(order)) return true;
+        const key = `${order.id}-${itemIdx}`;
+        return key in processedItems ? Boolean(processedItems[key]) : Boolean(item.loaded);
+      }
+    });
+  }, [displayedOrders, getOrderDisplayItems, getItemCategoryByLevel, categoryLevel, isOrderCompleted, processedItems]);
 
   const hasTotals = Object.keys(categoryTotals).length > 0;
 
@@ -524,13 +599,11 @@ const OrderList = ({
   // 품목 합계 창에서 품목 클릭 시 해당 품목 전체 일괄 상차/상차풀기 핸들러
   const handleBatchToggleProduct = (targetCategory, targetItemName) => {
     const matchingItems = [];
-    filteredOrders.forEach(order => {
-      const items = (order.items && Array.isArray(order.items) && order.items.length > 0)
-        ? order.items
-        : parseOrderItems(order.itemsText);
+    displayedOrders.forEach(order => {
+      const items = getOrderDisplayItems(order);
 
       items.forEach((item, itemIdx) => {
-        const itemCat = item.category || '기타';
+        const itemCat = getItemCategoryByLevel(item, categoryLevel);
         const name = item.name || item.raw;
         if (name === targetItemName && (!targetCategory || itemCat === targetCategory)) {
           const key = `${order.id}-${itemIdx}`;
@@ -1160,7 +1233,7 @@ const OrderList = ({
               }}
             >
               <ShoppingCart size={14} />
-              배송순서 ({filteredOrders.length})
+              배송순서 ({displayedOrders.length})
             </button>
           </div>
         )}
@@ -1292,6 +1365,44 @@ const OrderList = ({
                     </button>
                   </div>
                 </div>
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  backgroundColor: isMobileView ? '#f8fafc' : 'rgba(255,255,255,0.08)',
+                  padding: '4px 8px',
+                  borderRadius: '7px',
+                  border: isMobileView ? '1px solid #cbd5e1' : '1px solid rgba(255,255,255,0.12)'
+                }}>
+                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: isMobileView ? '#475569' : '#93c5fd', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                    분류 기준:
+                  </span>
+                  <select
+                    value={categoryLevel}
+                    onChange={(e) => {
+                      const newLevel = e.target.value;
+                      setCategoryLevel(newLevel);
+                      try { localStorage.setItem('order_list_category_level', newLevel); } catch {}
+                      setSelectedCategory('all');
+                    }}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      padding: '2px 6px',
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
+                      borderRadius: '5px',
+                      border: isMobileView ? '1px solid #cbd5e1' : '1px solid rgba(255,255,255,0.25)',
+                      backgroundColor: isMobileView ? '#ffffff' : 'rgba(0,0,0,0.3)',
+                      color: isMobileView ? '#0f172a' : '#ffffff',
+                      outline: 'none'
+                    }}
+                  >
+                    <option value="large">대분류별 집계</option>
+                    <option value="medium">중분류별 집계</option>
+                    <option value="small">소분류별 집계</option>
+                  </select>
+                </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
                   {activeCurrentWarehouse ? (
                     <span style={{
@@ -1333,6 +1444,29 @@ const OrderList = ({
                     </button>
                   )}
                 </div>
+                {availableCategories.length > 2 && (
+                  <div style={{ display: 'flex', gap: '4px', alignItems: 'center', flexWrap: 'wrap', paddingTop: '2px' }}>
+                    {availableCategories.map(cat => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat)}
+                        style={{
+                          padding: '2px 8px',
+                          fontSize: '0.7rem',
+                          fontWeight: effectiveSelectedCategory === cat ? 800 : 600,
+                          borderRadius: '12px',
+                          cursor: 'pointer',
+                          border: effectiveSelectedCategory === cat ? '1px solid #2563eb' : '1px solid #cbd5e1',
+                          backgroundColor: effectiveSelectedCategory === cat ? '#2563eb' : '#ffffff',
+                          color: effectiveSelectedCategory === cat ? '#ffffff' : '#475569'
+                        }}
+                      >
+                        {cat === 'all' ? '전체' : cat}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
               {hasTotals && (
                 <div style={{
@@ -1390,7 +1524,13 @@ const OrderList = ({
                   scrollbarColor: isMobileView ? 'rgba(100, 116, 139, 0.65) rgba(241, 245, 249, 0.85)' : 'rgba(147, 197, 253, 0.78) rgba(15, 23, 42, 0.35)'
                 }}>
                   <>
-                  {Object.entries(categoryTotals).map(([category, items]) => {
+                  {Object.entries(categoryTotals).sort(([catA], [catB]) => {
+                    if (catA === '미등록상품') return 1;
+                    if (catB === '미등록상품') return -1;
+                    if (catA === '기타') return 1;
+                    if (catB === '기타') return -1;
+                    return catA.localeCompare(catB, 'ko');
+                  }).map(([category, items]) => {
                     const catBarStyle = getCategoryBarStyle(category);
                     const categoryTotalQty = Object.values(items).reduce((acc, curr) => acc + (curr.totalQty || 0), 0);
                     const categoryStockSum = Object.keys(items).reduce((acc, pName) => acc + getProductStockInWarehouse(pName, activeCurrentWarehouse), 0);
@@ -1602,6 +1742,41 @@ const OrderList = ({
                 </div>
               )}
               
+              {/* Category Filter Pills */}
+              {availableCategories.length > 2 && (
+                <div style={{
+                  display: 'flex',
+                  gap: '5px',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  width: '100%',
+                  padding: '2px 0'
+                }}>
+                  <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#64748b', marginRight: '2px' }}>
+                    카테고리:
+                  </span>
+                  {availableCategories.map(cat => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat)}
+                      style={{
+                        padding: '3px 9px',
+                        fontSize: '0.72rem',
+                        fontWeight: effectiveSelectedCategory === cat ? 800 : 600,
+                        borderRadius: '12px',
+                        cursor: 'pointer',
+                        border: effectiveSelectedCategory === cat ? '1px solid #3b82f6' : '1px solid #cbd5e1',
+                        backgroundColor: effectiveSelectedCategory === cat ? '#3b82f6' : '#ffffff',
+                        color: effectiveSelectedCategory === cat ? '#ffffff' : '#475569'
+                      }}
+                    >
+                      {cat === 'all' ? '전체 카테고리' : cat}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {/* Status Filter Buttons + Expand/Collapse All */}
               <div className="loading-status-filters" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', width: isMobileView ? '100%' : 'auto' }}>
                 <button
@@ -1658,7 +1833,7 @@ const OrderList = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const allCollapsed = filteredOrders.length > 0 && filteredOrders.every(o => Boolean(collapsedOrders[o.id]));
+                    const allCollapsed = displayedOrders.length > 0 && displayedOrders.every(o => Boolean(collapsedOrders[o.id]));
                     handleToggleAllOrders(!allCollapsed);
                   }}
                   style={{
@@ -1673,9 +1848,9 @@ const OrderList = ({
                     whiteSpace: 'nowrap',
                     flexShrink: 0
                   }}
-                  title={filteredOrders.length > 0 && filteredOrders.every(o => Boolean(collapsedOrders[o.id])) ? "모든 거래처 품목 펼치기" : "모든 거래처 품목 접기"}
+                  title={displayedOrders.length > 0 && displayedOrders.every(o => Boolean(collapsedOrders[o.id])) ? "모든 거래처 품목 펼치기" : "모든 거래처 품목 접기"}
                 >
-                  {filteredOrders.length > 0 && filteredOrders.every(o => Boolean(collapsedOrders[o.id])) ? '+ 모두펼침' : '− 모두접기'}
+                  {displayedOrders.length > 0 && displayedOrders.every(o => Boolean(collapsedOrders[o.id])) ? '+ 모두펼침' : '− 모두접기'}
                 </button>
               </div>
             </div>
@@ -1694,38 +1869,11 @@ const OrderList = ({
               paddingBottom: isMobileView ? '80px' : '20px',
               overscrollBehavior: 'contain'
             }}>
-              {filteredOrders.length > 0 ? (
+              {displayedOrders.length > 0 ? (
                 <>
-                {filteredOrders.map((order, oIdx) => {
+                {displayedOrders.map((order, oIdx) => {
                   const isCompleted = isOrderCompleted(order);
-                  const linkedInvoice = isCompleted
-                    ? (salesInvoices || []).find(inv =>
-                        inv && (
-                          (order.salesInvoiceId && inv.id && String(inv.id) === String(order.salesInvoiceId)) ||
-                          (order.id && inv.salesOrderId && String(inv.salesOrderId) === String(order.id)) ||
-                          (order.id && inv.orderId && String(inv.orderId) === String(order.id))
-                        )
-                      )
-                    : null;
-                  const parsedItems = parseOrderItems(order.itemsText);
-                  const baseDisplayItems = (order.items && order.items.length > 0) ? order.items : parsedItems;
-                  const displayItems = (isCompleted && linkedInvoice && Array.isArray(linkedInvoice.items) && linkedInvoice.items.length > 0)
-                    ? linkedInvoice.items.map((invItem, idx) => {
-                        const prod = (products || []).find(p => p.name === invItem.name || p.abbreviation === invItem.name);
-                        const prevItem = baseDisplayItems.find(bi => bi && bi.name === invItem.name);
-                        return {
-                          ...prevItem,
-                          id: invItem.id ?? idx,
-                          name: invItem.name,
-                          category: prod?.category || prevItem?.category || '기타',
-                          qty: Number(invItem.qty || 0),
-                          price: Number(invItem.price || 0),
-                          outWarehouse: invItem.outWarehouse || prevItem?.outWarehouse || order.outWarehouse || mainWH,
-                          inWarehouse: invItem.inWarehouse || prevItem?.inWarehouse || linkedInvoice.warehouse || order.inWarehouse,
-                          loaded: true
-                        };
-                      })
-                    : baseDisplayItems;
+                  const displayItems = getOrderDisplayItems(order);
                   const totalQty = displayItems.reduce((acc, item) => acc + (Number(item.qty) || 0), 0);
                   const partnerObj = (partners || []).find(p => p.name === order.partner || String(p.id) === String(order.partnerId));
                   const phone = partnerObj?.phone || partnerObj?.tel || partnerObj?.mobile || '';

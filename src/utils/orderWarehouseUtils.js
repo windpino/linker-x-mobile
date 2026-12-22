@@ -549,3 +549,123 @@ export function applySalesInvoiceDeliveryToOrders({
     remainingOrderId: sourceOrder.id
   };
 }
+
+
+export function resolveOrderItemCategoryByLevel({
+  item,
+  products = [],
+  categories = [],
+  level = 'large'
+} = {}) {
+  if (!item) return '기타';
+  if (item.isUnrecognized || item.category === '미등록상품') return '미등록상품';
+
+  const productList = Array.isArray(products) ? products : [];
+  const categoryList = Array.isArray(categories) ? categories : [];
+
+  const prod = productList.find(p =>
+    p && (
+      (item.productId !== undefined && item.productId !== null && String(p.id) === String(item.productId)) ||
+      p.name === item.name ||
+      p.abbreviation === item.name
+    )
+  );
+
+  let large = (prod?.categoryLarge || item.categoryLarge || '').trim();
+  let medium = (prod?.categoryMedium || item.categoryMedium || '').trim();
+  let small = (prod?.categorySmall || item.categorySmall || '').trim();
+  const defaultCat = (prod?.category || item.category || '').trim();
+
+  if (categoryList.length > 0 && defaultCat && (!large || !medium || !small)) {
+    const found = categoryList.find(c => c && c.name === defaultCat);
+    if (found) {
+      if (String(found.level) === '1') {
+        if (!large) large = found.name;
+      } else if (String(found.level) === '2') {
+        if (!medium) medium = found.name;
+        const parent = categoryList.find(c => c && String(c.id) === String(found.parentId));
+        if (parent && !large) large = parent.name;
+      } else if (String(found.level) === '3') {
+        if (!small) small = found.name;
+        const parent = categoryList.find(c => c && String(c.id) === String(found.parentId));
+        if (parent) {
+          if (!medium) medium = parent.name;
+          const grandParent = categoryList.find(c => c && String(c.id) === String(parent.parentId));
+          if (grandParent && !large) large = grandParent.name;
+        }
+      }
+    }
+  }
+
+  if (level === 'large') return large || defaultCat || '기타';
+  if (level === 'medium') return medium || large || defaultCat || '기타';
+  return small || medium || large || defaultCat || '기타';
+}
+
+export function filterDisplayedOrdersByCategory({
+  orders = [],
+  selectedCategory = 'all',
+  getOrderItems,
+  getItemCategory
+} = {}) {
+  const list = Array.isArray(orders) ? orders : [];
+  if (!selectedCategory || selectedCategory === 'all') return list;
+  const resolveItems = typeof getOrderItems === 'function'
+    ? getOrderItems
+    : (order) => (Array.isArray(order?.items) ? order.items : []);
+  const resolveCat = typeof getItemCategory === 'function'
+    ? getItemCategory
+    : (item) => item?.category || '기타';
+
+  return list.filter(order => {
+    const items = resolveItems(order) || [];
+    return items.some(it => resolveCat(it) === selectedCategory);
+  });
+}
+
+export function computeVisibleCategoryTotals({
+  displayedOrders = [],
+  getOrderItems,
+  getItemCategory,
+  isItemLoaded
+} = {}) {
+  const list = Array.isArray(displayedOrders) ? displayedOrders : [];
+  const resolveItems = typeof getOrderItems === 'function'
+    ? getOrderItems
+    : (order) => (Array.isArray(order?.items) ? order.items : []);
+  const resolveCat = typeof getItemCategory === 'function'
+    ? getItemCategory
+    : (item) => item?.category || '기타';
+  const resolveLoaded = typeof isItemLoaded === 'function'
+    ? isItemLoaded
+    : (_order, item) => Boolean(item?.loaded);
+
+  const totals = {};
+  list.forEach(order => {
+    const items = resolveItems(order) || [];
+    items.forEach((item, itemIdx) => {
+      if (!item) return;
+      const category = resolveCat(item) || '기타';
+      const itemName = item.name || item.raw || '품목';
+      const qty = Number(item.qty) || 0;
+      if (!totals[category]) totals[category] = {};
+      if (!totals[category][itemName]) {
+        totals[category][itemName] = { qty: 0, totalQty: 0, loadedQty: 0, isAllLoaded: false };
+      }
+      totals[category][itemName].qty += qty;
+      totals[category][itemName].totalQty += qty;
+      if (resolveLoaded(order, item, itemIdx)) {
+        totals[category][itemName].loadedQty += qty;
+      }
+    });
+  });
+
+  Object.keys(totals).forEach(cat => {
+    Object.keys(totals[cat]).forEach(name => {
+      const info = totals[cat][name];
+      info.isAllLoaded = info.qty > 0 && info.loadedQty >= info.qty;
+    });
+  });
+
+  return totals;
+}
