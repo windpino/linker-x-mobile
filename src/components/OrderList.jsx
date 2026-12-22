@@ -1263,7 +1263,7 @@ const OrderList = ({
                 const grandDiffColor = grandSummary.diff < 0 ? '#dc2626' : (grandSummary.diff > 0 ? '#2563eb' : '#475569');
 
                 return (
-                <div style={{ 
+                <div className="order-category-summary-scroll" style={{ 
                   display: 'flex', 
                   flexDirection: 'column', 
                   gap: '10px', 
@@ -1272,10 +1272,12 @@ const OrderList = ({
                   maxHeight: isMobileView ? undefined : '600px', 
                   overflowY: 'auto', 
                   WebkitOverflowScrolling: 'touch',
-                  paddingRight: '2px',
+                  paddingRight: '6px',
                   touchAction: 'pan-y',
                   paddingBottom: isMobileView ? '80px' : '20px',
-                  overscrollBehavior: 'contain'
+                  overscrollBehavior: 'contain',
+                  scrollbarWidth: 'thin',
+                  scrollbarColor: isMobileView ? 'rgba(100, 116, 139, 0.65) rgba(241, 245, 249, 0.85)' : 'rgba(147, 197, 253, 0.78) rgba(15, 23, 42, 0.35)'
                 }}>
                   <>
                   {Object.entries(categoryTotals).map(([category, items]) => {
