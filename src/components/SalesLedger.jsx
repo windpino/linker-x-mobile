@@ -182,8 +182,9 @@ const SalesLedger = ({
       if (inv.payments) {
         if (inv.payments.cash > 0) paymentsList.push({ type: 'cash', amount: inv.payments.cash, label: '입금(현금)' });
         if (inv.payments.account > 0) {
-          const accInfo = (partnerBankAccount && partnerBankAccount !== '선택안함') ? ` ${partnerBankAccount}` : (inv.accountInfo ? ` ${inv.accountInfo}` : '');
-          paymentsList.push({ type: 'account', amount: inv.payments.account, label: `입금(통장)${accInfo}` });
+          const rawAcc = inv.selectedAccount || inv.paymentList?.[0]?.selectedAccount || partnerBankAccount || inv.accountInfo || inv.bankAccount || '';
+          const accText = (rawAcc && rawAcc !== '선택안함' && rawAcc !== '-') ? String(rawAcc).trim() : '';
+          paymentsList.push({ type: 'account', amount: inv.payments.account, label: accText ? `입금(통장) ${accText}` : '입금(통장)', spec: '' });
         }
         if (inv.payments.card > 0) paymentsList.push({ type: 'card', amount: inv.payments.card, label: '입금(카드)' });
         if (inv.payments.bill > 0) paymentsList.push({ type: 'bill', amount: inv.payments.bill, label: '입금(어음)' });

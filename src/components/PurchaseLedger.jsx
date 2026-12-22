@@ -304,7 +304,11 @@ const PurchaseLedger = ({ onClose, purchaseInvoices = [], partners = [], onOpenI
       const paymentsList = [];
       if (inv.payments) {
         if (inv.payments.cash > 0) paymentsList.push({ type: 'cash', amount: inv.payments.cash, label: '출금(현금)', spec: '' });
-        if (inv.payments.account > 0) paymentsList.push({ type: 'account', amount: inv.payments.account, label: '출금(통장)', spec: partnerBankAccount && partnerBankAccount !== '선택안함' ? partnerBankAccount : '' });
+        if (inv.payments.account > 0) {
+          const rawAcc = inv.selectedAccount || inv.paymentList?.[0]?.selectedAccount || partnerBankAccount || inv.accountInfo || inv.bankAccount || '';
+          const accText = (rawAcc && rawAcc !== '선택안함' && rawAcc !== '-') ? String(rawAcc).trim() : '';
+          paymentsList.push({ type: 'account', amount: inv.payments.account, label: accText ? `출금(통장) ${accText}` : '출금(통장)', spec: '' });
+        }
         if (inv.payments.card > 0) paymentsList.push({ type: 'card', amount: inv.payments.card, label: '출금(카드)', spec: '' });
         if (inv.payments.bill > 0) paymentsList.push({ type: 'bill', amount: inv.payments.bill, label: '출금(어음)', spec: '' });
       }
