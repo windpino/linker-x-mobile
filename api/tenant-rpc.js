@@ -22,6 +22,15 @@ import {
   handleGetSystemConfig,
   handleUpdateSystemConfig
 } from '../functions/vercelPlatformHandlers.js';
+import {
+  handleRequestStaffConnection,
+  handleListStaffConnectionRequests,
+  handleConnectStaffAccount,
+  handleCreateStaffInvitation,
+  handleAcceptInvitation,
+  handleUpdateMembership,
+  handleRevokeStaffAccess
+} from '../functions/vercelStaffHandlers.js';
 
 const ADMIN_APP_NAME = 'vercel-tenant-rpc-admin';
 const PLATFORM_ADMIN_UIDS = new Set(['BL1Rp07y5CXPIVJhhiiajfgljN63']);
@@ -613,7 +622,20 @@ async function handleGetMyWorkspaces(adminDb, account, decoded) {
     pendingInvitations = invSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   }
 
-  return { workspaces, pendingInvitations, isPlatformAdmin: isSuper };
+  let pendingStaffConnections = [];
+  try {
+    const pendingSnap = await adminDb.collection(`authz/${uid}/pendingConnections`).get();
+    if (pendingSnap && !pendingSnap.empty) {
+      pendingStaffConnections = pendingSnap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((r) => r.status === 'pending')
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    }
+  } catch (e) {
+    console.warn('[handleGetMyWorkspaces] pendingConnections warning:', e?.message || e);
+  }
+
+  return { workspaces, pendingInvitations, pendingStaffConnections, isPlatformAdmin: isSuper };
 }
 
 function projectTenantDoc(ctx, parts, raw, docId) {
@@ -1394,6 +1416,20 @@ export default async function handler(req, res) {
       result = await handleGetSystemConfig(adminDb);
     } else if (name === 'updateSystemConfig') {
       result = await handleUpdateSystemConfig(adminDb, account, decoded, data, platformDeps);
+    } else if (name === 'requestStaffConnection') {
+      result = await handleRequestStaffConnection(adminDb, adminAuth, account, decoded, data, platformDeps);
+    } else if (name === 'listStaffConnectionRequests') {
+      result = await handleListStaffConnectionRequests(adminDb, account, decoded, data, platformDeps);
+    } else if (name === 'connectStaffAccount') {
+      result = await handleConnectStaffAccount(adminDb, account, decoded, data, platformDeps);
+    } else if (name === 'createStaffInvitation') {
+      result = await handleCreateStaffInvitation(adminDb, account, decoded, data, platformDeps);
+    } else if (name === 'acceptInvitation') {
+      result = await handleAcceptInvitation(adminDb, account, decoded, data, platformDeps);
+    } else if (name === 'updateMembership') {
+      result = await handleUpdateMembership(adminDb, account, decoded, data, platformDeps);
+    } else if (name === 'revokeStaffAccess') {
+      result = await handleRevokeStaffAccess(adminDb, account, decoded, data, platformDeps);
     } else {
       throw new RpcError(404, 'not-found', `지원되지 않는 서버 RPC 요청입니다: ${name}`);
     }

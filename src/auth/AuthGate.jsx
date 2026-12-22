@@ -736,7 +736,18 @@ export default function AuthGate({children}) {
         return;
       }
 
-      // 대기 중인 직원 연결 요청 확인
+      // 대기 중인 직원 연결 요청 확인 (서버 우선 -> 로컬 폴백)
+      const serverPendingConns = Array.isArray(res.pendingStaffConnections) ? res.pendingStaffConnections : [];
+      if (serverPendingConns.length > 0) {
+        const myReq = serverPendingConns[0];
+        setRequestedCompanyInfo({
+          name: myReq.companyName || '신청 회사',
+          email: myReq.representativeEmail,
+          companyId: myReq.companyId
+        });
+        setVerifiedView('awaiting_staff_connection');
+        return;
+      }
       try {
         const storedReqs = JSON.parse(localStorage.getItem('dev_staff_connections') || '[]');
         const myReq = storedReqs.find(r => r.uid === u.uid && r.status === 'pending');
@@ -2746,6 +2757,14 @@ export default function AuthGate({children}) {
                 }}
               >
                 {busy ? '연결 상태 확인 중...' : '연결 완료 확인 및 입장'}
+              </button>
+              <button
+                type="button"
+                className="auth-btn-secondary"
+                disabled={busy}
+                onClick={() => { setVerifiedView('existing_tenant_form'); setMessage(''); }}
+              >
+                다른 회사로 다시 요청
               </button>
               <button
                 type="button"

@@ -703,7 +703,14 @@ const VERCEL_TENANT_RPC_CALLS = new Set([
   'deleteCompanyPermanently',
   'getCompanySignupReport',
   'getSystemConfig',
-  'updateSystemConfig'
+  'updateSystemConfig',
+  'requestStaffConnection',
+  'listStaffConnectionRequests',
+  'connectStaffAccount',
+  'createStaffInvitation',
+  'acceptInvitation',
+  'updateMembership',
+  'revokeStaffAccess'
 ]);
 
 async function callVercelTenantRpc(name, data) {
