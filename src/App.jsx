@@ -36,6 +36,7 @@ import {
   saveBundle,
   saveBundleItem,
   saveOrderLoadingAtomicBatch,
+  saveInvoiceBundlesOptimized,
   filterBundleListForCompany,
   clearAllBundles,
   deduplicatePartners,
@@ -2164,10 +2165,21 @@ function App({ authSession }) {
     return run;
   }, []);
 
+  const pendingInvoiceWritesRef = useRef(0);
   const enqueueInvoiceWrite = useCallback((task) => {
     const run = invoiceWriteQueueRef.current.then(task, task);
     invoiceWriteQueueRef.current = run.catch(() => {});
     return run;
+  }, []);
+  useEffect(() => {
+    const handleBeforeUnload = (e) => {
+      if (pendingInvoiceWritesRef.current > 0) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, []);
   const [specialPrices, setSpecialPrices] = useState(() => getInitialStateFromCache('specialPrices', []));
   const [actionLogs, setActionLogs] = useState(() => getInitialStateFromCache('actionLogs', []));
@@ -3367,7 +3379,7 @@ function App({ authSession }) {
   const purchaseBundleSyncTimerRef = React.useRef(null);
   const salesBundleSyncTimerRef = React.useRef(null);
 
-  const handleSavePurchaseInvoice = async (invData, isSilent = false) => enqueueInvoiceWrite(async () => {
+  const handleSavePurchaseInvoice = async (invData, isSilent = false) => {
     const currentPurchaseInvoices = Array.isArray(purchaseInvoicesRef.current) ? purchaseInvoicesRef.current : (purchaseInvoices || []);
     if (invData.id) {
       const targetInv = currentPurchaseInvoices.find(pi => String(pi.id) === String(invData.id));
@@ -3378,10 +3390,16 @@ function App({ authSession }) {
     }
     try {
       const companyId = currentUser?.companyId;
-      await ensureCompanyBundleScope(companyId, 'purchaseInvoices');
+      if (!canWriteBundle(companyId, 'purchaseInvoices')) {
+        await ensureCompanyBundleScope(companyId, 'purchaseInvoices');
+      }
+      const prevPurchaseInvoices = currentPurchaseInvoices;
+      const prevInventory = inventoryRef.current || inventory || {};
+      const prevTransfers = Array.isArray(inventoryTransferHistoryRef.current) ? inventoryTransferHistoryRef.current : (inventoryTransferHistory || []);
+
       const id = invData.id || Date.now();
       const now = new Date();
-      const nextInv = { ...inventory };
+      const nextInv = { ...prevInventory };
 
       const existingInv = editingPurchaseInvoice || currentPurchaseInvoices.find(pi => String(pi.id) === String(id));
       if (existingInv) {
@@ -3438,13 +3456,9 @@ function App({ authSession }) {
         if (idx >= 0) { const next = [...currentPurchaseInvoices]; next[idx] = finalData; return next; }
         return [...currentPurchaseInvoices, finalData];
       })()));
-      const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...inventoryTransferHistory.filter(h => String(h.purchaseInvoiceId) !== String(id)), ...newHistoryEntries]));
+      const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...prevTransfers.filter(h => String(h.purchaseInvoiceId) !== String(id)), ...newHistoryEntries]));
 
-      await saveBundle(companyId, 'purchaseInvoices', nextPurchaseInvoices);
-      await saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn);
-      await syncSettingDocSafe(companyId, 'inventory', { value: nextInv });
-
-      // UI 상태 및 모달 반영 (서버 저장 성공 후)
+      // ─── 0ms 낙관적 UI 즉시 반영 ───
       purchaseInvoicesRef.current = nextPurchaseInvoices;
       inventoryRef.current = nextInv;
       inventoryTransferHistoryRef.current = nextTransfers;
@@ -3459,6 +3473,34 @@ function App({ authSession }) {
         setEditingPurchaseInvoice(null);
         showToast('매입전표가 발행되었습니다.', 'success');
       }
+
+      // ─── 백그라운드 직렬 원자 저장 (실패 시 자동 롤백) ───
+      pendingInvoiceWritesRef.current += 1;
+      void enqueueInvoiceWrite(async () => {
+        try {
+          await saveInvoiceBundlesOptimized(companyId, {
+            inventory: nextInv,
+            bundles: [
+              { colName: 'purchaseInvoices', list: nextPurchaseInvoices, dirtyIds: [normalizedPurchId] },
+              { colName: 'inventoryTransferHistory', list: nextTransfers, optional: true }
+            ],
+            onInventoryFallback: (invVal) => syncSettingDocSafe(companyId, 'inventory', { value: invVal })
+          });
+        } catch (err) {
+          console.error('매입전표 백그라운드 저장 오류:', err);
+          purchaseInvoicesRef.current = prevPurchaseInvoices;
+          inventoryRef.current = prevInventory;
+          inventoryTransferHistoryRef.current = prevTransfers;
+          setPurchaseInvoices(prevPurchaseInvoices);
+          setInventory(prevInventory);
+          setInventoryTransferHistory(prevTransfers);
+          if (!isSilent) {
+            alert('매입전표 서버 저장 중 오류가 발생하여 이전 상태로 복원되었습니다: ' + (err?.message || err));
+          }
+        } finally {
+          pendingInvoiceWritesRef.current = Math.max(0, pendingInvoiceWritesRef.current - 1);
+        }
+      });
 
       if (!isSilent) {
         logOperation({
@@ -3480,9 +3522,9 @@ function App({ authSession }) {
       }
       return null;
     }
-  });
+  };
 
-    const handleSaveSalesInvoice = async (invData, isSilent = false) => enqueueInvoiceWrite(async () => {
+    const handleSaveSalesInvoice = async (invData, isSilent = false) => {
     if (!invData) return null;
     const currentSalesInvoices = Array.isArray(salesInvoicesRef.current) ? salesInvoicesRef.current : (salesInvoices || []);
     const isEdit = Boolean(invData.id && currentSalesInvoices.some(si => String(si.id) === String(invData.id)));
@@ -3507,18 +3549,25 @@ function App({ authSession }) {
     // 품목도 없고 수금액도 0원이고 결제내역도 전혀 없는 빈 껍데기 전표는 저장하지 않고, 기존 전표면 자동 삭제 처리
     if (!hasItems && !hasReceived && !hasPaymentList && !hasPayments) {
       if (invData.id && currentSalesInvoices.some(si => String(si.id) === String(invData.id))) {
-        await deleteSalesInvoiceInternal(invData.id);
+        await enqueueInvoiceWrite(() => deleteSalesInvoiceInternal(invData.id));
       }
       return null;
     }
 
     try {
       const companyId = currentUser?.companyId;
-      await ensureCompanyBundleScope(companyId, 'salesInvoices');
+      if (!canWriteBundle(companyId, 'salesInvoices')) {
+        await ensureCompanyBundleScope(companyId, 'salesInvoices');
+      }
+      const prevSalesInvoices = currentSalesInvoices;
+      const prevSalesOrders = Array.isArray(salesOrdersRef.current) ? salesOrdersRef.current : (salesOrders || []);
+      const prevInventory = inventoryRef.current || inventory || {};
+      const prevTransfers = Array.isArray(inventoryTransferHistoryRef.current) ? inventoryTransferHistoryRef.current : (inventoryTransferHistory || []);
+
       const id = invData.id || Date.now();
       const normalizedId = (typeof id === 'string' && !/^\d+$/.test(id.trim())) ? id.trim() : Number(id);
       const now = new Date();
-      const nextInv = { ...inventory };
+      const nextInv = { ...prevInventory };
       
       const mainWH = warehouses.find(w => w.isMain)?.name || 
                      warehouses.find(w => w.name.includes('메인'))?.name || 
@@ -3551,7 +3600,7 @@ function App({ authSession }) {
             whInv[item.name] = (whInv[item.name] || 0) + itemQty;
             
             if (!isOldMain && oldWH !== mainWH) {
-              const match = [...inventoryTransferHistory]
+              const match = [...prevTransfers]
                 .reverse()
                 .find(h => 
                   !deletedHistoryIds.has(String(h.id)) &&
@@ -3571,7 +3620,7 @@ function App({ authSession }) {
             }
 
             // 수정/재발행 시 유령 거래내역 중복 방지를 위한 기존 매출 출고 이력 정리
-            const saleMatch = [...inventoryTransferHistory]
+            const saleMatch = [...prevTransfers]
               .reverse()
               .find(h => 
                 !deletedHistoryIds.has(String(h.id)) &&
@@ -3678,7 +3727,7 @@ function App({ authSession }) {
         checkedOrderItemIndices: _checkedOrderItemIndices,
         ...cleanInvData
       } = invData;
-      const currentSalesOrdersSnapshot = Array.isArray(salesOrdersRef.current) ? salesOrdersRef.current : (salesOrders || []);
+      const currentSalesOrdersSnapshot = prevSalesOrders;
       const orderDeliveryResult = (!isSilent && !isDepositOnly && hasItems)
         ? applySalesInvoiceDeliveryToOrders({
             salesOrders: currentSalesOrdersSnapshot,
@@ -3718,23 +3767,17 @@ function App({ authSession }) {
       const safeNextSalesOrders = orderDeliveryResult.changed
         ? withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', orderDeliveryResult.nextOrders))
         : null;
-      const latestHistory = inventoryTransferHistoryRef.current || inventoryTransferHistory;
-      const nextTransfers = withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...latestHistory.filter(h => !deletedHistoryIds.has(String(h.id)) && String(h.salesInvoiceId) !== String(id)), ...newHistoryEntries]));
+      const transfersChanged = deletedHistoryIds.size > 0 || newHistoryEntries.length > 0;
+      const inventoryChanged = transfersChanged || hasItems;
+      const nextTransfers = transfersChanged
+        ? withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...prevTransfers.filter(h => !deletedHistoryIds.has(String(h.id)) && String(h.salesInvoiceId) !== String(id)), ...newHistoryEntries]))
+        : null;
 
-      // 1. 테넌트 서버 번들 + 재고 병렬 저장
-      if (safeNextSalesOrders) {
+      if (safeNextSalesOrders && !canWriteBundle(companyId, 'salesOrders')) {
         await ensureCompanyBundleScope(companyId, 'salesOrders');
       }
-      const saveJobs = [
-        saveBundle(companyId, 'salesInvoices', nextSalesInvoices),
-        saveBundle(companyId, 'inventoryTransferHistory', nextTransfers).catch(console.warn),
-        syncSettingDocSafe(companyId, 'inventory', { value: nextInv })
-      ];
-      if (safeNextSalesOrders) {
-        saveJobs.push(saveBundle(companyId, 'salesOrders', safeNextSalesOrders));
-      }
-      await Promise.all(saveJobs);
 
+      // ─── 0ms 낙관적 UI 상태 및 캐시 즉시 반영 ───
       salesInvoicesRef.current = nextSalesInvoices;
       if (safeNextSalesOrders) {
         salesOrdersRef.current = safeNextSalesOrders;
@@ -3745,9 +3788,13 @@ function App({ authSession }) {
         } catch (e) {}
       }
       inventoryRef.current = nextInv;
-      inventoryTransferHistoryRef.current = nextTransfers;
+      if (nextTransfers) {
+        inventoryTransferHistoryRef.current = nextTransfers;
+        setInventoryTransferHistory(nextTransfers);
+      }
+      setInventory(nextInv);
+      setSalesInvoices(nextSalesInvoices);
 
-      // 2. 화면 전환, 모달 닫기 및 UI 상태 반영
       const wasFromOrder = salesInvoiceSource === 'orderList' || Boolean(invData.isFromOrder);
       const isSavedDepositSlip = Boolean(
         finalData.isDepositOnly ||
@@ -3772,12 +3819,50 @@ function App({ authSession }) {
           showToast('선택 품목 매출전표가 발행되어 완료 처리되었고, 미체크 품목은 대기 목록에 유지되었습니다.', 'success');
         } else if (orderDeliveryResult.changed) {
           showToast('매출전표가 발행되어 납품 완료 처리되었습니다.', 'success');
+        } else {
+          showToast('매출전표가 발행되었습니다.', 'success');
         }
       }
 
-      setInventory(nextInv);
-      setSalesInvoices(nextSalesInvoices);
-      setInventoryTransferHistory(nextTransfers);
+      // ─── 백그라운드 직렬 원자 저장 (실패 시 자동 롤백) ───
+      const bundlesToSave = [
+        { colName: 'salesInvoices', list: nextSalesInvoices, dirtyIds: [normalizedId] }
+      ];
+      if (safeNextSalesOrders) {
+        bundlesToSave.push({ colName: 'salesOrders', list: safeNextSalesOrders });
+      }
+      if (nextTransfers) {
+        bundlesToSave.push({ colName: 'inventoryTransferHistory', list: nextTransfers, optional: true });
+      }
+      pendingInvoiceWritesRef.current += 1;
+      void enqueueInvoiceWrite(async () => {
+        try {
+          await saveInvoiceBundlesOptimized(companyId, {
+            inventory: inventoryChanged ? nextInv : undefined,
+            bundles: bundlesToSave,
+            onInventoryFallback: (invVal) => syncSettingDocSafe(companyId, 'inventory', { value: invVal })
+          });
+        } catch (err) {
+          console.error('매출전표 백그라운드 저장 오류:', err);
+          salesInvoicesRef.current = prevSalesInvoices;
+          setSalesInvoices(prevSalesInvoices);
+          if (safeNextSalesOrders) {
+            salesOrdersRef.current = prevSalesOrders;
+            setSalesOrders(prevSalesOrders);
+          }
+          inventoryRef.current = prevInventory;
+          setInventory(prevInventory);
+          if (nextTransfers) {
+            inventoryTransferHistoryRef.current = prevTransfers;
+            setInventoryTransferHistory(prevTransfers);
+          }
+          if (!isSilent) {
+            alert('매출전표 서버 저장 중 오류가 발생하여 이전 상태로 복원되었습니다: ' + (err?.message || err));
+          }
+        } finally {
+          pendingInvoiceWritesRef.current = Math.max(0, pendingInvoiceWritesRef.current - 1);
+        }
+      });
 
       if (!isSilent) {
         logOperation({
@@ -3801,7 +3886,7 @@ function App({ authSession }) {
       }
       return null;
     }
-  });
+  };
 
   const handleSaveAdjustment = async (adjData) => {
     try {
