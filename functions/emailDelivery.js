@@ -55,6 +55,19 @@ export function buildClickableVerificationLink(
 }
 
 /**
+ * Returns true when either Resend API or SMTP credentials are configured.
+ */
+export function isCustomMailTransportConfigured(
+  env = typeof process !== 'undefined' ? process.env : {}
+) {
+  const resendApiKey = env?.RESEND_API_KEY ? String(env.RESEND_API_KEY).trim() : '';
+  if (resendApiKey) return true;
+  const smtpUser = env?.SMTP_USER ? String(env.SMTP_USER).trim() : '';
+  const smtpPass = env?.SMTP_PASS ? String(env.SMTP_PASS).trim() : '';
+  return Boolean(smtpUser && smtpPass);
+}
+
+/**
  * Delivers custom HTML + plaintext verification email via Resend or SMTP (nodemailer).
  * Returns `{ sent: true, provider, id }` or `{ sent: false, reason }`.
  */

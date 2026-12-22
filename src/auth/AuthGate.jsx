@@ -376,6 +376,15 @@ export default function AuthGate({children}) {
   // Email verification action code states
   const [verifyEmailStatus, setVerifyEmailStatus] = useState(null); // 'checking' | 'success' | 'expired' | 'invalid' | 'failed'
   const [verifiedTargetEmail, setVerifiedTargetEmail] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => {
+      setResendCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
 
   // Registration status states
   const [regLoading, setRegLoading] = useState(false);
@@ -1408,7 +1417,11 @@ export default function AuthGate({children}) {
       const { user, verificationSent, verificationError } = await register(email, pw, signupTarget);
       setForm(f => ({ ...f, password: '', passwordConfirm: '' }));
       if (verificationSent) {
+        setResendCooldown(60);
         showMsg(`인증 메일이 ${user.email} 주소로 발송되었습니다. 메일함의 링크를 클릭하면 자동으로 회원사 추가 정보 입력 화면으로 이동합니다.`, 'success');
+      } else if (verificationError?.code === 'auth/too-many-requests') {
+        setResendCooldown(60);
+        showMsg('계정은 생성되었으나 인증 메일 요청이 일시적으로 제한되었습니다. 메일함(스팸함 포함)을 확인하신 뒤 1~2분 후 [인증 메일 다시 보내기]를 눌러주세요.', 'warning');
       } else {
         showMsg(`계정은 생성되었으나 메일 발송에 실패했습니다(${verificationError?.code || '오류'}). 아래 [인증 메일 다시 보내기]를 눌러주세요.`, 'warning');
       }
@@ -1458,15 +1471,17 @@ export default function AuthGate({children}) {
 
   // Resend email verification
   const handleResendEmail = async () => {
-    if (busy) return;
+    if (busy || resendCooldown > 0) return;
     setBusy(true);
     showMsg('인증 메일을 발송 중입니다...', 'info');
     try {
       await verifyEmail(signupTargetRef.current);
-      showMsg('인증 메일을 다시 발송했습니다. 메일함을 확인해 주세요.', 'success');
+      setResendCooldown(60);
+      showMsg('인증 메일을 다시 발송했습니다. 메일함(스팸함·프로모션함 포함)을 확인해 주세요.', 'success');
     } catch (err) {
       if (err.code === 'auth/too-many-requests') {
-        showMsg('요청이 너무 많습니다. 잠시 기다린 후 다시 시도해 주세요.', 'error');
+        setResendCooldown(60);
+        showMsg('인증 메일 요청이 짧은 시간에 여러 번 시도되어 일시적으로 제한되었습니다. 먼저 메일함(스팸함·프로모션함 포함)을 확인해 주시고, 메일이 없다면 1~2분 후 다시 시도해 주세요.', 'error');
       } else {
         showMsg('인증 메일 재발송 실패: ' + (err.message || '잠시 후 다시 시도해 주세요.'), 'error');
       }
@@ -2422,10 +2437,10 @@ export default function AuthGate({children}) {
               <button
                 type="button"
                 className="auth-btn-secondary"
-                disabled={busy}
+                disabled={busy || resendCooldown > 0}
                 onClick={handleResendEmail}
               >
-                인증 메일 다시 보내기
+                {resendCooldown > 0 ? `인증 메일 다시 보내기 (${resendCooldown}초 후)` : '인증 메일 다시 보내기'}
               </button>
 
               <button

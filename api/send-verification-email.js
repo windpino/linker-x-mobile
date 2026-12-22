@@ -1,7 +1,7 @@
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { generateVerificationEmailHtml, generateVerificationEmailPlainText } from '../functions/emailTemplates.js';
-import { buildClickableVerificationLink, resolveSafeAppOrigin, deliverVerificationEmail } from '../functions/emailDelivery.js';
+import { buildClickableVerificationLink, resolveSafeAppOrigin, deliverVerificationEmail, isCustomMailTransportConfigured } from '../functions/emailDelivery.js';
 
 const DEFAULT_ORIGIN = 'https://linker-x-mobile.vercel.app';
 const ADMIN_APP_NAME = 'vercel-email-admin';
@@ -40,6 +40,14 @@ export default async function handler(req, res) {
     return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
   }
 
+  if (!isCustomMailTransportConfigured()) {
+    return res.status(200).json({
+      ok: false,
+      status: 'not_configured',
+      reason: 'MAIL_TRANSPORT_NOT_CONFIGURED'
+    });
+  }
+
   const authHeader = String(req.headers?.authorization || '');
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
   const idToken = match?.[1]?.trim();
@@ -61,6 +69,9 @@ export default async function handler(req, res) {
     const user = await adminAuth.getUser(decoded.uid);
     if (user.disabled || !user.email) {
       return res.status(403).json({ ok: false, error: 'Account is disabled or missing email' });
+    }
+    if (user.emailVerified === true) {
+      return res.status(200).json({ ok: true, status: 'already_verified' });
     }
 
     let body = req.body;

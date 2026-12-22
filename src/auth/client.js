@@ -99,7 +99,7 @@ export async function sendBrandedVerificationEmail(user, signupTarget = 'new_ten
       ? window.location.origin
       : getContinueUrl();
 
-  if (authTargetMode !== 'emulator' && typeof window !== 'undefined') {
+  if (authTargetMode !== 'emulator' && typeof window !== 'undefined' && !customVerificationEmailUnavailable) {
     // Attempt 1: Vercel Serverless API (branded HTML + direct in-app clickable link)
     try {
       const idToken = await user.getIdToken();
@@ -111,29 +111,53 @@ export async function sendBrandedVerificationEmail(user, signupTarget = 'new_ten
         },
         body: JSON.stringify({ signupTarget: safeTarget, origin })
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        if (data?.status === 'sent') {
-          return { method: 'custom_vercel', provider: data.provider };
-        }
+      const data = await res.json().catch(() => ({}));
+      if (data?.status === 'sent') {
+        return { method: 'custom_vercel', provider: data.provider };
+      }
+      if (data?.status === 'already_verified') {
+        return { method: 'already_verified' };
+      }
+      if (data?.status === 'not_configured' || res.status === 404 || res.status === 503) {
+        customVerificationEmailUnavailable = true;
       }
     } catch {}
 
-    // Attempt 2: Firebase Cloud Function callable
-    try {
-      const fnRes = await callAuth('sendCustomVerificationEmail', {
-        signupTarget: safeTarget,
-        origin
-      });
-      if (fnRes?.status === 'sent') {
-        return { method: 'custom_function', provider: fnRes.provider };
+    // Attempt 2: Firebase Cloud Function callable (skip when custom mail transport is already known unconfigured)
+    if (!customVerificationEmailUnavailable && !unavailableCloudFunctions.has('sendCustomVerificationEmail')) {
+      try {
+        const fnRes = await callAuth('sendCustomVerificationEmail', {
+          signupTarget: safeTarget,
+          origin
+        });
+        if (fnRes?.status === 'sent') {
+          return { method: 'custom_function', provider: fnRes.provider };
+        }
+        if (fnRes?.status === 'not_configured') {
+          customVerificationEmailUnavailable = true;
+        }
+      } catch {
+        unavailableCloudFunctions.add('sendCustomVerificationEmail');
       }
-    } catch {}
+    }
   }
 
-  // Fallback: Firebase built-in verification email
+  // Fallback: Firebase built-in verification email (avoid consuming extra OOB quota)
   const continueUrl = buildVerifyContinueUrl(safeTarget);
-  await sendEmailVerification(user, { url: continueUrl, handleCodeInApp: true });
+  try {
+    await sendEmailVerification(user, { url: continueUrl, handleCodeInApp: false });
+  } catch (err) {
+    const code = String(err?.code || '');
+    if (
+      code === 'auth/unauthorized-continue-uri' ||
+      code === 'auth/invalid-continue-uri' ||
+      code === 'auth/missing-continue-uri'
+    ) {
+      await sendEmailVerification(user);
+    } else {
+      throw err;
+    }
+  }
   return { method: 'firebase_default' };
 }
 
@@ -602,11 +626,13 @@ export function cleanLocalCompanyData(cid) {
 const unavailableCloudFunctions = new Set();
 let vercelTenantRpcUnavailable = false;
 let vercelTenantRpcNotConfigured = false;
+let customVerificationEmailUnavailable = false;
 
 export function resetUnavailableCloudFunctions() {
   unavailableCloudFunctions.clear();
   vercelTenantRpcUnavailable = false;
   vercelTenantRpcNotConfigured = false;
+  customVerificationEmailUnavailable = false;
 }
 
 const SERVER_AUTHORITATIVE_CALLS = new Set([
