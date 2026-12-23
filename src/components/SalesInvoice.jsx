@@ -7,7 +7,11 @@ import PartnerSearchInput from './PartnerSearchInput';
 import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 import { matchesInitialSound, convertEnToKo } from '../utils/koreanUtils';
 import { getStaffWarehouse, isMainWarehouse } from '../utils/warehouseUtils';
-import { allocateUniqueNumericId } from '../utils/orderWarehouseUtils';
+import {
+  allocateUniqueNumericId,
+  computePartnerDayInvoiceNavigation,
+  isPureDepositSalesInvoice
+} from '../utils/orderWarehouseUtils';
 import './PurchaseInvoice.css';
 import './SalesManagementCommon.css';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
@@ -95,6 +99,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   // Track which invoice in the day's stack we are looking at
   const [currentIndex, setCurrentIndex] = useState(-1);
   const [partnerDayInvoices, setPartnerDayInvoices] = useState([]);
+  const [pendingNewInvoice, setPendingNewInvoice] = useState(null);
 
   const [saveStatus, setSaveStatus] = useState(''); // 'saving', 'saved', ''
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -275,6 +280,11 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
         };
       }
       setInvoiceData(nextData);
+      if (!isDep && nextData.partner && (nextData.isFromOrder || !isAlreadySaved)) {
+        setPendingNewInvoice(nextData);
+      } else {
+        setPendingNewInvoice(null);
+      }
 
       if (isDep && editingInvoice.partner) {
         setEditingPaymentSlipId(initialPaymentList[0]?.id || null);
@@ -305,16 +315,40 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   }, [editingInvoice, currentUser, userWH]);
 
   useEffect(() => {
-    if (invoiceData.id && mySalesInvoices.length > 0) {
-      const stack = mySalesInvoices.filter(inv => inv.partner === invoiceData.partner && inv.date === invoiceData.date);
-      setPartnerDayInvoices(stack);
-      const idx = stack.findIndex(inv => String(inv.id) === String(invoiceData.id));
-      setCurrentIndex(idx);
-    } else {
-      setPartnerDayInvoices([]);
-      setCurrentIndex(-1);
+    if (!pendingNewInvoice) return;
+    const curPartner = String(invoiceData?.partner || '').trim();
+    const curDate = String(invoiceData?.date || '').trim();
+    if (
+      String(pendingNewInvoice.partner || '').trim() !== curPartner ||
+      String(pendingNewInvoice.date || '').trim() !== curDate
+    ) {
+      setPendingNewInvoice(null);
+      return;
     }
-  }, [salesInvoices, invoiceData.id, invoiceData.partner, invoiceData.date, editingInvoice]);
+    const alreadySaved = mySalesInvoices.some(
+      (inv) => !isPureDepositSalesInvoice(inv) && String(inv.id) === String(pendingNewInvoice.id)
+    );
+    if (alreadySaved) {
+      setPendingNewInvoice(null);
+      return;
+    }
+    if (String(invoiceData?.id) === String(pendingNewInvoice.id) && invoiceData !== pendingNewInvoice) {
+      setPendingNewInvoice(invoiceData);
+    }
+  }, [invoiceData, mySalesInvoices, pendingNewInvoice]);
+
+  const dayNav = computePartnerDayInvoiceNavigation({
+    savedInvoices: mySalesInvoices,
+    partner: invoiceData.partner,
+    date: invoiceData.date,
+    currentInvoice: invoiceData,
+    pendingDraft: pendingNewInvoice
+  });
+
+  useEffect(() => {
+    setPartnerDayInvoices(dayNav.slots);
+    setCurrentIndex(dayNav.slotIndex);
+  }, [salesInvoices, invoiceData.id, invoiceData.partner, invoiceData.date, invoiceData.items?.length, editingInvoice, pendingNewInvoice?.id]);
 
   // Calculate previous outstanding balance for the current partner
   const getPreviousBalance = () => {
@@ -357,7 +391,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
       discount: 0,
       creator: currentUser?.name || '시스템'
     }));
-    
+    setPendingNewInvoice(null);
     setCurrentIndex(-1);
   };
 
@@ -653,32 +687,47 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
 
   const handleNewInvoice = () => {
     if (invoiceData.partner) {
-      setInvoiceData({ 
-        ...invoiceData, 
-        id: Date.now(), 
-        items: [], 
-        receivedAmount: 0, 
-        payments: { cash: 0, account: 0, card: 0, bill: 0 }, 
+      const reuseDraftId =
+        pendingNewInvoice &&
+        String(pendingNewInvoice.partner || '').trim() === String(invoiceData.partner || '').trim() &&
+        String(pendingNewInvoice.date || '').trim() === String(invoiceData.date || '').trim() &&
+        !mySalesInvoices.some((inv) => String(inv.id) === String(pendingNewInvoice.id))
+          ? pendingNewInvoice.id
+          : allocateUniqueNumericId(salesInvoices, Date.now());
+      const freshDraft = {
+        ...invoiceData,
+        id: reuseDraftId,
+        items: [],
+        receivedAmount: 0,
+        payments: { cash: 0, account: 0, card: 0, bill: 0 },
         paymentList: [],
-        discount: 0, 
-        creator: currentUser?.name || '시스템', 
-        manager: currentUser?.name || staffList[0]?.name || '', 
-        warehouse: userWH 
-      });
-      setCurrentIndex(partnerDayInvoices.length);
+        discount: 0,
+        salesOrderId: null,
+        orderId: null,
+        isFromOrder: false,
+        creator: currentUser?.name || '시스템',
+        manager: currentUser?.name || staffList[0]?.name || '',
+        warehouse: userWH
+      };
+      setPendingNewInvoice(freshDraft);
+      setInvoiceData(freshDraft);
     } else {
-      setInvoiceData({ 
-        ...invoiceData, 
-        id: Date.now(), 
-        partner: '', 
-        items: [], 
-        receivedAmount: 0, 
-        payments: { cash: 0, account: 0, card: 0, bill: 0 }, 
+      setPendingNewInvoice(null);
+      setInvoiceData({
+        ...invoiceData,
+        id: allocateUniqueNumericId(salesInvoices, Date.now()),
+        partner: '',
+        items: [],
+        receivedAmount: 0,
+        payments: { cash: 0, account: 0, card: 0, bill: 0 },
         paymentList: [],
-        discount: 0, 
-        creator: currentUser?.name || '시스템', 
-        manager: currentUser?.name || staffList[0]?.name || '', 
-        warehouse: userWH 
+        discount: 0,
+        salesOrderId: null,
+        orderId: null,
+        isFromOrder: false,
+        creator: currentUser?.name || '시스템',
+        manager: currentUser?.name || staffList[0]?.name || '',
+        warehouse: userWH
       });
       setCurrentIndex(-1);
     }
@@ -914,9 +963,6 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     setInvoiceData(updatedInvoice);
     handleAutoSave(updatedInvoice);
     
-    // 첫 품목 추가 시 인덱스 설정
-    if (currentIndex === -1) setCurrentIndex(0);
-    
     setSearchItem(''); setQty(1); setPrice(0); setSelectedProduct(null);
     // Focus back to product search for next item
     setTimeout(() => productInputRef.current?.focus(), 10);
@@ -1069,7 +1115,6 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     setInvoiceData(updatedInvoice);
     handleAutoSave(updatedInvoice);
 
-    if (currentIndex === -1) setCurrentIndex(0);
     setSearchItem('');
     setSelectedProduct(null);
     setShowProductSuggestions(false);
@@ -1321,26 +1366,29 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     >
                       <Printer size={14} color="#64748b" /> 영수증 출력
                     </button>
-                    {partnerDayInvoices.length >= 1 && (
+                    {dayNav.totalCount >= 1 && (
                       <div style={{ borderTop: '1px solid #f1f5f9', padding: '6px 14px', fontSize: '0.78rem', color: '#64748b', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span>당일 전표: {currentIndex >= 0 ? currentIndex + 1 : partnerDayInvoices.length + 1}/{currentIndex >= 0 ? partnerDayInvoices.length : partnerDayInvoices.length + 1}</span>
+                        <span>당일 전표: {dayNav.label}</span>
                         <div style={{ display: 'flex', gap: '6px' }}>
                           <button
-                            disabled={partnerDayInvoices.length === 0 || currentIndex === 0}
+                            type="button"
+                            disabled={!dayNav.canGoPrev}
                             onClick={() => {
-                              const prevIdx = currentIndex >= 0 ? currentIndex - 1 : partnerDayInvoices.length - 1;
-                              const prev = partnerDayInvoices[prevIdx];
-                              if (prev) { setInvoiceData({ ...prev }); setCurrentIndex(prevIdx); }
+                              if (!dayNav.canGoPrev) return;
+                              const prev = dayNav.slots[dayNav.slotIndex - 1];
+                              if (prev) setInvoiceData({ ...prev });
                             }}
-                            style={{ padding: '2px 6px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff', cursor: (partnerDayInvoices.length === 0 || currentIndex === 0) ? 'not-allowed' : 'pointer' }}
+                            style={{ padding: '2px 6px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff', cursor: !dayNav.canGoPrev ? 'not-allowed' : 'pointer' }}
                           >◀</button>
                           <button
-                            disabled={currentIndex === -1 || currentIndex >= partnerDayInvoices.length - 1}
+                            type="button"
+                            disabled={!dayNav.canGoNext}
                             onClick={() => {
-                              const nxt = partnerDayInvoices[currentIndex + 1];
-                              if (nxt) { setInvoiceData({ ...nxt }); setCurrentIndex(currentIndex + 1); }
+                              if (!dayNav.canGoNext) return;
+                              const nxt = dayNav.slots[dayNav.slotIndex + 1];
+                              if (nxt) setInvoiceData({ ...nxt });
                             }}
-                            style={{ padding: '2px 6px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff', cursor: (currentIndex === -1 || currentIndex >= partnerDayInvoices.length - 1) ? 'not-allowed' : 'pointer' }}
+                            style={{ padding: '2px 6px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff', cursor: !dayNav.canGoNext ? 'not-allowed' : 'pointer' }}
                           >▶</button>
                         </div>
                       </div>
@@ -1395,30 +1443,79 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     }
                   }} 
                   onSelect={(partner) => {
-                    // 같은 거래처 재선택 시 항상 신규 매출전표를 생성 (기존 당일 전표 덮어쓰기 방지)
-                    const targetMgr = currentUser?.name || invoiceData.manager;
-                    setInvoiceData(prev => ({
-                      ...prev,
-                      id: allocateUniqueNumericId(salesInvoices, Date.now()),
-                      partner: partner.name,
-                      manager: targetMgr,
-                      warehouse: getStaffWarehouse(targetMgr, staffList, warehouses, currentUser),
-                      items: [],
-                      receivedAmount: 0,
-                      payments: { cash: 0, account: 0, card: 0, bill: 0 },
-                      paymentList: [],
-                      discount: 0,
-                      salesOrderId: null,
-                      orderId: null,
-                      isFromOrder: false,
-                      creator: currentUser?.name || '시스템'
-                    }));
-                    setCurrentIndex(-1);
+                    setPendingNewInvoice(null);
+                    const stack = mySalesInvoices.filter(inv =>
+                      !isPureDepositSalesInvoice(inv) &&
+                      inv.partner === partner.name &&
+                      inv.date === invoiceData.date
+                    );
+                    if (stack.length > 0 && !editingInvoice) {
+                      const lastSaved = stack[stack.length - 1];
+                      setInvoiceData({ ...lastSaved });
+                    } else {
+                      const targetMgr = currentUser?.name || invoiceData.manager;
+                      setInvoiceData(prev => ({
+                        ...prev,
+                        id: allocateUniqueNumericId(salesInvoices, Date.now()),
+                        partner: partner.name,
+                        manager: targetMgr,
+                        warehouse: getStaffWarehouse(targetMgr, staffList, warehouses, currentUser),
+                        items: [],
+                        receivedAmount: 0,
+                        payments: { cash: 0, account: 0, card: 0, bill: 0 },
+                        paymentList: [],
+                        discount: 0,
+                        salesOrderId: null,
+                        orderId: null,
+                        isFromOrder: false,
+                        creator: currentUser?.name || '시스템'
+                      }));
+                    }
                     productInputRef.current?.focus();
                   }}
                   autoFocus={!invoiceData.partner}
                 />
               </div>
+
+              {invoiceData.partner && dayNav.totalCount > 0 && (
+                <div style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '2px',
+                  height: '34px',
+                  padding: '0 6px',
+                  borderRadius: '6px',
+                  backgroundColor: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                  color: '#1e40af',
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap'
+                }}>
+                  <button
+                    type="button"
+                    disabled={!dayNav.canGoPrev}
+                    onClick={() => {
+                      if (!dayNav.canGoPrev) return;
+                      const prev = dayNav.slots[dayNav.slotIndex - 1];
+                      if (prev) setInvoiceData({ ...prev });
+                    }}
+                    style={{ background: 'none', border: 'none', padding: '0 3px', cursor: !dayNav.canGoPrev ? 'not-allowed' : 'pointer', color: !dayNav.canGoPrev ? '#93c5fd' : '#1d4ed8', fontWeight: 900 }}
+                  >◀</button>
+                  <span>{dayNav.label}</span>
+                  <button
+                    type="button"
+                    disabled={!dayNav.canGoNext}
+                    onClick={() => {
+                      if (!dayNav.canGoNext) return;
+                      const nxt = dayNav.slots[dayNav.slotIndex + 1];
+                      if (nxt) setInvoiceData({ ...nxt });
+                    }}
+                    style={{ background: 'none', border: 'none', padding: '0 3px', cursor: !dayNav.canGoNext ? 'not-allowed' : 'pointer', color: !dayNav.canGoNext ? '#93c5fd' : '#1d4ed8', fontWeight: 900 }}
+                  >▶</button>
+                </div>
+              )}
 
               {/* [ 가리기/펼치기 버튼 ] (작게 오른쪽 끝에 상하화살표로) */}
               <button

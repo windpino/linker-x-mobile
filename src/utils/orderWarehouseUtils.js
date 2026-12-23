@@ -724,3 +724,119 @@ export function allocateUniqueNumericId(existingList = [], seed = Date.now()) {
   }
   return candidate;
 }
+
+export function isPureDepositSalesInvoice(inv) {
+  if (!inv || typeof inv !== 'object') return false;
+  const hasItems = Array.isArray(inv.items) && inv.items.length > 0;
+  if (hasItems) return false;
+  return Boolean(
+    inv.isDepositOnly ||
+    inv.type === 'deposit' ||
+    inv.memo === '입금전표' ||
+    Number(inv.receivedAmount) > 0
+  );
+}
+
+/**
+ * Builds the ordered same-day invoice slots for (partner, date) including any
+ * active unsaved new-invoice draft (`pendingDraft` or non-empty/from-order `currentInvoice`),
+ * and formats the label as `${totalCount} / ${currentNumber}` (전체 건수 / 현재 순번).
+ *
+ * Examples:
+ * - 0 saved, blank current, no pendingDraft -> totalCount: 0, currentNumber: 0, label: '0 / 0'
+ * - 1 saved (viewing 1st) -> totalCount: 1, currentNumber: 1, label: '1 / 1'
+ * - Click 새전표 on 1/1 -> pendingDraft added (viewing 2nd) -> totalCount: 2, currentNumber: 2, label: '2 / 2'
+ * - Click ◀ to 1st while pendingDraft exists -> viewing 1st of 2 -> totalCount: 2, currentNumber: 1, label: '2 / 1'
+ * - Click ▶ back to 2nd -> viewing 2nd of 2 -> totalCount: 2, currentNumber: 2, label: '2 / 2'
+ */
+export function computePartnerDayInvoiceNavigation({
+  savedInvoices = [],
+  partner = '',
+  date = '',
+  currentInvoice = null,
+  pendingDraft = null
+} = {}) {
+  const cleanPartner = String(partner || '').trim();
+  const cleanDate = String(date || '').trim();
+  if (!cleanPartner || !cleanDate) {
+    return {
+      slots: [],
+      slotIndex: -1,
+      totalCount: 0,
+      currentNumber: 0,
+      label: '0 / 0',
+      canGoPrev: false,
+      canGoNext: false
+    };
+  }
+
+  const baseSaved = (Array.isArray(savedInvoices) ? savedInvoices : []).filter((inv) => {
+    if (!inv || typeof inv !== 'object') return false;
+    if (isPureDepositSalesInvoice(inv)) return false;
+    return String(inv.partner || '').trim() === cleanPartner && String(inv.date || '').trim() === cleanDate;
+  });
+
+  const slots = [...baseSaved];
+  const hasId = (id) => id !== undefined && id !== null && slots.some((s) => String(s.id) === String(id));
+
+  const draftMatchesScope =
+    pendingDraft &&
+    typeof pendingDraft === 'object' &&
+    String(pendingDraft.partner || '').trim() === cleanPartner &&
+    String(pendingDraft.date || '').trim() === cleanDate &&
+    !hasId(pendingDraft.id);
+
+  if (draftMatchesScope) {
+    const liveDraft =
+      currentInvoice && String(currentInvoice.id) === String(pendingDraft.id)
+        ? currentInvoice
+        : pendingDraft;
+    slots.push(liveDraft);
+  } else if (
+    currentInvoice &&
+    typeof currentInvoice === 'object' &&
+    String(currentInvoice.partner || '').trim() === cleanPartner &&
+    String(currentInvoice.date || '').trim() === cleanDate &&
+    !isPureDepositSalesInvoice(currentInvoice) &&
+    !hasId(currentInvoice.id) &&
+    (
+      (Array.isArray(currentInvoice.items) && currentInvoice.items.length > 0) ||
+      Boolean(currentInvoice.isFromOrder)
+    )
+  ) {
+    slots.push(currentInvoice);
+  }
+
+  if (slots.length === 0) {
+    return {
+      slots: [],
+      slotIndex: -1,
+      totalCount: 0,
+      currentNumber: 0,
+      label: '0 / 0',
+      canGoPrev: false,
+      canGoNext: false
+    };
+  }
+
+  let slotIndex = currentInvoice && currentInvoice.id !== undefined && currentInvoice.id !== null
+    ? slots.findIndex((s) => String(s.id) === String(currentInvoice.id))
+    : -1;
+
+  if (slotIndex === -1) {
+    slotIndex = slots.length - 1;
+  }
+
+  const totalCount = slots.length;
+  const currentNumber = slotIndex + 1;
+
+  return {
+    slots,
+    slotIndex,
+    totalCount,
+    currentNumber,
+    label: `${totalCount} / ${currentNumber}`,
+    canGoPrev: slotIndex > 0,
+    canGoNext: slotIndex >= 0 && slotIndex < totalCount - 1
+  };
+}
