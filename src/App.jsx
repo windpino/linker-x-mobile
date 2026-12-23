@@ -587,10 +587,10 @@ function App({ authSession }) {
     setIsQuotationManagementOpen(true);
   };
   const [orderListSelectedStaff, setOrderListSelectedStaff] = useState(() => 'all');
-  const [orderListStatusFilter, setOrderListStatusFilter] = useState('all');
+  const [orderListStatusFilter, setOrderListStatusFilter] = useState('waiting');
   const [orderListInitialTab, setOrderListInitialTab] = useState('list');
 
-  const openOrderList = (staffName = null, date = null, initialStatus = 'all', tab = 'list') => {
+  const openOrderList = (staffName = null, date = null, initialStatus = 'waiting', tab = 'list') => {
     setOrderListSelectedStaff(staffName || 'all');
     setOrderListInitialTab(tab || 'list');
     if (initialStatus) {
@@ -603,7 +603,7 @@ function App({ authSession }) {
   };
 
   const openLoadingCheck = () => {
-    openOrderList(currentUser?.name || null, null, 'all', 'summary');
+    openOrderList(currentUser?.name || null, null, 'waiting', 'summary');
   };
   const [isCashReportOpen, setIsCashReportOpen] = useState(false);
   const [cashReportTab, setCashReportTab] = useState('결산');
@@ -6315,7 +6315,7 @@ function App({ authSession }) {
           onOpenSalesInvoiceList={openSalesInvoiceList}
           onOpenSalesLedger={openSalesLedger}
           onOpenSalesOrder={() => { setEditingOrder(null); setIsSalesOrderOpen(true); }}
-          onOpenOrderList={() => openOrderList(null, null, 'all', 'list')}
+          onOpenOrderList={() => openOrderList(null, null, 'waiting', 'list')}
           onOpenLoadingCheck={openLoadingCheck}
           onOpenQuotation={() => { setEditingQuotation(null); setIsQuotationOpen(true); }}
           onOpenQuotationManagement={openQuotationManagement}
@@ -6400,7 +6400,7 @@ function App({ authSession }) {
               sales_invoice_list:         () => openSalesInvoiceList(),
               sales_ledger:               () => openSalesLedger(),
               sales_order:                () => { setEditingOrder(null); setOrderingPartner(null); setIsSalesOrderOpen(true); },
-              order_list:                 () => openOrderList(null, null, 'all', 'list'),
+              order_list:                 () => openOrderList(null, null, 'waiting', 'list'),
               quotation:                  () => { setEditingQuotation(null); setIsQuotationOpen(true); },
               quotation_list:             () => openQuotationManagement(),
               account:                    () => setIsAccountManagerOpen(true),
@@ -7327,7 +7327,7 @@ function App({ authSession }) {
           flushOrderLoadingSync();
           setIsOrderListOpen(false); 
           setOrderListSelectedStaff(currentUser?.name || 'all'); 
-          setOrderListStatusFilter('all');
+          setOrderListStatusFilter('waiting');
         }} 
         salesOrders={salesOrders} 
         salesInvoices={salesInvoices}
@@ -8786,7 +8786,7 @@ function App({ authSession }) {
             setIsSalesInvoiceOpen(false);
             setIsInventoryTransferOpen(false);
             window.dispatchEvent(new CustomEvent('linkerx_close_mobile_menu'));
-            openOrderList(currentUser?.name || null, null, 'all', 'list');
+            openOrderList(currentUser?.name || null, null, 'waiting', 'list');
           }}
           onOpenInventoryTransfer={() => {
             if (!hasMobileMenuPermission(currentUser, '모바일_재고이동')) {

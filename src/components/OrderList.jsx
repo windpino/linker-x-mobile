@@ -146,7 +146,7 @@ const OrderList = ({
   }, [inventory]);
   const [activeTab, setActiveTab] = useState(initialTab || 'list');
   const [printConfig, setPrintConfig] = useState(null); // { order, copies: 1 }
-  const [statusFilter, setStatusFilter] = useState(initialStatusFilter || 'all'); // 'all', 'waiting', 'completed'
+  const [statusFilter, setStatusFilter] = useState(initialStatusFilter || 'waiting'); // 'all', 'waiting', 'completed'
 
   React.useEffect(() => {
     if (activeTab === 'summary' && currentUser?.name && selectedStaff === 'all' && (!initialSelectedStaff || initialSelectedStaff === 'all')) {
@@ -428,11 +428,12 @@ const OrderList = ({
   }, [staffOrders, statusFilter, isOrderCompleted]);
 
   // 카테고리 집계 기준: 'large' (대분류), 'medium' (중분류), 'small' (소분류)
+  // 기본값은 소분류('small'), 이후 변경값은 localStorage(v2 키)로 기억
   const [categoryLevel, setCategoryLevel] = useState(() => {
     try {
-      return localStorage.getItem('order_list_category_level') || 'large';
+      return localStorage.getItem('order_list_category_level_v2') || 'small';
     } catch {
-      return 'large';
+      return 'small';
     }
   });
   const [selectedCategory, setSelectedCategory] = useState('all');
@@ -1382,7 +1383,7 @@ const OrderList = ({
                     onChange={(e) => {
                       const newLevel = e.target.value;
                       setCategoryLevel(newLevel);
-                      try { localStorage.setItem('order_list_category_level', newLevel); } catch {}
+                      try { localStorage.setItem('order_list_category_level_v2', newLevel); } catch {}
                       setSelectedCategory('all');
                     }}
                     style={{
