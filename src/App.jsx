@@ -3069,100 +3069,110 @@ function App({ authSession }) {
       const nextInv = { ...prevInventory };
       const deletedIds = new Set();
       const revertedMovements = [];
-
-      // 1. 주문서 ID(salesOrderId / orderId) 또는 연결된 매출전표(salesInvoiceId)에 매핑된 모든 이동 내역 탐색
-      const idMatches = prevTransfers.filter(h => 
-        String(h.salesOrderId) === String(id) || 
-        String(h.orderId) === String(id) ||
-        (targetOrder?.salesInvoiceId && String(h.salesInvoiceId) === String(targetOrder.salesInvoiceId))
+      const currentSalesInvoicesForDelete = Array.isArray(salesInvoicesRef.current) ? salesInvoicesRef.current : (salesInvoices || []);
+      const isInvoicedOrder = Boolean(
+        targetOrder && (
+          targetOrder.salesInvoiceId ||
+          currentSalesInvoicesForDelete.some(inv => inv && (String(inv.salesOrderId) === String(id) || String(inv.orderId) === String(id)))
+        )
       );
+      const isInvoiceOwnedTransfer = (h) => Boolean(h && (h.salesInvoiceId || h.to === '매출출고' || (typeof h.to === 'string' && h.to.includes('매출'))));
 
-      for (const match of idMatches) {
-        const { from, to, item, qty } = match;
-        const numQty = Number(qty) || 0;
-        if (from && to && item && numQty > 0) {
-          if (!nextInv[from]) nextInv[from] = { ...(prevInventory[from] || {}) };
-          if (!nextInv[to]) nextInv[to] = { ...(prevInventory[to] || {}) };
+      if (!isInvoicedOrder) {
+        // 1. 주문서 ID(salesOrderId / orderId)에 매핑된 비전표 이동 내역만 탐색 (매출전표 소유 내역은 절대 건드리지 않음)
+        const idMatches = prevTransfers.filter(h =>
+          !isInvoiceOwnedTransfer(h) &&
+          (String(h.salesOrderId) === String(id) || String(h.orderId) === String(id))
+        );
+
+        for (const match of idMatches) {
+          const { from, to, item, qty } = match;
+          const numQty = Number(qty) || 0;
+          if (from && to && item && numQty > 0) {
+            if (!nextInv[from]) nextInv[from] = { ...(prevInventory[from] || {}) };
+            if (!nextInv[to]) nextInv[to] = { ...(prevInventory[to] || {}) };
+            
+            if (to === '매출출고') {
+              nextInv[from][item] = (nextInv[from][item] || 0) + numQty;
+            } else if (from === '매입입고') {
+              nextInv[to][item] = (nextInv[to][item] || 0) - numQty;
+            } else {
+              nextInv[from][item] = (nextInv[from][item] || 0) + numQty;
+              nextInv[to][item] = (nextInv[to][item] || 0) - numQty;
+            }
+
+            revertedMovements.push({ from, to, item, qty: numQty });
+          }
+          deletedIds.add(String(match.id));
+        }
+
+        // 2. targetOrder의 품목 목록(items 또는 itemsText 파싱) 기반 상차/창고이동 내역 역복구 및 삭제
+        if (targetOrder) {
+          const orderFromWH = targetOrder.outWarehouse || '본사창고';
+          const orderToWH = targetOrder.inWarehouse || (warehouses.find(w => w.isVehicle)?.name || '차량');
           
-          if (to === '매출출고') {
-            nextInv[from][item] = (nextInv[from][item] || 0) + numQty;
-          } else if (from === '매입입고') {
-            nextInv[to][item] = (nextInv[to][item] || 0) - numQty;
-          } else {
-            nextInv[from][item] = (nextInv[from][item] || 0) + numQty;
-            nextInv[to][item] = (nextInv[to][item] || 0) - numQty;
+          let orderItems = [];
+          if (Array.isArray(targetOrder.items) && targetOrder.items.length > 0) {
+            orderItems = targetOrder.items;
+          } else if (typeof targetOrder.itemsText === 'string' && targetOrder.itemsText.trim()) {
+            const tokens = targetOrder.itemsText.trim().split(/\s+/);
+            orderItems = tokens.map(token => {
+              const match = token.match(/^([^\d]+)(\d+)?$/);
+              if (match) {
+                const namePart = match[1].trim();
+                const qtyPart = parseInt(match[2] || '1', 10);
+                const found = products.find(p => p.name === namePart || p.abbreviation === namePart);
+                return {
+                  name: found ? found.name : namePart,
+                  qty: qtyPart,
+                  loaded: true
+                };
+              }
+              return null;
+            }).filter(Boolean);
           }
 
-          revertedMovements.push({ from, to, item, qty: numQty });
-        }
-        deletedIds.add(String(match.id));
-      }
+          for (const item of orderItems) {
+            const itemFromWH = item.outWarehouse || orderFromWH;
+            const itemToWH = item.inWarehouse || orderToWH;
+            const itemQty = Number(item.qty) || 0;
 
-      // 2. targetOrder의 품목 목록(items 또는 itemsText 파싱) 기반 상차/창고이동 내역 역복구 및 삭제
-      if (targetOrder) {
-        const orderFromWH = targetOrder.outWarehouse || '본사창고';
-        const orderToWH = targetOrder.inWarehouse || (warehouses.find(w => w.isVehicle)?.name || '차량');
-        
-        let orderItems = [];
-        if (Array.isArray(targetOrder.items) && targetOrder.items.length > 0) {
-          orderItems = targetOrder.items;
-        } else if (typeof targetOrder.itemsText === 'string' && targetOrder.itemsText.trim()) {
-          const tokens = targetOrder.itemsText.trim().split(/\s+/);
-          orderItems = tokens.map(token => {
-            const match = token.match(/^([^\d]+)(\d+)?$/);
-            if (match) {
-              const namePart = match[1].trim();
-              const qtyPart = parseInt(match[2] || '1', 10);
-              const found = products.find(p => p.name === namePart || p.abbreviation === namePart);
-              return {
-                name: found ? found.name : namePart,
-                qty: qtyPart,
-                loaded: true
-              };
-            }
-            return null;
-          }).filter(Boolean);
-        }
+            const matchedCount = revertedMovements.filter(m => m.item === item.name && m.from === itemFromWH && m.to === itemToWH).length;
+            
+            if (itemQty > 0 && (item.loaded || matchedCount === 0)) {
+              const unlinkedMatches = [...prevTransfers]
+                .filter(h =>
+                  !isInvoiceOwnedTransfer(h) &&
+                  !deletedIds.has(String(h.id)) &&
+                  h.date === targetOrder.date &&
+                  h.item === item.name &&
+                  (
+                    (h.from === itemFromWH && h.to === itemToWH) ||
+                    (h.memo === '상차(자동이동)' || (typeof h.memo === 'string' && (h.memo.includes('상차') || h.memo.includes(String(id)) || (targetOrder.partner && h.memo.includes(targetOrder.partner)))))
+                  )
+                );
 
-        for (const item of orderItems) {
-          const itemFromWH = item.outWarehouse || orderFromWH;
-          const itemToWH = item.inWarehouse || orderToWH;
-          const itemQty = Number(item.qty) || 0;
+              for (const unlinkedMatch of unlinkedMatches) {
+                const uQty = Number(unlinkedMatch.qty) || 0;
+                const uFrom = unlinkedMatch.from;
+                const uTo = unlinkedMatch.to;
 
-          const matchedCount = revertedMovements.filter(m => m.item === item.name && m.from === itemFromWH && m.to === itemToWH).length;
-          
-          if (itemQty > 0 && (item.loaded || matchedCount === 0)) {
-            const unlinkedMatches = [...prevTransfers]
-              .filter(h => 
-                !deletedIds.has(String(h.id)) &&
-                h.date === targetOrder.date &&
-                h.item === item.name &&
-                (
-                  (h.from === itemFromWH && h.to === itemToWH) ||
-                  (h.memo === '상차(자동이동)' || (typeof h.memo === 'string' && (h.memo.includes('상차') || h.memo.includes(String(id)) || (targetOrder.partner && h.memo.includes(targetOrder.partner)))))
-                )
-              );
-
-            for (const unlinkedMatch of unlinkedMatches) {
-              const uQty = Number(unlinkedMatch.qty) || 0;
-              const uFrom = unlinkedMatch.from;
-              const uTo = unlinkedMatch.to;
-
-              if (uFrom && uTo && item.name && uQty > 0) {
-                if (!nextInv[uFrom]) nextInv[uFrom] = { ...(prevInventory[uFrom] || {}) };
-                if (!nextInv[uTo]) nextInv[uTo] = { ...(prevInventory[uTo] || {}) };
-                if (uTo === '매출출고') {
-                  nextInv[uFrom][item.name] = (nextInv[uFrom][item.name] || 0) + uQty;
-                } else if (uFrom === '매입입고') {
-                  nextInv[uTo][item.name] = (nextInv[uTo][item.name] || 0) - uQty;
-                } else {
-                  nextInv[uFrom][item.name] = (nextInv[uFrom][item.name] || 0) + uQty;
-                  nextInv[uTo][item.name] = (nextInv[uTo][item.name] || 0) - uQty;
+                if (uFrom && uTo && item.name && uQty > 0) {
+                  if (!nextInv[uFrom]) nextInv[uFrom] = { ...(prevInventory[uFrom] || {}) };
+                  if (!nextInv[uTo]) nextInv[uTo] = { ...(prevInventory[uTo] || {}) };
+                  if (uTo === '매출출고') {
+                    nextInv[uFrom][item.name] = (nextInv[uFrom][item.name] || 0) + uQty;
+                  } else if (uFrom === '매입입고') {
+                    nextInv[uTo][item.name] = (nextInv[uTo][item.name] || 0) - uQty;
+                  } else {
+                    nextInv[uFrom][item.name] = (nextInv[uFrom][item.name] || 0) + uQty;
+                    nextInv[uTo][item.name] = (nextInv[uTo][item.name] || 0) - uQty;
+                  }
+                  revertedMovements.push({ from: uFrom, to: uTo, item: item.name, qty: uQty });
                 }
-                revertedMovements.push({ from: uFrom, to: uTo, item: item.name, qty: uQty });
-              }
 
-              deletedIds.add(String(unlinkedMatch.id));
+                deletedIds.add(String(unlinkedMatch.id));
+              }
             }
           }
         }
@@ -3226,12 +3236,19 @@ function App({ authSession }) {
         subCategory: '수주',
         type: '삭제',
         title: `수주서 삭제 (${targetOrder?.partner || '미지정'})`,
-        detail: `수주일자: ${targetOrder?.date || '-'} | 품목: ${orderItemsSummary} | 합계: ${(targetOrder?.totalPrice || targetOrder?.totalAmount || 0).toLocaleString()}원 | 상차 재고 원상 복구 및 창고이동 내역 삭제 완료${revertSummary}`,
+        detail: isInvoicedOrder
+          ? `수주일자: ${targetOrder?.date || '-'} | 품목: ${orderItemsSummary} | 합계: ${(targetOrder?.totalPrice || targetOrder?.totalAmount || 0).toLocaleString()}원 | 매출전표 발행 완료 건 — 전표 및 재고 내역 유지`
+          : `수주일자: ${targetOrder?.date || '-'} | 품목: ${orderItemsSummary} | 합계: ${(targetOrder?.totalPrice || targetOrder?.totalAmount || 0).toLocaleString()}원 | 상차 재고 원상 복구 및 창고이동 내역 삭제 완료${revertSummary}`,
         user: currentUser?.name || '시스템',
         targetId: String(id)
       }).catch(console.warn);
 
-      showToast('수주서가 삭제되었습니다.', 'info');
+      showToast(
+        isInvoicedOrder
+          ? '수주서가 삭제되었습니다. (발행된 매출전표는 그대로 유지됩니다)'
+          : '수주서가 삭제되었습니다.',
+        'info'
+      );
       return true;
     } catch (err) {
       salesOrdersRef.current = prevSalesOrders;

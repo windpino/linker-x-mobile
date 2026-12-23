@@ -1246,7 +1246,7 @@ const OrderList = ({
         flex: isMobileView ? '1 1 0%' : undefined,
         minHeight: isMobileView ? 0 : undefined,
         maxHeight: isMobileView ? 'none' : undefined,
-        gridTemplateColumns: isMobileView ? undefined : '300px 1fr', 
+        gridTemplateColumns: isMobileView ? undefined : '380px 1fr', 
         gap: isMobileView ? '8px' : '20px',
         backgroundColor: isMobileView ? '#f8fafc' : 'transparent',
         overflow: isMobileView ? 'hidden' : undefined,
@@ -1535,7 +1535,7 @@ const OrderList = ({
                     const categoryTotalQty = Object.values(items).reduce((acc, curr) => acc + (curr.totalQty || 0), 0);
                     const categoryStockSum = Object.keys(items).reduce((acc, pName) => acc + getProductStockInWarehouse(pName, activeCurrentWarehouse), 0);
                     const catDiffInfo = computeOrderSummaryDiff(categoryStockSum, categoryTotalQty);
-                    const catDiffColor = catDiffInfo.diff < 0 ? '#fca5a5' : (catDiffInfo.diff > 0 ? '#93c5fd' : '#e2e8f0');
+                    const catDiffColor = catDiffInfo.diff < 0 ? '#fecaca' : (catDiffInfo.diff > 0 ? '#dbeafe' : '#f1f5f9');
 
                     return (
                       <div key={category} style={{
@@ -1550,8 +1550,8 @@ const OrderList = ({
                         {/* 카테고리 합계 헤더 (품목 행과 확연히 구분되는 다크 카테고리 띠) */}
                         <div className="mobile-work-row order-category-summary-header" style={{
                           padding: '8px 10px',
-                          backgroundColor: '#0f172a',
-                          backgroundImage: `linear-gradient(90deg, ${catBarStyle.badgeBg}42 0%, rgba(15, 23, 42, 0.96) 72%)`,
+                          backgroundColor: '#1d4ed8',
+                          backgroundImage: 'linear-gradient(90deg, #2563eb 0%, #1e40af 100%)',
                           borderBottom: `2px solid ${catBarStyle.badgeBg}`,
                           display: 'flex',
                           justifyContent: 'space-between',
@@ -1575,7 +1575,7 @@ const OrderList = ({
                             </span>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-                            <span style={{ minWidth: '44px', textAlign: 'right', fontSize: '0.76rem', fontWeight: 800, color: categoryStockSum < 0 ? '#fca5a5' : '#7dd3fc' }}>
+                            <span style={{ minWidth: '44px', textAlign: 'right', fontSize: '0.76rem', fontWeight: 800, color: categoryStockSum < 0 ? '#fecaca' : '#e0f2fe' }}>
                               {categoryStockSum.toLocaleString()}
                             </span>
                             <span style={{ minWidth: '40px', textAlign: 'right', fontSize: '0.76rem', fontWeight: 800, color: '#fde68a' }}>
@@ -1587,7 +1587,7 @@ const OrderList = ({
                               fontSize: '0.78rem',
                               fontWeight: 900,
                               color: catDiffColor,
-                              backgroundColor: 'rgba(255,255,255,0.1)',
+                              backgroundColor: 'rgba(15, 23, 42, 0.28)',
                               padding: '1px 5px',
                               borderRadius: '4px'
                             }}>
@@ -1625,8 +1625,8 @@ const OrderList = ({
                                   gap: '6px',
                                   padding: '10px 10px',
                                   borderBottom: idx === Object.keys(items).length - 1 ? 'none' : '1px solid var(--lx-m-line)',
-                                  backgroundColor: isAllLoaded ? '#065f46' : (isPartiallyLoaded ? '#ecfdf5' : 'var(--lx-m-panel)'),
-                                  color: isAllLoaded ? '#ffffff' : 'var(--lx-m-ink)',
+                                  backgroundColor: isAllLoaded ? '#1e293b' : (isPartiallyLoaded ? '#eff6ff' : '#ffffff'),
+                                  color: isAllLoaded ? '#ffffff' : '#0f172a',
                                   cursor: 'pointer',
                                   transition: 'all 0.15s ease'
                                 }}
@@ -1634,7 +1634,7 @@ const OrderList = ({
                               >
                                 <span className="mobile-work-long-label" style={{
                                   fontWeight: 800,
-                                  color: isAllLoaded ? '#ffffff' : 'var(--lx-m-ink)',
+                                  color: isAllLoaded ? '#ffffff' : '#0f172a',
                                   fontSize: '0.94rem',
                                   lineHeight: 1.3,
                                   flex: 1,
