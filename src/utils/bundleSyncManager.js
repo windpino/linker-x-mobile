@@ -678,7 +678,6 @@ export const prepareBundleWithMetrics = (companyId, colName, list, options = {})
       )
     : rawArr;
 
-  const isLegacyAllowed = targetId === 'no1dmkr';
   const requiresName = colName === 'products' || colName === 'partners' || colName === 'warehouses' || colName === 'categories';
 
   for (let i = 0; i < candidateItems.length; i++) {
@@ -700,7 +699,6 @@ export const prepareBundleWithMetrics = (companyId, colName, list, options = {})
     }
 
     if (item.companyId && String(item.companyId) !== targetId) continue;
-    if (!item.companyId && !isLegacyAllowed) continue;
     const docIdStr = String(item._docId || '');
     if (targetId !== 'no1dmkr') {
       if (docIdStr.startsWith('no1dmkr_') || docIdStr.startsWith('rep_no1dmkr_') || rawIdStr.startsWith('rep_no1dmkr_')) {

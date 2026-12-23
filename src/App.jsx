@@ -60,6 +60,7 @@ import AccountManagement from './components/AccountManagement';
 import ScheduleList from './components/ScheduleList';
 import ScheduleRegistration from './components/ScheduleRegistration';
 import ScheduleTypeManagement from './components/ScheduleTypeManagement';
+import { buildDefaultScheduleTypes, normalizeScheduleTypes } from './utils/scheduleTypeUtils';
 import NewScheduleNoticeModal from './components/NewScheduleNoticeModal';
 import PurchaseInvoice from './components/PurchaseInvoice';
 import PurchaseLedger from './components/PurchaseLedger';
@@ -403,14 +404,7 @@ function App({ authSession }) {
 
         // 만약 비어있다면 최초 기본 6개 유형을 생성 및 저장합니다.
         if (!Array.isArray(typesList) || typesList.length === 0) {
-          const defaultTypes = [
-            { name: '입고예정', color: '#10b981', userId: currentUser?.userId || 'system' },
-            { name: '납품', color: '#3b82f6', userId: currentUser?.userId || 'system' },
-            { name: '업무지시', color: '#f59e0b', userId: currentUser?.userId || 'system' },
-            { name: '회식', color: '#ec4899', userId: currentUser?.userId || 'system' },
-            { name: '휴무일', color: '#ef4444', userId: currentUser?.userId || 'system' },
-            { name: '기타', color: '#8b5cf6', userId: currentUser?.userId || 'system' }
-          ];
+          const defaultTypes = buildDefaultScheduleTypes(companyId, currentUser?.userId || 'system');
           typesList = defaultTypes;
           try {
             if (canWriteBundle(companyId, 'schedule_types')) {
@@ -419,6 +413,8 @@ function App({ authSession }) {
           } catch (seedErr) {
             console.warn('schedule_types bundle seed skipped:', seedErr?.message || seedErr);
           }
+        } else {
+          typesList = normalizeScheduleTypes(typesList, companyId);
         }
 
         setScheduleTypes(typesList);
@@ -434,7 +430,7 @@ function App({ authSession }) {
         } catch (parseErr) {
           console.warn('Failed to parse scheduleTypes from cache:', parseErr);
         }
-        setScheduleTypes(Array.isArray(local) ? local : []);
+        setScheduleTypes(normalizeScheduleTypes(Array.isArray(local) ? local : [], companyId));
       }
     };
 
@@ -6839,14 +6835,6 @@ function App({ authSession }) {
           }}
         />
       )}
-      {isTypeManagementOpen && (
-        <ScheduleTypeManagement
-          onClose={() => setIsTypeManagementOpen(false)}
-          scheduleTypes={scheduleTypes}
-          onUpdateTypes={setScheduleTypes}
-          currentUser={currentUser}
-        />
-      )}
       {isScheduleRegistrationOpen && (
         <ScheduleRegistration 
           selectedDate={selectedDate} 
@@ -6909,6 +6897,14 @@ function App({ authSession }) {
               return false;
             }
           }} 
+        />
+      )}
+      {isTypeManagementOpen && (
+        <ScheduleTypeManagement
+          onClose={() => setIsTypeManagementOpen(false)}
+          scheduleTypes={scheduleTypes}
+          onUpdateTypes={setScheduleTypes}
+          currentUser={currentUser}
         />
       )}
       
