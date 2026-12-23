@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { List, ShoppingCart, Users, Search, Trash2, Edit3, CheckCircle2, FileText, Calendar, Phone, Check, ArrowLeftRight, ChevronLeft, ChevronRight } from 'lucide-react';
+import { List, ShoppingCart, Users, Search, Trash2, Edit3, CheckCircle2, FileText, Calendar, Phone, Check, ArrowLeftRight, ChevronLeft, ChevronRight, Lock } from 'lucide-react';
 import WindowModal from './WindowModal';
 import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 import { addDays, DateNavButton, formatMonthDay } from '../utils/dateNavigationUtils';
@@ -21,7 +21,9 @@ import {
   getWarehouseSelectOptions,
   resolveOrderItemCategoryByLevel,
   filterDisplayedOrdersByCategory,
-  computeVisibleCategoryTotals
+  computeVisibleCategoryTotals,
+  isSalesOrderInvoicedOrCompleted,
+  allocateUniqueNumericId
 } from '../utils/orderWarehouseUtils';
 
 const OrderList = ({ 
@@ -195,13 +197,10 @@ const OrderList = ({
     }
   }, [selectedDate]);
 
-  const isOrderCompleted = React.useCallback((o) => {
-    if (!o) return false;
-    if (o.status === '대기') return false;
-    if (o.deliveryReverted === true && o.isCompleted !== true) return false;
-    if (o.status === '완료' || o.status === '배송완료' || o.isCompleted === true) return true;
-    return false;
-  }, []);
+  const isOrderCompleted = React.useCallback(
+    (o) => isSalesOrderInvoicedOrCompleted(o, salesInvoices),
+    [salesInvoices]
+  );
 
   // 각 거래처별 품목 리스트 접기/펼치기 상태 (기본값: false, 즉 모두 펼쳐진 상태)
   const [collapsedOrders, setCollapsedOrders] = useState({});
@@ -530,6 +529,7 @@ const OrderList = ({
   const hasTotals = Object.keys(categoryTotals).length > 0;
 
   const handleOrderWarehouseChange = (order, newWarehouse) => {
+    if (isOrderCompleted(order)) return;
     const parsedFallback = parseOrderItems(order.itemsText, order.outWarehouse || mainWH);
     const { outWarehouse, items } = applyOrderWarehouseChange(order, newWarehouse, parsedFallback, warehouses);
     if (onUpdateOrder) {
@@ -601,6 +601,7 @@ const OrderList = ({
   const handleBatchToggleProduct = (targetCategory, targetItemName) => {
     const matchingItems = [];
     displayedOrders.forEach(order => {
+      if (isOrderCompleted(order)) return;
       const items = getOrderDisplayItems(order);
 
       items.forEach((item, itemIdx) => {
@@ -708,6 +709,7 @@ const OrderList = ({
 
 
   const handleItemMove = (order, item, itemIdx) => {
+    if (isOrderCompleted(order)) return;
     const key = `${order.id}-${itemIdx}`;
     const currentItems = (order.items && Array.isArray(order.items) && order.items.length > 0) ? order.items : parseOrderItems(order.itemsText, order.outWarehouse || mainWH);
     const targetItem = currentItems[itemIdx] || item;
@@ -822,27 +824,9 @@ const OrderList = ({
   const handleTransferOrderToInvoice = async (order) => {
     playMenuClickSound();
     const isCompleted = isOrderCompleted(order);
-    // 연결된 기존 매출전표 탐색
-    const linkedInvoice = (salesInvoices || []).find(inv =>
-      inv && (
-        (order.salesInvoiceId && inv.id && String(inv.id) === String(order.salesInvoiceId)) ||
-        (order.id && inv.salesOrderId && String(inv.salesOrderId) === String(order.id)) ||
-        (order.id && inv.orderId && String(inv.orderId) === String(order.id))
-      )
-    );
 
-    // [납품완료 상태] 다시 클릭 → 매출전표 저장 이전 상태(대기)로 되돌림
+    // [납품완료 상태] 수정 불가 및 대기 복귀 차단
     if (isCompleted) {
-      const confirmed = await openConfirm({
-        title: '납품 완료 취소 확인',
-        message: '이미 납품 완료된 주문입니다.\n납품 완료를 취소하고 대기 상태로 변경하시겠습니까?',
-        confirmText: '대기 상태로 변경',
-        cancelText: '취소',
-        variant: 'primary'
-      });
-      if (confirmed) {
-        onUpdateOrder(order.id, { status: '대기', isCompleted: false, deliveryReverted: true });
-      }
       return;
     }
 
@@ -900,34 +884,20 @@ const OrderList = ({
       };
     });
 
-    // [대기 상태 + 기존 전표 존재] → 상차 품목으로 기존 전표 갱신
-    if (linkedInvoice && onTransferToInvoice) {
-      onTransferToInvoice({ 
-        ...linkedInvoice, 
-        orderId: order.id, 
-        salesOrderId: order.id, 
-        isFromOrder: true,
-        warehouse: inWH,
-        outWarehouse: isOwnWhMode ? inWH : outWH,
-        inWarehouse: inWH,
-        skipAutoTransfer: shouldSkipAutoTransfer,
-        autoTransferFrom: shouldSkipAutoTransfer ? null : outWH,
-        items: invoiceItems,
-        checkedOrderItemIndices,
-        remainingOrderItems: remainingForOrder
-      });
-      return;
-    }
-
     // 주의: 여기서 수주 상태를 바로 '완료'로 변경하지 않습니다!
     // 전표 등록 화면에서 사용자가 [저장] 버튼을 눌러야만 실제 전표가 저장되고 수주도 완료 상태로 전환됩니다.
     // 저장을 안 누르고 창을 닫으면 납품완료가 안 된 것(대기)으로 유지됩니다.
 
-    // 2. 매출 전표 화면으로 상차 품목만 전송 (미상차 품목은 remainingOrderItems로 전달)
+    // 2. 매출 전표 화면으로 상차 품목만 전송 (항상 새 매출전표 ID 발급, 미상차 품목은 remainingOrderItems로 전달)
     if (onTransferToInvoice) {
+      const newInvoiceId = allocateUniqueNumericId(salesInvoices, Date.now());
       onTransferToInvoice({
         ...order,
-        id: Date.now(),
+        id: newInvoiceId,
+        salesInvoiceId: undefined,
+        isCompleted: undefined,
+        completedAt: undefined,
+        status: undefined,
         orderId: order.id,
         salesOrderId: order.id,
         partner: order.partner,
@@ -1963,7 +1933,7 @@ const OrderList = ({
 
                             <div
                               onClick={(e) => e.stopPropagation()}
-                              title="날짜를 클릭해 달력에서 변경"
+                              title={isCompleted ? '납품 완료(전표발행)된 주문서는 날짜를 변경할 수 없습니다' : '날짜를 클릭해 달력에서 변경'}
                               style={{
                                 position: 'relative',
                                 display: 'inline-flex',
@@ -1974,35 +1944,37 @@ const OrderList = ({
                                 backgroundColor: '#ffffff',
                                 border: '1px solid #cbd5e1',
                                 flexShrink: 0,
-                                cursor: 'pointer'
+                                cursor: isCompleted ? 'default' : 'pointer'
                               }}
                             >
                               <Calendar size={11} color="#64748b" />
                               <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#334155', whiteSpace: 'nowrap', pointerEvents: 'none' }}>
                                 {order.date}
                               </span>
-                              <input
-                                type="date"
-                                value={order.date || ''}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  try { e.currentTarget.showPicker?.(); } catch {}
-                                }}
-                                onChange={(e) => {
-                                  e.stopPropagation();
-                                  if (e.target.value && onUpdateOrder) {
-                                    onUpdateOrder(order.id, { date: e.target.value });
-                                  }
-                                }}
-                                style={{
-                                  position: 'absolute',
-                                  inset: 0,
-                                  width: '100%',
-                                  height: '100%',
-                                  opacity: 0,
-                                  cursor: 'pointer'
-                                }}
-                              />
+                              {!isCompleted && (
+                                <input
+                                  type="date"
+                                  value={order.date || ''}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    try { e.currentTarget.showPicker?.(); } catch {}
+                                  }}
+                                  onChange={(e) => {
+                                    e.stopPropagation();
+                                    if (e.target.value && onUpdateOrder) {
+                                      onUpdateOrder(order.id, { date: e.target.value });
+                                    }
+                                  }}
+                                  style={{
+                                    position: 'absolute',
+                                    inset: 0,
+                                    width: '100%',
+                                    height: '100%',
+                                    opacity: 0,
+                                    cursor: 'pointer'
+                                  }}
+                                />
+                              )}
                             </div>
 
                             {isCollapsed && (
@@ -2035,9 +2007,11 @@ const OrderList = ({
 
                           <div className="loading-order-card-actions" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
                             <button 
+                              type="button"
+                              disabled={isCompleted}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleTransferOrderToInvoice(order);
+                                if (!isCompleted) handleTransferOrderToInvoice(order);
                               }}
                               style={{ 
                                 display: 'inline-flex', 
@@ -2050,20 +2024,32 @@ const OrderList = ({
                                 backgroundColor: isCompleted ? '#059669' : '#ffffff',
                                 color: isCompleted ? '#ffffff' : '#059669', 
                                 border: isCompleted ? '1px solid #059669' : '1px solid #10b981', 
-                                cursor: 'pointer',
+                                cursor: isCompleted ? 'default' : 'pointer',
                                 boxShadow: isCompleted ? '0 2px 6px rgba(5,150,105,0.35)' : 'none',
                                 transition: 'all 0.15s ease'
                               }}
+                              title={isCompleted ? '납품 완료(전표발행)된 주문서는 수정할 수 없습니다' : '매출전표 발행 (납품)'}
                             >
-                              <CheckCircle2 size={12} color={isCompleted ? '#ffffff' : '#059669'} /> 납품 완료
+                              <CheckCircle2 size={12} color={isCompleted ? '#ffffff' : '#059669'} /> {isCompleted ? '납품 완료' : '납품'}
                             </button>
-                            <button 
-                              onClick={(e) => { e.stopPropagation(); onEditOrder(order); }}
-                              style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', padding: '3px', display: 'flex', alignItems: 'center' }}
-                              title="수정"
-                            >
-                              <Edit3 size={14} />
-                            </button>
+                            {isCompleted ? (
+                              <button
+                                type="button"
+                                disabled
+                                style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'not-allowed', padding: '3px', display: 'flex', alignItems: 'center' }}
+                                title="납품 완료(전표발행)된 주문서는 수정할 수 없습니다"
+                              >
+                                <Lock size={14} />
+                              </button>
+                            ) : (
+                              <button 
+                                onClick={(e) => { e.stopPropagation(); onEditOrder(order); }}
+                                style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', padding: '3px', display: 'flex', alignItems: 'center' }}
+                                title="수정"
+                              >
+                                <Edit3 size={14} />
+                              </button>
+                            )}
                             <button 
                               onClick={async (e) => {
                                 e.stopPropagation();
@@ -2153,7 +2139,7 @@ const OrderList = ({
                                       return (
                                         <div 
                                           key={originalIdx}
-                                          onClick={() => handleItemMove(order, item, originalIdx)}
+                                          onClick={() => { if (!isCompleted) handleItemMove(order, item, originalIdx); }}
                                           style={{
                                             display: 'flex',
                                             alignItems: 'center',
@@ -2163,7 +2149,7 @@ const OrderList = ({
                                             borderLeft: isProcessed ? '6px solid #34d399' : '6px solid transparent',
                                             backgroundColor: isProcessed ? '#065f46' : '#ffffff',
                                             color: isProcessed ? '#ffffff' : '#0f172a',
-                                            cursor: 'pointer',
+                                            cursor: isCompleted ? 'default' : 'pointer',
                                             position: 'relative',
                                             transition: 'all 0.15s ease'
                                           }}
@@ -2379,7 +2365,7 @@ const OrderList = ({
                           
                           <div
                             onClick={(e) => e.stopPropagation()}
-                            title="날짜를 클릭해 달력에서 변경"
+                            title={isCompleted ? '납품 완료(전표발행)된 주문서는 날짜를 변경할 수 없습니다' : '날짜를 클릭해 달력에서 변경'}
                             style={{ 
                               position: 'relative',
                               display: 'inline-flex', 
@@ -2390,7 +2376,7 @@ const OrderList = ({
                               background: '#f8fafc', 
                               borderRadius: '8px', 
                               border: '1px solid #e2e8f0',
-                              cursor: 'pointer',
+                              cursor: isCompleted ? 'default' : 'pointer',
                               flexShrink: 0
                             }}
                           >
@@ -2404,28 +2390,30 @@ const OrderList = ({
                             }}>
                               {order.date}
                             </span>
-                            <input 
-                              type="date" 
-                              value={order.date || ''} 
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                try { e.currentTarget.showPicker?.(); } catch {}
-                              }}
-                              onChange={(e) => {
-                                e.stopPropagation();
-                                if (e.target.value && onUpdateOrder) {
-                                  onUpdateOrder(order.id, { date: e.target.value });
-                                }
-                              }}
-                              style={{ 
-                                position: 'absolute',
-                                inset: 0,
-                                width: '100%',
-                                height: '100%',
-                                opacity: 0,
-                                cursor: 'pointer'
-                              }}
-                            />
+                            {!isCompleted && (
+                              <input 
+                                type="date" 
+                                value={order.date || ''} 
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  try { e.currentTarget.showPicker?.(); } catch {}
+                                }}
+                                onChange={(e) => {
+                                  e.stopPropagation();
+                                  if (e.target.value && onUpdateOrder) {
+                                    onUpdateOrder(order.id, { date: e.target.value });
+                                  }
+                                }}
+                                style={{ 
+                                  position: 'absolute',
+                                  inset: 0,
+                                  width: '100%',
+                                  height: '100%',
+                                  opacity: 0,
+                                  cursor: 'pointer'
+                                }}
+                              />
+                            )}
                           </div>
                         </div>
                         
@@ -2436,43 +2424,67 @@ const OrderList = ({
                           justifyContent: isMobileView ? 'space-between' : 'flex-end',
                           flexWrap: 'wrap'
                         }}>
-                          <button 
-                            onClick={() => handleTransferCheckedItems(order)}
-                            style={{ 
-                              color: '#fff', 
-                              background: '#10b981', 
-                              border: '1px solid #059669',
-                              padding: '6px 12px', 
-                              fontSize: '0.72rem', 
-                              fontWeight: 700, 
-                              gap: '4px',
-                              flex: isMobileView ? 1 : 'none',
-                              justifyContent: 'center',
-                              display: 'flex',
-                              alignItems: 'center',
-                              borderRadius: '6px',
-                              cursor: 'pointer'
-                            }}
-                          >
-                            <FileText size={13} /> 전표전송
-                          </button>
-                          <button 
-                            onClick={() => onEditOrder(order)} 
-                            style={{ 
-                              color: '#60a5fa', 
-                              background: isMobileView ? 'rgba(59,130,246,0.1)' : '#eff6ff',
-                              border: 'none',
-                              borderRadius: '6px',
-                              width: '32px',
-                              height: '32px',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              cursor: 'pointer'
-                            }}
-                          >
-                            <Edit3 size={15} />
-                          </button>
+                          {!isCompleted && onTransferToInvoice && (
+                            <button 
+                              onClick={() => handleTransferCheckedItems(order)}
+                              style={{ 
+                                color: '#fff', 
+                                background: '#10b981', 
+                                border: '1px solid #059669',
+                                padding: '6px 12px', 
+                                fontSize: '0.72rem', 
+                                fontWeight: 700, 
+                                gap: '4px',
+                                flex: isMobileView ? 1 : 'none',
+                                justifyContent: 'center',
+                                display: 'flex',
+                                alignItems: 'center',
+                                borderRadius: '6px',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <FileText size={13} /> 전표전송
+                            </button>
+                          )}
+                          {isCompleted ? (
+                            <button
+                              type="button"
+                              disabled
+                              title="납품 완료(전표발행)된 주문서는 수정할 수 없습니다"
+                              style={{ 
+                                color: '#94a3b8', 
+                                background: '#f1f5f9',
+                                border: '1px solid #cbd5e1',
+                                borderRadius: '6px',
+                                width: '32px',
+                                height: '32px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: 'not-allowed'
+                              }}
+                            >
+                              <Lock size={14} />
+                            </button>
+                          ) : (
+                            <button 
+                              onClick={() => onEditOrder(order)} 
+                              style={{ 
+                                color: '#60a5fa', 
+                                background: isMobileView ? 'rgba(59,130,246,0.1)' : '#eff6ff',
+                                border: 'none',
+                                borderRadius: '6px',
+                                width: '32px',
+                                height: '32px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <Edit3 size={15} />
+                            </button>
+                          )}
                           <button 
                             onClick={async () => {
                               const confirmed = await openConfirm({

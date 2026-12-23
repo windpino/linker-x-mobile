@@ -2,7 +2,11 @@ import { getDocs, getDoc, getDocsByRefs } from './auth/tenantFirestore';
 import { clearSessionScope, prepareSessionScope, canWriteBundle } from './auth/sessionScope';
 import { withoutSecrets } from './auth/sanitize';
 import { persistProductsCollection, persistCategoriesCollection } from './utils/productSaveUtils';
-import { applySalesInvoiceDeliveryToOrders } from './utils/orderWarehouseUtils';
+import {
+  applySalesInvoiceDeliveryToOrders,
+  isSalesOrderInvoicedOrCompleted,
+  allocateUniqueNumericId
+} from './utils/orderWarehouseUtils';
 import { signOut } from 'firebase/auth';
 import { reauthenticate, callAuth } from './auth/client';
 import { FULL_TENANT_ADMIN_PERMISSIONS, isCompanyAdminIdentity, mergeSafeCurrentUserAfterStaffEdit, normalizeStaffWithRepresentative } from './utils/tenantAdminUtils';
@@ -2792,17 +2796,22 @@ function App({ authSession }) {
     };
   }, []);
 
+  const isOrderEditLocked = (ord) => isSalesOrderInvoicedOrCompleted(ord, salesInvoicesRef.current || salesInvoices || []);
   const onToggleOrderItemsLoad = (changes = []) => {
     const companyId = currentUser?.companyId;
     const latestOrders = salesOrdersRef.current || [];
     const latestInv = inventoryRef.current || {};
     const latestHistory = inventoryTransferHistoryRef.current || [];
+    const unlockedChanges = (Array.isArray(changes) ? changes : []).filter((ch) => {
+      const targetOrder = latestOrders.find((o) => o && String(o.id) === String(ch?.orderId));
+      return !targetOrder || !isOrderEditLocked(targetOrder);
+    });
 
     const result = applyOrderLoadingChanges({
       salesOrders: latestOrders,
       inventory: latestInv,
       inventoryTransferHistory: latestHistory,
-      changes,
+      changes: unlockedChanges,
       products,
       warehouses,
       companyId,
@@ -3617,6 +3626,7 @@ function App({ authSession }) {
                 .reverse()
                 .find(h => 
                   !deletedHistoryIds.has(String(h.id)) &&
+                  (!h.salesInvoiceId || String(h.salesInvoiceId) === String(id)) &&
                   h.date === oldInv.date &&
                   h.from === mainWH &&
                   h.to === oldWH &&
@@ -3637,6 +3647,7 @@ function App({ authSession }) {
               .reverse()
               .find(h => 
                 !deletedHistoryIds.has(String(h.id)) &&
+                (!h.salesInvoiceId || String(h.salesInvoiceId) === String(id)) &&
                 h.date === oldInv.date &&
                 h.from === oldWH &&
                 h.to === '매출출고' &&
@@ -4758,6 +4769,10 @@ function App({ authSession }) {
     // 3. 수주서 (전표등록 / 변경 / 삭제)
     if (sub.includes('수주') || title.includes('수주')) {
       const ord = (salesOrders || []).find(so => String(so.id) === String(targetId));
+      if (ord && isOrderEditLocked(ord)) {
+        showToast('납품 완료(전표발행)된 주문서는 수정할 수 없습니다. 추가 주문은 새 수주서로 등록해주세요.', 'info');
+        return;
+      }
       setEditingOrder(ord || null);
       if (typeof setOrderingPartner === 'function') setOrderingPartner(null);
       setIsSalesOrderOpen(true);
@@ -5517,7 +5532,15 @@ function App({ authSession }) {
                 type: '등록',
                 badgeBg: '#f0fdf4',
                 badgeColor: '#16a34a',
-                action: () => { setEditingOrder(ord); setOrderingPartner(null); setIsSalesOrderOpen(true); }
+                action: () => {
+                  if (isOrderEditLocked(ord)) {
+                    showToast('납품 완료(전표발행)된 주문서는 수정할 수 없습니다. 추가 주문은 새 수주서로 등록해주세요.', 'info');
+                    return;
+                  }
+                  setEditingOrder(ord);
+                  setOrderingPartner(null);
+                  setIsSalesOrderOpen(true);
+                }
               });
             });
 
@@ -6241,6 +6264,7 @@ function App({ authSession }) {
         categories={categories}
         systemSettings={systemSettings}
         salesOrders={salesOrders}
+        salesInvoices={salesInvoices}
         currentUser={currentUser || { name: '미로그인', role: 'partner' }}
         onBackToERP={currentUser && currentUser.role !== 'partner' ? () => setCurrentView('dashboard') : null}
         onLogout={handleLogout}
@@ -6249,9 +6273,16 @@ function App({ authSession }) {
           try {
             const companyId = currentUser?.companyId;
             await ensureCompanyBundleScope(companyId, 'salesOrders');
+            const latestOrders = Array.isArray(salesOrdersRef.current) ? salesOrdersRef.current : salesOrders;
+            const targetOrder = latestOrders.find(o => String(o.id) === String(id));
+            if (targetOrder && isOrderEditLocked(targetOrder)) {
+              showToast('납품 완료(전표발행)된 주문서는 수정할 수 없습니다.', 'info');
+              return false;
+            }
             const cleanData = cleanForFirestore({ ...data, updatedAt: new Date().toISOString() });
-            const nextOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', salesOrders.map(o => String(o.id) === String(id) ? { ...o, ...cleanData } : o)));
+            const nextOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', latestOrders.map(o => String(o.id) === String(id) ? { ...o, ...cleanData } : o)));
             await saveBundle(companyId, 'salesOrders', nextOrders);
+            salesOrdersRef.current = nextOrders;
             setSalesOrders(nextOrders);
             return true;
           } catch (e) {
@@ -6737,7 +6768,14 @@ function App({ authSession }) {
         salesInvoices={salesInvoices}
         staffList={effectiveStaffList}
         onOpenSalesInvoice={openSalesInvoice}
-        onOpenSalesOrder={(order) => { setEditingOrder(order); setIsSalesOrderOpen(true); }}
+        onOpenSalesOrder={(order) => {
+          if (order && isOrderEditLocked(order)) {
+            showToast('납품 완료(전표발행)된 주문서는 수정할 수 없습니다. 추가 주문은 새 수주서로 등록해주세요.', 'info');
+            return;
+          }
+          setEditingOrder(order);
+          setIsSalesOrderOpen(true);
+        }}
         purchaseInvoices={purchaseInvoices}
         onOpenPurchaseInvoice={openPurchaseInvoice}
         initialDate={inventoryTransferInitialDate}
@@ -7115,16 +7153,30 @@ function App({ authSession }) {
         partners={partners} 
         products={products} 
         salesOrders={salesOrders} 
+        salesInvoices={salesInvoices}
         specialPrices={specialPrices}
         setSpecialPrices={setSpecialPrices} 
         onSave={async (od) => {
           try {
             const companyId = currentUser?.companyId;
             await ensureCompanyBundleScope(companyId, 'salesOrders');
-            const id = od.id || Date.now();
-            const isEdit = Boolean(od.id && salesOrders.some(o => String(o.id) === String(od.id)));
-            const fullOrder = cleanForFirestore({ ...od, id: Number(id), companyId, updatedAt: new Date().toISOString() });
-            const prevList = Array.isArray(salesOrders) ? salesOrders : [];
+            const prevList = Array.isArray(salesOrdersRef.current) ? salesOrdersRef.current : (Array.isArray(salesOrders) ? salesOrders : []);
+            const existingOrder = od.id ? prevList.find(o => String(o.id) === String(od.id)) : null;
+            if (existingOrder && isOrderEditLocked(existingOrder)) {
+              showToast('납품 완료(전표발행)된 주문서는 수정할 수 없습니다. 추가 주문은 새 수주서로 등록해주세요.', 'error');
+              return false;
+            }
+            const isEdit = Boolean(existingOrder);
+            const id = isEdit ? existingOrder.id : allocateUniqueNumericId(prevList, od.id || Date.now());
+            const fullOrder = cleanForFirestore({
+              ...od,
+              id: Number(id),
+              companyId,
+              status: isEdit ? (existingOrder?.status || od.status || '대기') : (od.status === '주문대기' ? '주문대기' : '대기'),
+              isCompleted: isEdit ? Boolean(existingOrder?.isCompleted) : false,
+              salesInvoiceId: isEdit ? (existingOrder?.salesInvoiceId ?? null) : null,
+              updatedAt: new Date().toISOString()
+            });
             const idx = prevList.findIndex(o => String(o.id) === String(id));
             const nextSalesOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', idx >= 0
               ? prevList.map((item, i) => i === idx ? fullOrder : item)
@@ -7132,6 +7184,7 @@ function App({ authSession }) {
 
             await saveBundle(companyId, 'salesOrders', nextSalesOrders);
 
+            salesOrdersRef.current = nextSalesOrders;
             setSalesOrders(nextSalesOrders);
             setEditingOrder(null);
 
@@ -7274,6 +7327,7 @@ function App({ authSession }) {
           partners={partners} 
           products={products} 
           salesOrders={salesOrders}
+          salesInvoices={salesInvoices}
           specialPrices={specialPrices}
           setSpecialPrices={setSpecialPrices}
           currentUser={currentUser}
@@ -7285,10 +7339,23 @@ function App({ authSession }) {
             try {
               const companyId = currentUser?.companyId;
               await ensureCompanyBundleScope(companyId, 'salesOrders');
-              const id = od.id || Date.now();
-              const isEdit = Boolean(od.id && salesOrders.some(o => String(o.id) === String(od.id)));
-              const fullOrder = cleanForFirestore({ ...od, id: Number(id), companyId, updatedAt: new Date().toISOString() });
-              const prevList = Array.isArray(salesOrders) ? salesOrders : [];
+              const prevList = Array.isArray(salesOrdersRef.current) ? salesOrdersRef.current : (Array.isArray(salesOrders) ? salesOrders : []);
+              const existingOrder = od.id ? prevList.find(o => String(o.id) === String(od.id)) : null;
+              if (existingOrder && isOrderEditLocked(existingOrder)) {
+                showToast('납품 완료(전표발행)된 주문서는 수정할 수 없습니다. 추가 주문은 새 수주서로 등록해주세요.', 'error');
+                return false;
+              }
+              const isEdit = Boolean(existingOrder);
+              const id = isEdit ? existingOrder.id : allocateUniqueNumericId(prevList, od.id || Date.now());
+              const fullOrder = cleanForFirestore({
+                ...od,
+                id: Number(id),
+                companyId,
+                status: isEdit ? (existingOrder?.status || od.status || '대기') : (od.status === '주문대기' ? '주문대기' : '대기'),
+                isCompleted: isEdit ? Boolean(existingOrder?.isCompleted) : false,
+                salesInvoiceId: isEdit ? (existingOrder?.salesInvoiceId ?? null) : null,
+                updatedAt: new Date().toISOString()
+              });
               const idx = prevList.findIndex(o => String(o.id) === String(id));
               const nextSalesOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', idx >= 0
                 ? prevList.map((item, i) => i === idx ? fullOrder : item)
@@ -7296,6 +7363,7 @@ function App({ authSession }) {
 
               await saveBundle(companyId, 'salesOrders', nextSalesOrders);
 
+              salesOrdersRef.current = nextSalesOrders;
               setSalesOrders(nextSalesOrders);
               setEditingOrder(null);
               setOrderingPartner(null);
@@ -7342,6 +7410,10 @@ function App({ authSession }) {
         initialStatusFilter={orderListStatusFilter}
         initialTab={orderListInitialTab}
         onEditOrder={(order) => { 
+          if (order && isOrderEditLocked(order)) {
+            showToast('납품 완료(전표발행)된 주문서는 수정할 수 없습니다. 추가 주문은 새 수주서로 등록해주세요.', 'info');
+            return;
+          }
           setEditingOrder(order); 
           setSalesOrderSource('orderList');
           setIsSalesOrderOpen(true); 
@@ -7360,6 +7432,11 @@ function App({ authSession }) {
               const companyId = currentUser?.companyId;
               await ensureCompanyBundleScope(companyId, 'salesOrders');
               const latestOrders = salesOrdersRef.current || [];
+              const targetOrder = latestOrders.find(o => String(o.id) === String(id));
+              if (targetOrder && isOrderEditLocked(targetOrder)) {
+                showToast('납품 완료(전표발행)된 주문서는 수정할 수 없습니다.', 'info');
+                return false;
+              }
               const nextOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', latestOrders.map(o => String(o.id) === String(id) ? { ...o, ...updates, updatedAt: new Date().toISOString() } : o)));
               await saveBundle(companyId, 'salesOrders', nextOrders);
               salesOrdersRef.current = nextOrders;
@@ -7412,6 +7489,10 @@ function App({ authSession }) {
         salesOrders={salesOrders} 
         staffList={effectiveStaffList} 
         onEditOrder={(order) => {
+          if (order && isOrderEditLocked(order)) {
+            showToast('납품 완료(전표발행)된 주문서는 수정할 수 없습니다. 추가 주문은 새 수주서로 등록해주세요.', 'info');
+            return;
+          }
           setEditingOrder(order);
           setSalesOrderSource('orderReport');
           setIsSalesOrderOpen(true);
@@ -7433,7 +7514,14 @@ function App({ authSession }) {
         salesInvoices={salesInvoices}
         salesOrders={salesOrders}
         onOpenSalesInvoice={openSalesInvoice}
-        onOpenSalesOrder={(order) => { setEditingOrder(order); setIsSalesOrderOpen(true); }}
+        onOpenSalesOrder={(order) => {
+          if (order && isOrderEditLocked(order)) {
+            showToast('납품 완료(전표발행)된 주문서는 수정할 수 없습니다. 추가 주문은 새 수주서로 등록해주세요.', 'info');
+            return;
+          }
+          setEditingOrder(order);
+          setIsSalesOrderOpen(true);
+        }}
         onOpenPurchaseInvoice={openPurchaseInvoice}
         onOpenInventoryTransfer={openInventoryTransfer}
         defaultTab="daily" 
@@ -7457,7 +7545,14 @@ function App({ authSession }) {
         salesInvoices={salesInvoices}
         salesOrders={salesOrders}
         onOpenSalesInvoice={openSalesInvoice}
-        onOpenSalesOrder={(order) => { setEditingOrder(order); setIsSalesOrderOpen(true); }}
+        onOpenSalesOrder={(order) => {
+          if (order && isOrderEditLocked(order)) {
+            showToast('납품 완료(전표발행)된 주문서는 수정할 수 없습니다. 추가 주문은 새 수주서로 등록해주세요.', 'info');
+            return;
+          }
+          setEditingOrder(order);
+          setIsSalesOrderOpen(true);
+        }}
         onOpenPurchaseInvoice={openPurchaseInvoice}
         onOpenInventoryTransfer={openInventoryTransfer}
         defaultTab="final" 
@@ -7481,7 +7576,14 @@ function App({ authSession }) {
         salesInvoices={salesInvoices}
         salesOrders={salesOrders}
         onOpenSalesInvoice={openSalesInvoice}
-        onOpenSalesOrder={(order) => { setEditingOrder(order); setIsSalesOrderOpen(true); }}
+        onOpenSalesOrder={(order) => {
+          if (order && isOrderEditLocked(order)) {
+            showToast('납품 완료(전표발행)된 주문서는 수정할 수 없습니다. 추가 주문은 새 수주서로 등록해주세요.', 'info');
+            return;
+          }
+          setEditingOrder(order);
+          setIsSalesOrderOpen(true);
+        }}
         onOpenPurchaseInvoice={openPurchaseInvoice}
         onOpenInventoryTransfer={openInventoryTransfer}
         defaultTab="partner" 

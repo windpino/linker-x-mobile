@@ -4,6 +4,7 @@ import {
   LogOut, Package, Heart, X, Truck, Star, Gift, Bell, RotateCcw, FileText, ArrowLeft
 } from 'lucide-react';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
+import { isSalesOrderInvoicedOrCompleted } from '../utils/orderWarehouseUtils';
 import './PartnerShoppingMall.css';
 
 /* =========================================
@@ -446,6 +447,7 @@ const PartnerShoppingMall = ({
   const frequentProducts = useMemo(() => products.filter(p => favorites.includes(p.name)), [favorites, products]);
 
   const handleHistoryItemQty = (order, itemIdx, delta) => {
+    if (isSalesOrderInvoicedOrCompleted(order, salesInvoices)) return;
     const updatedItems = [...(order.items || [])];
     const item = updatedItems[itemIdx];
     if (item.loaded) return;
@@ -454,6 +456,7 @@ const PartnerShoppingMall = ({
   };
 
   const handleHistoryItemDelete = (order, itemIdx) => {
+    if (isSalesOrderInvoicedOrCompleted(order, salesInvoices)) return;
     if (!window.confirm('해당 품목을 주문에서 삭제하시겠습니까?')) return;
     const updatedItems = order.items.filter((_, idx) => idx !== itemIdx);
     if (updatedItems.length === 0) { onDeleteOrder(order.id); }

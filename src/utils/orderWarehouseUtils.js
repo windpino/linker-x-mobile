@@ -669,3 +669,58 @@ export function computeVisibleCategoryTotals({
 
   return totals;
 }
+
+/**
+ * Returns true if the given sales order has been delivered / invoiced and
+ * must be locked read-only (never matched by partner+date alone so additional
+ * orders for the same partner on the same day remain editable '대기' orders).
+ */
+export function isSalesOrderInvoicedOrCompleted(order, salesInvoices = []) {
+  if (!order || typeof order !== 'object') return false;
+  if (
+    order.status === '완료' ||
+    order.status === '배송완료' ||
+    order.status === 'completed' ||
+    order.isCompleted === true
+  ) {
+    return true;
+  }
+  if (
+    order.salesInvoiceId !== undefined &&
+    order.salesInvoiceId !== null &&
+    String(order.salesInvoiceId).trim() !== ''
+  ) {
+    return true;
+  }
+  if (order.id !== undefined && order.id !== null && Array.isArray(salesInvoices)) {
+    const oid = String(order.id);
+    const hasLinkedInvoice = salesInvoices.some((inv) => {
+      if (!inv || typeof inv !== 'object') return false;
+      const hasItems = Array.isArray(inv.items) && inv.items.length > 0;
+      const isDeposit = !hasItems && Boolean(inv.isDepositOnly || inv.type === 'deposit');
+      if (isDeposit) return false;
+      return (
+        (inv.salesOrderId !== undefined && inv.salesOrderId !== null && String(inv.salesOrderId) === oid) ||
+        (inv.orderId !== undefined && inv.orderId !== null && String(inv.orderId) === oid)
+      );
+    });
+    if (hasLinkedInvoice) return true;
+  }
+  return false;
+}
+
+/**
+ * Allocates a unique numeric ID that does not collide with any existing item in list.
+ */
+export function allocateUniqueNumericId(existingList = [], seed = Date.now()) {
+  const used = new Set(
+    (Array.isArray(existingList) ? existingList : [])
+      .map((entry) => (entry && entry.id !== undefined && entry.id !== null ? String(entry.id) : null))
+      .filter(Boolean)
+  );
+  let candidate = Number(seed) || Date.now();
+  while (used.has(String(candidate))) {
+    candidate += 1;
+  }
+  return candidate;
+}

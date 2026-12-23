@@ -7,6 +7,7 @@ import PartnerSearchInput from './PartnerSearchInput';
 import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 import { matchesInitialSound, convertEnToKo } from '../utils/koreanUtils';
 import { getStaffWarehouse, isMainWarehouse } from '../utils/warehouseUtils';
+import { allocateUniqueNumericId } from '../utils/orderWarehouseUtils';
 import './PurchaseInvoice.css';
 import './SalesManagementCommon.css';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
@@ -1320,25 +1321,26 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     >
                       <Printer size={14} color="#64748b" /> 영수증 출력
                     </button>
-                    {partnerDayInvoices.length > 1 && (
+                    {partnerDayInvoices.length >= 1 && (
                       <div style={{ borderTop: '1px solid #f1f5f9', padding: '6px 14px', fontSize: '0.78rem', color: '#64748b', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span>당일 전표: {currentIndex + 1}/{partnerDayInvoices.length}</span>
+                        <span>당일 전표: {currentIndex >= 0 ? currentIndex + 1 : partnerDayInvoices.length + 1}/{currentIndex >= 0 ? partnerDayInvoices.length : partnerDayInvoices.length + 1}</span>
                         <div style={{ display: 'flex', gap: '6px' }}>
                           <button
-                            disabled={currentIndex <= 0}
+                            disabled={partnerDayInvoices.length === 0 || currentIndex === 0}
                             onClick={() => {
-                              const prev = partnerDayInvoices[currentIndex - 1];
-                              if (prev) { setInvoiceData({ ...prev }); setCurrentIndex(currentIndex - 1); }
+                              const prevIdx = currentIndex >= 0 ? currentIndex - 1 : partnerDayInvoices.length - 1;
+                              const prev = partnerDayInvoices[prevIdx];
+                              if (prev) { setInvoiceData({ ...prev }); setCurrentIndex(prevIdx); }
                             }}
-                            style={{ padding: '2px 6px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff', cursor: currentIndex <= 0 ? 'not-allowed' : 'pointer' }}
+                            style={{ padding: '2px 6px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff', cursor: (partnerDayInvoices.length === 0 || currentIndex === 0) ? 'not-allowed' : 'pointer' }}
                           >◀</button>
                           <button
-                            disabled={currentIndex >= partnerDayInvoices.length - 1}
+                            disabled={currentIndex === -1 || currentIndex >= partnerDayInvoices.length - 1}
                             onClick={() => {
                               const nxt = partnerDayInvoices[currentIndex + 1];
                               if (nxt) { setInvoiceData({ ...nxt }); setCurrentIndex(currentIndex + 1); }
                             }}
-                            style={{ padding: '2px 6px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff', cursor: currentIndex >= partnerDayInvoices.length - 1 ? 'not-allowed' : 'pointer' }}
+                            style={{ padding: '2px 6px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff', cursor: (currentIndex === -1 || currentIndex >= partnerDayInvoices.length - 1) ? 'not-allowed' : 'pointer' }}
                           >▶</button>
                         </div>
                       </div>
@@ -1393,26 +1395,25 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     }
                   }} 
                   onSelect={(partner) => {
-                    const stack = mySalesInvoices.filter(inv => inv.partner === partner.name && inv.date === invoiceData.date);
-                    if (stack.length > 0 && !editingInvoice) {
-                      const latestInvoice = [...stack].sort((a, b) => b.id - a.id)[0];
-                      setInvoiceData({ ...latestInvoice });
-                      setCurrentIndex(stack.findIndex(inv => String(inv.id) === String(latestInvoice.id)));
-                      handleAutoSave(latestInvoice);
-                    } else {
-                      const targetMgr = currentUser?.name || invoiceData.manager;
-                      setInvoiceData(prev => ({ 
-                        ...prev, 
-                        id: Date.now(), 
-                        partner: partner.name, 
-                        manager: targetMgr,
-                        warehouse: getStaffWarehouse(targetMgr, staffList, warehouses, currentUser),
-                        items: [], 
-                        receivedAmount: 0, 
-                        creator: currentUser?.name || '시스템'
-                      }));
-                      setCurrentIndex(0);
-                    }
+                    // 같은 거래처 재선택 시 항상 신규 매출전표를 생성 (기존 당일 전표 덮어쓰기 방지)
+                    const targetMgr = currentUser?.name || invoiceData.manager;
+                    setInvoiceData(prev => ({
+                      ...prev,
+                      id: allocateUniqueNumericId(salesInvoices, Date.now()),
+                      partner: partner.name,
+                      manager: targetMgr,
+                      warehouse: getStaffWarehouse(targetMgr, staffList, warehouses, currentUser),
+                      items: [],
+                      receivedAmount: 0,
+                      payments: { cash: 0, account: 0, card: 0, bill: 0 },
+                      paymentList: [],
+                      discount: 0,
+                      salesOrderId: null,
+                      orderId: null,
+                      isFromOrder: false,
+                      creator: currentUser?.name || '시스템'
+                    }));
+                    setCurrentIndex(-1);
                     productInputRef.current?.focus();
                   }}
                   autoFocus={!invoiceData.partner}

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { ShoppingCart, Save, Package, RefreshCw, FileText, List, Check, AlertTriangle, Info, Trash2, ArrowLeft, ArrowRight, UserCheck, Calendar, X, ChevronDown, ChevronUp } from 'lucide-react';
+import { ShoppingCart, Save, Package, RefreshCw, FileText, List, Check, AlertTriangle, Info, Trash2, ArrowLeft, ArrowRight, UserCheck, Calendar, X, ChevronDown, ChevronUp, Lock, Plus } from 'lucide-react';
 import WindowModal from './WindowModal';
 import PartnerSearchInput from './PartnerSearchInput';
 import HelpTooltip from './common/HelpTooltip';
@@ -9,7 +9,9 @@ import { getStaffWarehouse, isMainWarehouse } from '../utils/warehouseUtils';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 import {
   getMainWarehouseName,
-  resolveUserOwnWarehouse
+  resolveUserOwnWarehouse,
+  isSalesOrderInvoicedOrCompleted,
+  allocateUniqueNumericId
 } from '../utils/orderWarehouseUtils';
 import { saveBundle } from '../utils/bundleSyncManager';
 import { withoutSecrets } from '../auth/sanitize';
@@ -25,6 +27,7 @@ const SalesOrder = ({
   onOpenOrderList, 
   onDeleteOrder, 
   salesOrders = [], 
+  salesInvoices = [],
   specialPrices = [], 
   setSpecialPrices, 
   currentUser, 
@@ -321,8 +324,37 @@ const SalesOrder = ({
   const parsedTotalQty = parsedItems.reduce((sum, item) => sum + item.qty, 0);
   const parsedTotalPrice = parsedItems.reduce((sum, item) => sum + item.total, 0);
 
+  const matchedSavedOrder = (salesOrders || []).find(o => o && String(o.id) === String(orderData?.id));
+  const isCurrentOrderLocked = isSalesOrderInvoicedOrCompleted(orderData, salesInvoices) || isSalesOrderInvoicedOrCompleted(matchedSavedOrder, salesInvoices);
+
+  const startAdditionalOrderForPartner = () => {
+    setOrderData({
+      id: allocateUniqueNumericId(salesOrders, Date.now()),
+      date: orderData?.date || todayStr,
+      partner: orderData?.partner || '',
+      outWarehouse: mainWH,
+      inWarehouse: staffWH,
+      manager: orderData?.manager || currentUser?.name || '미지정',
+      items: [],
+      itemsText: '',
+      memo: '',
+      status: '대기',
+      isCompleted: false,
+      salesInvoiceId: null
+    });
+    setCurrentIndex(-1);
+    setStep('order');
+    setTimeout(() => {
+      try { if (itemInputRef.current) itemInputRef.current.focus(); } catch {}
+    }, 50);
+  };
+
   // 저장 핸들러
   const handleSave = async () => {
+    if (isCurrentOrderLocked) {
+      showToast('납품 완료(전표발행)된 주문서는 수정할 수 없습니다. 추가 주문은 새 수주서로 등록해주세요.', 'error');
+      return;
+    }
     if (!orderData.partner) {
       showToast('거래처가 입력되지 않았습니다.', 'error');
       setStep('partner');
@@ -343,9 +375,11 @@ const SalesOrder = ({
       : (currentUser?.name || '미지정');
     const finalCreator = currentUser?.name || '사용자';
 
+    const isAlreadySaved = Boolean(matchedSavedOrder);
+    const saveId = isAlreadySaved ? orderData.id : allocateUniqueNumericId(salesOrders, orderData.id || Date.now());
     const saved = onSave ? await onSave({ 
       ...orderData, 
-      id: orderData.id || Date.now(),
+      id: saveId,
       date: finalDate,
       orderDate: finalDate,
       manager: finalManager,
@@ -355,7 +389,9 @@ const SalesOrder = ({
       totalPrice: parsedTotalPrice,
       totalAmount: parsedTotalPrice,
       totalQty: parsedTotalQty,
-      status: orderData.status || '대기'
+      status: isAlreadySaved ? (orderData.status || '대기') : '대기',
+      isCompleted: isAlreadySaved ? Boolean(orderData.isCompleted) : false,
+      salesInvoiceId: isAlreadySaved ? (orderData.salesInvoiceId ?? null) : null
     }) : true;
     if (saved === false) return;
 
@@ -479,12 +515,17 @@ const SalesOrder = ({
             onClick={() => {
               setOrderData(prev => ({
                 ...prev,
-                id: Date.now(),
+                id: allocateUniqueNumericId(salesOrders, Date.now()),
                 partner: '',
                 outWarehouse: mainWH,
+                items: [],
                 itemsText: '',
-                memo: ''
+                memo: '',
+                status: '대기',
+                isCompleted: false,
+                salesInvoiceId: null
               }));
+              setCurrentIndex(-1);
               if (itemInputRef.current) itemInputRef.current.focus();
             }}
             style={{
@@ -634,6 +675,46 @@ const SalesOrder = ({
 
         {/* 메인 입력 영역: 간편주문 입력창 + 비고(메모)창 */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '10px 10px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {isCurrentOrderLocked && (
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              padding: '9px 12px',
+              backgroundColor: '#fef3c7',
+              border: '1px solid #fcd34d',
+              borderRadius: '10px',
+              color: '#92400e',
+              fontSize: '0.78rem',
+              fontWeight: 700,
+              flexWrap: 'wrap'
+            }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                <Lock size={14} />
+                납품 완료(전표발행)된 주문서입니다 (수정 불가)
+              </span>
+              <button
+                type="button"
+                onClick={startAdditionalOrderForPartner}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '5px 10px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: '#2563eb',
+                  color: '#ffffff',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <Plus size={13} /> 같은 거래처 추가 수주 작성
+              </button>
+            </div>
+          )}
           
           {/* 간편주문 입력창 카드 */}
           <div style={{
@@ -658,8 +739,10 @@ const SalesOrder = ({
               <textarea
                 ref={itemInputRef}
                 placeholder="약칭+수량 입력 (예: 사과10)"
+                readOnly={isCurrentOrderLocked}
                 value={orderData.itemsText}
                 onChange={(e) => {
+                  if (isCurrentOrderLocked) return;
                   setOrderData({ ...orderData, itemsText: e.target.value });
                   setIsItemSearchOpen(true);
                   updateCaretPosition(e.target);
@@ -842,17 +925,18 @@ const SalesOrder = ({
             <button 
               type="button"
               className="mobile-primary-action"
+              disabled={isCurrentOrderLocked}
               onClick={handleSave}
               style={{
                 flex: 1.2,
                 height: '44px',
-                backgroundColor: editingOrder ? '#f59e0b' : themeColor,
+                backgroundColor: isCurrentOrderLocked ? '#94a3b8' : (editingOrder ? '#f59e0b' : themeColor),
                 color: '#ffffff',
                 border: 'none',
                 borderRadius: '8px',
                 fontWeight: 800,
                 fontSize: '0.95rem',
-                cursor: 'pointer',
+                cursor: isCurrentOrderLocked ? 'not-allowed' : 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -860,7 +944,7 @@ const SalesOrder = ({
                 boxShadow: '0 2px 6px rgba(59, 130, 246, 0.25)'
               }}
             >
-              <Save size={16} /> {editingOrder ? '수정 저장' : '💾 수주 저장'}
+              {isCurrentOrderLocked ? <><Lock size={16} /> 수정 불가</> : <><Save size={16} /> {editingOrder ? '수정 저장' : '💾 수주 저장'}</>}
             </button>
           </div>
         </div>

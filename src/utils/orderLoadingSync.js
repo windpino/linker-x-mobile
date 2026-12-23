@@ -1,4 +1,4 @@
-import { shouldTransferStockOnLoad } from './orderWarehouseUtils.js';
+import { shouldTransferStockOnLoad, isSalesOrderInvoicedOrCompleted } from './orderWarehouseUtils.js';
 
 function getLocalDateStr(now) {
   const d = now instanceof Date ? now : new Date();
@@ -61,6 +61,7 @@ export function applyOrderLoadingChanges({
     if (orderIdx < 0) continue;
 
     const order = nextOrders[orderIdx];
+    if (isSalesOrderInvoicedOrCompleted(order)) continue;
     const baseItems = (order.items && Array.isArray(order.items) && order.items.length > 0)
       ? [...order.items]
       : (Array.isArray(change.parsedItems) ? change.parsedItems.map(it => ({ ...it })) : []);
