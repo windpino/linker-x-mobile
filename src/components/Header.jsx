@@ -5,7 +5,7 @@ import { hasMenuPermission, hasMobileMenuPermission, MOBILE_CORE_MENUS } from '.
 
 const Header = ({ 
   currentUser, companyLogo, onLogout, onOpenWarehouseManager, onOpenStaffManager, 
-  onOpenInventoryTransfer, onOpenInventoryMovementManager, onOpenPartnerManager, onOpenProductManager, 
+  onOpenInventoryTransfer, onOpenLoadingRequest, onOpenUnloadingRequest, onOpenReturnRequest, onOpenReturnInvoice, onOpenInventoryMovementManager, onOpenPartnerManager, onOpenProductManager, 
   onOpenAccountManager, onOpenScheduleList,
   onOpenPurchaseInvoice, onOpenPurchaseLedger, onOpenPurchaseOrder,
   onOpenSalesInvoice, onOpenSalesInvoiceList, onOpenSalesLedger, onOpenSalesOrder, onOpenOrderList, onOpenLoadingCheck, onOpenQuotation, onOpenQuotationManagement,
@@ -53,6 +53,10 @@ const Header = ({
   }, []);
 
   const hasPerm = (perm) => {
+    if (perm === '상차요청서' || perm === '하차요청서' || perm === '반품요청서') return Boolean(currentUser && currentUser.role !== 'partner');
+    if (perm === '재고이동' || perm === '반품전표') {
+      return Boolean(currentUser && (currentUser.role === 'admin' || currentUser.role === 'super_admin' || currentUser.authRole === 'tenant_admin' || currentUser.isCompanyAdmin === true || currentUser.isMasterAdmin === true));
+    }
     return hasMenuPermission(currentUser, perm);
   };
 
@@ -232,10 +236,24 @@ const Header = ({
       perm: hasPerm('경비출금'),
       keywords: '경비등록 비용처리 지출결의',
     },
-    // 재고관리
+    // 재고/물류 관리
+    {
+      title: '상차 요청서',
+      category: '재고/물류 관리',
+      action: onOpenLoadingRequest,
+      perm: hasPerm('상차요청서'),
+      keywords: '상차요청서 상차요청 차량상차',
+    },
+    {
+      title: '하차 요청서',
+      category: '재고/물류 관리',
+      action: onOpenUnloadingRequest,
+      perm: hasPerm('하차요청서'),
+      keywords: '하차요청서 하차요청 차량하차',
+    },
     {
       title: '실재고 입력',
-      category: '재고관리',
+      category: '재고/물류 관리',
       action: onOpenPhysicalInventory,
       perm: hasPerm('실재고 입력'),
       keywords: '실재고입력 재고실사 실사 재고입력 실재고',
@@ -249,10 +267,25 @@ const Header = ({
     },
     {
       title: '재고이동',
-      category: '재고관리',
+      category: '재고/물류 관리',
       action: onOpenInventoryTransfer,
       perm: hasPerm('재고이동'),
       keywords: '재고이동 창고간이동 신규이동',
+    },
+    // 반품 관리
+    {
+      title: '반품 요청서',
+      category: '반품 관리',
+      action: onOpenReturnRequest,
+      perm: hasPerm('반품요청서'),
+      keywords: '반품요청서 반품요청 회수 파손 오배송',
+    },
+    {
+      title: '반품 전표',
+      category: '반품 관리',
+      action: onOpenReturnInvoice,
+      perm: hasPerm('반품전표'),
+      keywords: '반품전표 반품발행 반품검수',
     },
     {
       title: '매출보고서',
@@ -386,7 +419,11 @@ const Header = ({
     '결산보고서',
     '경비출금',
     '실재고 입력',
+    '상차 요청서',
+    '하차 요청서',
     '재고이동',
+    '반품 요청서',
+    '반품 전표',
     '일자별 재고이동',
     '최종재고',
     '매입처별 재고',
@@ -479,7 +516,11 @@ const Header = ({
     '품목등록/관리': '📦',
     '실재고 입력': '📝',
     '창고별 기초재고 일괄설정': '🏢',
+    '상차 요청서': '🚚',
+    '하차 요청서': '📦',
     '재고이동': '🚚',
+    '반품 요청서': '↩️',
+    '반품 전표': '🧾',
     '재고조정 (손실처리)': '🔧',
     '재고 불일치 현황': '⚠️',
     '일자별 재고현황': '🗃️',
@@ -541,7 +582,9 @@ const Header = ({
     '기초자료등록': true,
     '매출/수주관리': true,
     '입출금관리': true,
-    '재고관리': true
+    '재고관리': true,
+    '재고/물류 관리': true,
+    '반품 관리': true
   });
 
   const toggleDrawerSection = (id) => {

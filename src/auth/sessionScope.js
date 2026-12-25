@@ -2,7 +2,7 @@ import { canReadCollection, canWriteCollection } from '../../functions/tenantPol
 import { clearAllIdbBundles } from '../utils/idbBundleCache.js';
 import { UNSCOPED_TENANT_KEYS } from './storageGuard.js';
 
-const TENANT_SCOPED_PREFIXES = /^(?:bundle_|bundle_ver_|bundle_reconciled_)?(?:staffList|warehouses|partners|products|categories|accounts|schedules|scheduleTypes|schedule_types|hiddenScheduleTypes|purchaseInvoices|purchaseOrders|salesInvoices|salesOrders|quotations|vehicles|vehicleLogs|expenses|inventory|physicalInventory|inventoryAdjustments|inventoryTransferHistory|specialPrices|actionLogs|companySettings|systemSettings|staffZones|staffJobTitles|favoriteMenus|dashboardConfig|allWidgetsSetting|licenseData|deletedActivityIds|activityRetentionPeriod|partnerOrders)_(.+)$/;
+const TENANT_SCOPED_PREFIXES = /^(?:bundle_|bundle_ver_|bundle_reconciled_)?(?:staffList|warehouses|partners|products|categories|accounts|schedules|scheduleTypes|schedule_types|hiddenScheduleTypes|purchaseInvoices|purchaseOrders|salesInvoices|salesOrders|quotations|vehicles|vehicleLogs|expenses|inventory|physicalInventory|inventoryAdjustments|inventoryTransferHistory|stockTransferRequests|returnRequests|specialPrices|actionLogs|companySettings|systemSettings|staffZones|staffJobTitles|favoriteMenus|dashboardConfig|allWidgetsSetting|licenseData|deletedActivityIds|activityRetentionPeriod|partnerOrders)_(.+)$/;
 
 const PRESERVED_GLOBAL_KEYS = new Set([
   'system_cleaned_ver',

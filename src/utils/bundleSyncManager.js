@@ -25,6 +25,8 @@ export const BUNDLE_COLLECTIONS = [
   'expenses',
   'inventoryAdjustments',
   'inventoryTransferHistory',
+  'stockTransferRequests',
+  'returnRequests',
   'actionLogs'
 ];
 

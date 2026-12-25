@@ -6,6 +6,7 @@ import { matchesInitialSound } from '../utils/koreanUtils';
 import { exportToExcel } from '../utils/excelUtils';
 import { addDays, DateNavButton, formatMonthDay } from '../utils/dateNavigationUtils';
 import { getProductWarehouseInitialStock } from '../utils/productStockUtils';
+import { canAccessDirectInventoryTransfer } from '../utils/logisticsReturnUtils';
 import './InventoryTransfer.css';
 
 const InventoryTransfer = ({ 
@@ -30,6 +31,7 @@ const InventoryTransfer = ({
   initialRecord = null, 
   staffList = []
 }) => {
+  const isDirectTransferAllowed = canAccessDirectInventoryTransfer(currentUser);
   const { confirmDialogProps, openConfirm } = useConfirmDialog();
   const [editingRecordId, setEditingRecordId] = useState(null);
   const [editRecordForm, setEditRecordForm] = useState(null);
@@ -392,6 +394,17 @@ const InventoryTransfer = ({
       return true;
     });
   }, [historyData, historyStartDate, historyEndDate, historyFromFilter, historyToFilter, historySearchTerm]);
+
+  if (!isDirectTransferAllowed) {
+    return (
+      <WindowModal title="재고이동 (관리자 전용)" onClose={onClose} width="100%">
+        <div style={{ padding: '48px 20px', textAlign: 'center', color: '#b91c1c' }}>
+          <div style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '8px' }}>접근 권한이 없습니다 (관리자 전용)</div>
+          <div style={{ fontSize: '0.84rem', color: '#64748b' }}>일반 직원/기사님은 [상차 요청서] 또는 [하차 요청서]를 이용해주세요.</div>
+        </div>
+      </WindowModal>
+    );
+  }
 
   return (
     <WindowModal title="재고이동" onClose={onClose} width="100%">

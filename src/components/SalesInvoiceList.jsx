@@ -427,6 +427,9 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, 
                       <td style={{ fontWeight: 600 }}>{inv.partner}</td>
                       <td className="text-center" style={{ color: '#64748b', fontSize: '0.85rem' }}>{inv.creator || '시스템'}</td>
                       <td>
+                        {inv.type === 'return' && (
+                          <span style={{ display: 'inline-block', marginRight: '4px', padding: '1px 4px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 800, background: '#fee2e2', color: '#b91c1c' }}>반품</span>
+                        )}
                         {!isDepositOnly ? (
                           `${inv.items[0]?.name} ${inv.items.length > 1 ? `외 ${inv.items.length - 1}건` : ''}`
                         ) : (

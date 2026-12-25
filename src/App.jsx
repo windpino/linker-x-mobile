@@ -62,6 +62,18 @@ import { checkAndRunAutoBackup } from './utils/serverBackupUtils';
 import WarehouseManagement from './components/WarehouseManagement';
 import StaffManagement from './components/StaffManagement';
 import InventoryTransfer from './components/InventoryTransfer';
+import StockTransferRequestModal from './components/StockTransferRequestModal';
+import ReturnManagementModal from './components/ReturnManagementModal';
+import {
+  canAccessDirectInventoryTransfer,
+  canAccessReturnInvoice,
+  createStockTransferRequestRecord,
+  approveStockTransferRequest,
+  rejectStockTransferRequest,
+  createReturnRequestRecord,
+  issueReturnInvoiceFromRequest,
+  rejectReturnRequest
+} from './utils/logisticsReturnUtils';
 import PartnerManagement from './components/PartnerManagement';
 import ProductManagement from './components/ProductManagement';
 import AccountManagement from './components/AccountManagement';
@@ -644,6 +656,10 @@ function App({ authSession }) {
     }
   };
   const openInventoryTransfer = (dateOrRecord = null, targetRecord = null) => {
+    if (!canAccessDirectInventoryTransfer(currentUser)) {
+      showToast?.('재고 이동은 관리자 전용 메뉴입니다. 상차/하차 요청서를 이용해주세요.', 'error');
+      return;
+    }
     let date = null;
     let record = null;
     if (dateOrRecord && typeof dateOrRecord === 'object') {
@@ -656,6 +672,30 @@ function App({ authSession }) {
     setInventoryTransferInitialDate(date);
     setInventoryTransferInitialRecord(record);
     setIsInventoryTransferOpen(true);
+  };
+  const [isStockTransferRequestOpen, setIsStockTransferRequestOpen] = useState(false);
+  const [stockTransferRequestMode, setStockTransferRequestMode] = useState('loading');
+  const openLoadingRequest = () => {
+    setStockTransferRequestMode('loading');
+    setIsStockTransferRequestOpen(true);
+  };
+  const openUnloadingRequest = () => {
+    setStockTransferRequestMode('unloading');
+    setIsStockTransferRequestOpen(true);
+  };
+  const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
+  const [returnModalMode, setReturnModalMode] = useState('request');
+  const openReturnRequest = () => {
+    setReturnModalMode('request');
+    setIsReturnModalOpen(true);
+  };
+  const openReturnInvoice = () => {
+    if (!canAccessReturnInvoice(currentUser)) {
+      showToast?.('반품 전표는 관리자 전용 메뉴입니다. 반품 요청서를 이용해주세요.', 'error');
+      return;
+    }
+    setReturnModalMode('invoice');
+    setIsReturnModalOpen(true);
   };
   const [isEditDeleteReportOpen, setIsEditDeleteReportOpen] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(false);
@@ -1533,6 +1573,8 @@ function App({ authSession }) {
     loadCache('physicalInventory', setPhysicalInventory, {});
     loadCache('inventoryAdjustments', setInventoryAdjustments, []);
     loadCache('inventoryTransferHistory', setInventoryTransferHistory, []);
+    loadCache('stockTransferRequests', setStockTransferRequests, []);
+    loadCache('returnRequests', setReturnRequests, []);
     loadCache('specialPrices', setSpecialPrices, []);
     loadCache('actionLogs', setActionLogs, []);
     loadCache('staffZones', setStaffZones, defaultZones);
@@ -1751,6 +1793,8 @@ function App({ authSession }) {
         expenses: setExpenses,
         inventoryAdjustments: setInventoryAdjustments,
         inventoryTransferHistory: setInventoryTransferHistory,
+        stockTransferRequests: setStockTransferRequests,
+        returnRequests: setReturnRequests,
         specialPrices: setSpecialPrices,
         actionLogs: setActionLogs
       };
@@ -2128,6 +2172,12 @@ function App({ authSession }) {
   
   const [inventoryAdjustments, setInventoryAdjustments] = useState(() => getInitialStateFromCache('inventoryAdjustments', []));
   const [inventoryTransferHistory, setInventoryTransferHistory] = useState(() => getInitialStateFromCache('inventoryTransferHistory', []));
+  const [stockTransferRequests, setStockTransferRequests] = useState(() => getInitialStateFromCache('stockTransferRequests', []));
+  const stockTransferRequestsRef = React.useRef(stockTransferRequests);
+  React.useEffect(() => { stockTransferRequestsRef.current = stockTransferRequests; }, [stockTransferRequests]);
+  const [returnRequests, setReturnRequests] = useState(() => getInitialStateFromCache('returnRequests', []));
+  const returnRequestsRef = React.useRef(returnRequests);
+  React.useEffect(() => { returnRequestsRef.current = returnRequests; }, [returnRequests]);
   const salesOrdersRef = useRef(salesOrders);
   const salesInvoicesRef = useRef(salesInvoices);
   const purchaseInvoicesRef = useRef(purchaseInvoices);
@@ -2439,6 +2489,214 @@ function App({ authSession }) {
     } catch {
       return false;
     }
+  };
+
+  // ─── 상차/하차 요청서 및 반품 요청서/전표 핸들러 (PC·모바일 동일) ───
+  const handleCreateStockTransferRequest = async (payload) => {
+    const companyId = currentUser?.companyId;
+    const latest = Array.isArray(stockTransferRequestsRef.current) ? stockTransferRequestsRef.current : stockTransferRequests;
+    const record = createStockTransferRequestRecord({
+      ...payload,
+      existingList: latest,
+      requester: currentUser,
+      companyId
+    });
+    const nextList = withoutSecrets(filterBundleListForCompany(companyId, 'stockTransferRequests', [record, ...latest]));
+    stockTransferRequestsRef.current = nextList;
+    setStockTransferRequests(nextList);
+    await saveBundle(companyId, 'stockTransferRequests', nextList);
+    logOperation({
+      category: '이동',
+      subCategory: record.requestType === 'unloading' ? '하차요청' : '상차요청',
+      type: '등록',
+      title: `${record.requestType === 'unloading' ? '하차' : '상차'} 요청서 등록 (${record.fromWarehouse} → ${record.toWarehouse})`,
+      detail: `품목 ${record.items.length}종 (${record.totalQty}개) | 상태: 요청 대기 (재고 미반영)`,
+      user: record.requester,
+      targetId: String(record.id),
+      date: record.date
+    }).catch(console.warn);
+    return true;
+  };
+
+  const handleApproveStockTransferRequest = async (request) => {
+    const companyId = currentUser?.companyId;
+    const { updatedRequest, moveEntries } = approveStockTransferRequest({ request, approverUser: currentUser });
+    await onMoveStockBatch(moveEntries);
+    const latest = Array.isArray(stockTransferRequestsRef.current) ? stockTransferRequestsRef.current : stockTransferRequests;
+    const nextList = withoutSecrets(filterBundleListForCompany(
+      companyId,
+      'stockTransferRequests',
+      latest.map((r) => (String(r.id) === String(request.id) ? updatedRequest : r))
+    ));
+    stockTransferRequestsRef.current = nextList;
+    setStockTransferRequests(nextList);
+    await saveBundle(companyId, 'stockTransferRequests', nextList);
+    logOperation({
+      category: '이동',
+      subCategory: request.requestType === 'unloading' ? '하차승인' : '상차승인',
+      type: '승인',
+      title: `${request.requestType === 'unloading' ? '하차' : '상차'} 요청서 승인 (${request.fromWarehouse} → ${request.toWarehouse})`,
+      detail: `작성: ${request.requester} | 승인: ${updatedRequest.approver} | 상태: 완료`,
+      user: updatedRequest.approver,
+      targetId: String(request.id),
+      date: request.date
+    }).catch(console.warn);
+    return true;
+  };
+
+  const handleRejectStockTransferRequest = async (request, rejectReason = '') => {
+    const companyId = currentUser?.companyId;
+    const { updatedRequest } = rejectStockTransferRequest({ request, approverUser: currentUser, rejectReason });
+    const latest = Array.isArray(stockTransferRequestsRef.current) ? stockTransferRequestsRef.current : stockTransferRequests;
+    const nextList = withoutSecrets(filterBundleListForCompany(
+      companyId,
+      'stockTransferRequests',
+      latest.map((r) => (String(r.id) === String(request.id) ? updatedRequest : r))
+    ));
+    stockTransferRequestsRef.current = nextList;
+    setStockTransferRequests(nextList);
+    await saveBundle(companyId, 'stockTransferRequests', nextList);
+    return true;
+  };
+
+  const handleCreateReturnRequest = async (payload) => {
+    const companyId = currentUser?.companyId;
+    const latest = Array.isArray(returnRequestsRef.current) ? returnRequestsRef.current : returnRequests;
+    const record = createReturnRequestRecord({
+      ...payload,
+      existingList: latest,
+      requester: currentUser,
+      companyId
+    });
+    const nextList = withoutSecrets(filterBundleListForCompany(companyId, 'returnRequests', [record, ...latest]));
+    returnRequestsRef.current = nextList;
+    setReturnRequests(nextList);
+    await saveBundle(companyId, 'returnRequests', nextList);
+    logOperation({
+      category: '반품',
+      subCategory: '반품요청',
+      type: '등록',
+      title: `반품 요청서 등록 (${record.partner} / ${record.reason})`,
+      detail: `정상 ${record.normalQty}개, 불량 ${record.defectiveQty}개 | 금액: ${record.totalAmount.toLocaleString()}원 | 검수 대기`,
+      user: record.requester,
+      targetId: String(record.id),
+      date: record.date
+    }).catch(console.warn);
+    return true;
+  };
+
+  const handleIssueReturnInvoice = async (request, inspectOptions = {}) => {
+    const companyId = currentUser?.companyId;
+    const latestInvoices = Array.isArray(salesInvoicesRef.current) ? salesInvoicesRef.current : salesInvoices;
+    const {
+      returnInvoice,
+      normalRestockItems,
+      defectiveQuarantineRecords,
+      updatedRequest
+    } = issueReturnInvoiceFromRequest({
+      request,
+      existingInvoices: latestInvoices,
+      approverUser: currentUser,
+      restockWarehouse: inspectOptions.restockWarehouse,
+      inspectedItems: inspectOptions.inspectedItems,
+      approverMemo: inspectOptions.approverMemo,
+      companyId
+    });
+
+    const nextInvoices = withoutSecrets(filterBundleListForCompany(companyId, 'salesInvoices', [returnInvoice, ...latestInvoices]));
+    salesInvoicesRef.current = nextInvoices;
+    setSalesInvoices(nextInvoices);
+
+    const prevInv = inventoryRef.current || {};
+    const nextInv = { ...prevInv };
+    const prevHistory = inventoryTransferHistoryRef.current || [];
+    const restockHistoryEntries = [];
+    const moveTime = new Date().toLocaleTimeString('ko-KR', { hour12: false });
+    normalRestockItems.forEach((it, idx) => {
+      nextInv[it.warehouse] = {
+        ...(nextInv[it.warehouse] || {}),
+        [it.productName]: Number(nextInv[it.warehouse]?.[it.productName] || 0) + Number(it.qty)
+      };
+      restockHistoryEntries.push({
+        id: Date.now() + idx + Number((Math.random() * 0.0009).toFixed(6)),
+        date: it.date,
+        from: `반품회수(${request.partner})`,
+        to: it.warehouse,
+        item: it.productName,
+        spec: it.spec || '',
+        qty: it.qty,
+        processedAt: moveTime,
+        operator: it.operator,
+        memo: it.memo,
+        companyId
+      });
+    });
+    const nextHistory = restockHistoryEntries.length > 0
+      ? withoutSecrets(filterBundleListForCompany(companyId, 'inventoryTransferHistory', [...restockHistoryEntries, ...prevHistory]))
+      : prevHistory;
+    if (normalRestockItems.length > 0) {
+      inventoryRef.current = nextInv;
+      inventoryTransferHistoryRef.current = nextHistory;
+      setInventory(nextInv);
+      setInventoryTransferHistory(nextHistory);
+    }
+
+    const prevAdj = Array.isArray(inventoryAdjustments) ? inventoryAdjustments : [];
+    const nextAdj = defectiveQuarantineRecords.length > 0
+      ? withoutSecrets(filterBundleListForCompany(companyId, 'inventoryAdjustments', [...defectiveQuarantineRecords, ...prevAdj]))
+      : prevAdj;
+    if (defectiveQuarantineRecords.length > 0) {
+      setInventoryAdjustments(nextAdj);
+    }
+
+    const latestReqs = Array.isArray(returnRequestsRef.current) ? returnRequestsRef.current : returnRequests;
+    const nextReqs = withoutSecrets(filterBundleListForCompany(
+      companyId,
+      'returnRequests',
+      latestReqs.map((r) => (String(r.id) === String(request.id) ? updatedRequest : r))
+    ));
+    returnRequestsRef.current = nextReqs;
+    setReturnRequests(nextReqs);
+
+    const saves = [
+      saveBundle(companyId, 'salesInvoices', nextInvoices),
+      saveBundle(companyId, 'returnRequests', nextReqs)
+    ];
+    if (normalRestockItems.length > 0) {
+      saves.push(syncSettingDocSafe(companyId, 'inventory', { value: nextInv }));
+      saves.push(saveBundle(companyId, 'inventoryTransferHistory', nextHistory));
+    }
+    if (defectiveQuarantineRecords.length > 0) {
+      saves.push(saveBundle(companyId, 'inventoryAdjustments', nextAdj));
+    }
+    await Promise.all(saves);
+
+    logOperation({
+      category: '반품',
+      subCategory: '반품전표발행',
+      type: '승인',
+      title: `반품 전표 발행 (${returnInvoice.partner} / ${returnInvoice.returnReason})`,
+      detail: `정상 ${returnInvoice.normalQty}개(${returnInvoice.restockWarehouse} 입고), 불량 ${returnInvoice.defectiveQty}개(격리) | 미수금 차감: -${returnInvoice.returnTotalAmount.toLocaleString()}원`,
+      user: returnInvoice.approver,
+      targetId: String(returnInvoice.id),
+      date: returnInvoice.date
+    }).catch(console.warn);
+    return returnInvoice;
+  };
+
+  const handleRejectReturnRequest = async (request, rejectReason = '') => {
+    const companyId = currentUser?.companyId;
+    const { updatedRequest } = rejectReturnRequest({ request, approverUser: currentUser, rejectReason });
+    const latestReqs = Array.isArray(returnRequestsRef.current) ? returnRequestsRef.current : returnRequests;
+    const nextReqs = withoutSecrets(filterBundleListForCompany(
+      companyId,
+      'returnRequests',
+      latestReqs.map((r) => (String(r.id) === String(request.id) ? updatedRequest : r))
+    ));
+    returnRequestsRef.current = nextReqs;
+    setReturnRequests(nextReqs);
+    await saveBundle(companyId, 'returnRequests', nextReqs);
+    return true;
   };
 
   const onDeleteMoveStock = async (historyIdOrIds) => {
@@ -6352,6 +6610,10 @@ function App({ authSession }) {
           onOpenWarehouseManager={() => setIsWarehouseManagerOpen(true)}
           onOpenStaffManager={() => setIsStaffManagerOpen(true)}
           onOpenInventoryTransfer={openInventoryTransfer}
+          onOpenLoadingRequest={openLoadingRequest}
+          onOpenUnloadingRequest={openUnloadingRequest}
+          onOpenReturnRequest={openReturnRequest}
+          onOpenReturnInvoice={openReturnInvoice}
           onOpenInventoryMovementManager={() => setIsInventoryMovementManagerOpen(true)}
           onOpenPartnerManager={() => setIsPartnerManagerOpen(true)}
           onOpenProductManager={() => setIsProductManagerOpen(true)}
@@ -6766,7 +7028,7 @@ function App({ authSession }) {
       )}
       {isWarehouseManagerOpen && <WarehouseManagement onClose={() => setIsWarehouseManagerOpen(false)} warehouses={warehouses} setWarehouses={setWarehouses} currentUser={currentUser} staffList={effectiveStaffList} setStaffList={setStaffList} logOperation={logOperation} />}
       {isStaffManagerOpen && <StaffManagement onClose={() => setIsStaffManagerOpen(false)} staffList={effectiveStaffList} setStaffList={setStaffList} warehouses={warehouses} setWarehouses={setWarehouses} currentUser={currentUser} setCurrentUser={setCurrentUser} staffZones={staffZones} setStaffZones={setStaffZones} staffJobTitles={staffJobTitles} setStaffJobTitles={setStaffJobTitles} logOperation={logOperation} />}
-      {isInventoryTransferOpen && <InventoryTransfer 
+      {isInventoryTransferOpen && canAccessDirectInventoryTransfer(currentUser) && <InventoryTransfer 
         onClose={() => { 
           setIsInventoryTransferOpen(false); 
           setInventoryTransferInitialDate(null); 
@@ -6799,6 +7061,39 @@ function App({ authSession }) {
         initialDate={inventoryTransferInitialDate}
         initialRecord={inventoryTransferInitialRecord}
       />}
+      {isStockTransferRequestOpen && (
+        <StockTransferRequestModal
+          onClose={() => setIsStockTransferRequestOpen(false)}
+          initialMode={stockTransferRequestMode}
+          currentUser={currentUser}
+          staffList={effectiveStaffList}
+          warehouses={warehouses}
+          vehicles={[]}
+          products={products}
+          requests={stockTransferRequests}
+          onCreateRequest={handleCreateStockTransferRequest}
+          onApproveRequest={handleApproveStockTransferRequest}
+          onRejectRequest={handleRejectStockTransferRequest}
+        />
+      )}
+      {isReturnModalOpen && (
+        <ReturnManagementModal
+          onClose={() => setIsReturnModalOpen(false)}
+          initialMode={returnModalMode}
+          currentUser={currentUser}
+          staffList={effectiveStaffList}
+          partners={partners}
+          products={products}
+          warehouses={warehouses}
+          vehicles={[]}
+          salesInvoices={salesInvoices}
+          salesOrders={salesOrders}
+          returnRequests={returnRequests}
+          onCreateReturnRequest={handleCreateReturnRequest}
+          onIssueReturnInvoice={handleIssueReturnInvoice}
+          onRejectReturnRequest={handleRejectReturnRequest}
+        />
+      )}
       {isPartnerManagerOpen && (
         <PartnerManagement 
           onClose={() => { setIsPartnerManagerOpen(false); setPartnerInitialFilter('all'); }} 

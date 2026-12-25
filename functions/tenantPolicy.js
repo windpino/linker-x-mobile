@@ -4,7 +4,7 @@ export const collectionPolicy = {
  vehicles:['catalog','loading','delivery'],vehicleLogs:['catalog','loading','delivery'],
  salesOrders:['orders','loading','delivery'], purchaseOrders:['orders'],quotations:['orders','reports'],
  salesInvoices:['invoices','reports'],purchaseInvoices:['invoices','reports'],accounts:['invoices','reports'],specialPrices:['orders','invoices'],expenses:['invoices','reports'],
- inventoryAdjustments:['inventory'],inventoryTransferHistory:['inventory'],operations:['inventory'],schedules:['orders','loading','delivery'],schedule_types:['orders','loading','delivery'],
+ inventoryAdjustments:['inventory'],inventoryTransferHistory:['inventory'],stockTransferRequests:['orders','loading','delivery','inventory'],returnRequests:['orders','loading','delivery','invoices','inventory'],operations:['inventory'],schedules:['orders','loading','delivery'],schedule_types:['orders','loading','delivery'],
  scheduleTypes:['orders','loading','delivery'],staffZones:['catalog','orders'],staffJobTitles:['catalog','orders'],dashboardConfig:['reports'],actionLogs:['reports']
 };
 export function hasCapability(m,keys){return m?.status==='active' && (m.role==='tenant_admin'||m.role==='admin'||m.authRole==='tenant_admin'||m.isCompanyAdmin===true||m.isMasterAdmin===true||(m.role==='tenant_staff'&&keys.some(k=>m.permissions?.[k]===true)));}
