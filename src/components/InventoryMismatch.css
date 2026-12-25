@@ -199,14 +199,15 @@
 }
 
 .checkbox-label {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 32px;
   cursor: pointer;
   user-select: none;
   font-size: 0.76rem;
   font-weight: 600;
+  white-space: nowrap;
   color: #475569;
   margin: 0;
 }
@@ -308,12 +309,23 @@
 }
 
 .select-v3 {
-  padding: 6px 8px;
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  height: 34px;
+  line-height: 32px;
+  padding: 0 26px 0 10px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 11px 11px;
+  font-family: inherit;
   font-size: 0.78rem;
   font-weight: 600;
+  color: #0f172a;
   outline: none;
   cursor: pointer;
   box-sizing: border-box;
@@ -407,11 +419,22 @@
 }
 
 .select-v3-small {
-  padding: 5px 6px;
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  height: 28px;
+  line-height: 26px;
+  padding: 0 22px 0 7px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  background-size: 10px 10px;
+  font-family: inherit;
   font-size: 0.76rem;
+  color: #0f172a;
   outline: none;
   cursor: pointer;
   width: 100%;
