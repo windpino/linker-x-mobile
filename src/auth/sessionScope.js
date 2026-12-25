@@ -52,6 +52,7 @@ export function purgeTenantLocalCaches(keepCompanyId = null, revokedCompanyId = 
       !key.startsWith('firebase:') &&
       !key.startsWith('dev_') &&
       !key.startsWith('lx_dash_layout_') &&
+      !key.startsWith('lx_sales_ledger_cols_') &&
       !PRESERVED_GLOBAL_KEYS.has(key)
     ) {
       localStorage.removeItem(key);

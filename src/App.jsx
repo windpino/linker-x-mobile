@@ -5,7 +5,11 @@ import { persistProductsCollection, persistCategoriesCollection } from './utils/
 import {
   applySalesInvoiceDeliveryToOrders,
   isSalesOrderInvoicedOrCompleted,
-  allocateUniqueNumericId
+  allocateUniqueNumericId,
+  computeDailyOrderStats,
+  isActiveSalesOrder,
+  getNormalizedOrderDate,
+  getSalesOrderTotalAmount
 } from './utils/orderWarehouseUtils';
 import { signOut } from 'firebase/auth';
 import { reauthenticate, callAuth } from './auth/client';
@@ -5170,38 +5174,52 @@ function App({ authSession }) {
           })()}
           {widgetId === 'Sales' && (() => {
             const currentOrderDateStr = dateStr;
-            
+            const isRestrictedStaff = isStaffRestricted(currentUser);
+            const salesTargetStaff = isRestrictedStaff ? (currentUser?.name || 'all') : 'all';
+
+            const dayStats = computeDailyOrderStats({
+              salesOrders,
+              salesInvoices,
+              dateStr: currentOrderDateStr,
+              selectedStaff: salesTargetStaff,
+              currentUser,
+              partners,
+              products,
+              isRestricted: isRestrictedStaff
+            });
+
             // 1. 수주받은 전체 매출 금액
-            const totalOrderAmount = (salesOrders || [])
-              .filter(o => o.date === currentOrderDateStr)
-              .reduce((sum, o) => sum + (Number(o.totalPrice) || 0), 0);
-            
-            // 2. 수주받은 주문 건수
-            const totalOrderCount = (salesOrders || [])
-              .filter(o => o.date === currentOrderDateStr)
-              .length;
-            
+            const totalOrderAmount = dayStats.totalAmount;
+            // 2. 수주받은 주문 건수 (삭제/취소 제외, 상차목록과 동일 기준)
+            const totalOrderCount = dayStats.totalCount;
             // 3. 매출전표 발행완료 건수
-            const completedOrderCount = (salesOrders || [])
-              .filter(o => o.date === currentOrderDateStr && o.status === '완료')
-              .length;
+            const completedOrderCount = dayStats.completedCount;
 
             // 최대치 계산 (동적 스케일링)
             const dailyAmountSums = {};
             const dailyOrderCounts = {};
             
             (salesOrders || []).forEach(o => {
-              dailyAmountSums[o.date] = (dailyAmountSums[o.date] || 0) + (Number(o.totalPrice) || 0);
-              dailyOrderCounts[o.date] = (dailyOrderCounts[o.date] || 0) + 1;
+              if (!isActiveSalesOrder(o)) return;
+              const oDate = getNormalizedOrderDate(o) || o.date;
+              if (!oDate) return;
+              dailyAmountSums[oDate] = (dailyAmountSums[oDate] || 0) + getSalesOrderTotalAmount(o, products);
+              dailyOrderCounts[oDate] = (dailyOrderCounts[oDate] || 0) + 1;
             });
 
-            const maxAmountLimit = Math.max(...Object.values(dailyAmountSums), 1000000);
-            const maxCountLimit = Math.max(...Object.values(dailyOrderCounts), 5);
+            const maxAmountLimit = Math.max(...Object.values(dailyAmountSums), totalOrderAmount, 100000);
+            const maxCountLimit = Math.max(...Object.values(dailyOrderCounts), totalOrderCount, 5);
 
-            // 퍼센트율 계산
-            const amountPercent = Math.min((totalOrderAmount / maxAmountLimit) * 100, 100);
-            const countPercent = Math.min((totalOrderCount / maxCountLimit) * 100, 100);
-            const completePercent = Math.min((completedOrderCount / maxCountLimit) * 100, 100);
+            // 퍼센트율 계산 (값이 있으면 최소 12% 높이 보장)
+            const amountPercent = totalOrderAmount > 0
+              ? Math.max(12, Math.min((totalOrderAmount / maxAmountLimit) * 100, 100))
+              : 0;
+            const countPercent = totalOrderCount > 0
+              ? Math.max(12, Math.min((totalOrderCount / maxCountLimit) * 100, 100))
+              : 0;
+            const completePercent = completedOrderCount > 0
+              ? Math.max(12, Math.min((completedOrderCount / maxCountLimit) * 100, 100))
+              : 0;
 
             // 금액 축약 포맷팅
             const formatAmount = (num) => {
@@ -5216,7 +5234,7 @@ function App({ authSession }) {
                 <div style={{ display: 'flex', justifyContent: 'space-around', alignItems: 'flex-end', height: '110px', padding: '10px 0 4px', borderBottom: '1px solid #f1f5f9', position: 'relative' }}>
                   
                   {/* Bar 1: 수주 금액 */}
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', cursor: 'pointer' }} title={`전체 수주금액: ${totalOrderAmount.toLocaleString()}원`}>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', cursor: 'pointer' }} title={`전체 수주금액: ${totalOrderAmount.toLocaleString()}원`} onClick={() => openOrderList(salesTargetStaff, null, 'waiting', 'list')}>
                     <div style={{ width: '24px', height: '80px', backgroundColor: '#f1f5f9', borderRadius: '12px', display: 'flex', alignItems: 'flex-end', overflow: 'hidden' }}>
                       <div style={{ width: '100%', height: `${amountPercent}%`, background: 'linear-gradient(to top, #3b82f6, #6366f1)', borderRadius: '12px', transition: 'height 0.5s ease-out' }} />
                     </div>
@@ -5224,7 +5242,7 @@ function App({ authSession }) {
                   </div>
 
                   {/* Bar 2: 주문 건수 */}
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', cursor: 'pointer' }} title={`수주 주문건수: ${totalOrderCount}건`}>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', cursor: 'pointer' }} title={`수주 주문건수: ${totalOrderCount}건`} onClick={() => openOrderList(salesTargetStaff, null, 'waiting', 'list')}>
                     <div style={{ width: '24px', height: '80px', backgroundColor: '#f1f5f9', borderRadius: '12px', display: 'flex', alignItems: 'flex-end', overflow: 'hidden' }}>
                       <div style={{ width: '100%', height: `${countPercent}%`, background: 'linear-gradient(to top, #10b981, #059669)', borderRadius: '12px', transition: 'height 0.5s ease-out' }} />
                     </div>
@@ -5232,7 +5250,7 @@ function App({ authSession }) {
                   </div>
 
                   {/* Bar 3: 완료 건수 */}
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', cursor: 'pointer' }} title={`전표 발행완료: ${completedOrderCount}건`}>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', cursor: 'pointer' }} title={`전표 발행완료: ${completedOrderCount}건`} onClick={() => openOrderList(salesTargetStaff, null, 'completed', 'list')}>
                     <div style={{ width: '24px', height: '80px', backgroundColor: '#f1f5f9', borderRadius: '12px', display: 'flex', alignItems: 'flex-end', overflow: 'hidden' }}>
                       <div style={{ width: '100%', height: `${completePercent}%`, background: 'linear-gradient(to top, #f59e0b, #d97706)', borderRadius: '12px', transition: 'height 0.5s ease-out' }} />
                     </div>

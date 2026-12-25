@@ -840,3 +840,197 @@ export function computePartnerDayInvoiceNavigation({
     canGoNext: slotIndex >= 0 && slotIndex < totalCount - 1
   };
 }
+
+/**
+ * Returns true if a salesOrder is active (not deleted or cancelled).
+ */
+export function isActiveSalesOrder(order) {
+  if (!order || typeof order !== 'object') return false;
+  if (order.isDeleted === true) return false;
+  const status = String(order.status || '').trim().toLowerCase();
+  if (status === 'deleted' || status === 'cancelled' || status === 'canceled' || status === '취소') {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Normalizes a salesOrder's date to local YYYY-MM-DD string.
+ */
+export function getNormalizedOrderDate(order) {
+  if (!order || typeof order !== 'object') return '';
+  const raw = order.date || order.orderDate || order.createdAt || '';
+  if (!raw) return '';
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed.slice(0, 10);
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+      return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+    }
+    return '';
+  }
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+    return `${raw.getFullYear()}-${String(raw.getMonth() + 1).padStart(2, '0')}-${String(raw.getDate()).padStart(2, '0')}`;
+  }
+  return '';
+}
+
+/**
+ * Extracts total item quantity from a salesOrder (items array or itemsText fallback).
+ */
+export function getSalesOrderItemQty(order) {
+  if (!order || typeof order !== 'object') return 0;
+  if (Array.isArray(order.items) && order.items.length > 0) {
+    return order.items.reduce((sum, it) => sum + (Number(it?.qty ?? it?.quantity) || 0), 0);
+  }
+  if (typeof order.itemsText === 'string' && order.itemsText.trim()) {
+    let sum = 0;
+    order.itemsText.trim().split(/[\s\n]+/).forEach((tok) => {
+      const m = tok.match(/^(.+?)(\d+)$/);
+      if (m) sum += parseInt(m[2], 10) || 0;
+    });
+    return sum;
+  }
+  return Number(order.totalQty) || 0;
+}
+
+/**
+ * Extracts total order amount from a salesOrder (totalPrice / totalAmount / items / itemsText).
+ */
+export function getSalesOrderTotalAmount(order, products = []) {
+  if (!order || typeof order !== 'object') return 0;
+  if (typeof order.totalPrice === 'number' && !Number.isNaN(order.totalPrice) && order.totalPrice > 0) {
+    return order.totalPrice;
+  }
+  if (typeof order.totalAmount === 'number' && !Number.isNaN(order.totalAmount) && order.totalAmount > 0) {
+    return order.totalAmount;
+  }
+  if (Array.isArray(order.items) && order.items.length > 0) {
+    return order.items.reduce((sum, item) => {
+      const t = Number(item?.total);
+      if (!Number.isNaN(t) && t > 0) return sum + t;
+      return sum + ((Number(item?.price) || 0) * (Number(item?.qty ?? item?.quantity) || 0));
+    }, 0);
+  }
+  if (typeof order.itemsText === 'string' && order.itemsText.trim() && Array.isArray(products) && products.length > 0) {
+    let sum = 0;
+    order.itemsText.trim().split(/[\s\n]+/).forEach((token) => {
+      const match = token.match(/^(.+?)(\d+)$/);
+      if (match) {
+        const nameOrAbbr = match[1];
+        const qty = parseInt(match[2], 10) || 0;
+        const product = products.find((p) => p && (p.name === nameOrAbbr || p.abbreviation === nameOrAbbr));
+        if (product) {
+          const price = Number(product.salesPriceSingle || product.salesPrice || product.price || product.purchasePrice || 0);
+          sum += qty * price;
+        }
+      }
+    });
+    return sum;
+  }
+  return 0;
+}
+
+/**
+ * Checks whether a salesOrder belongs to the given staff filter & user restriction.
+ * Uses identical matching rules across Dashboard widgets, Calendar, and OrderList.
+ */
+export function matchesSalesOrderStaff(order, selectedStaff = 'all', options = {}) {
+  if (!order || typeof order !== 'object') return false;
+  const { currentUser = null, partners = [], isRestricted = false } = options || {};
+  const orderManager = String(order.manager || '').trim();
+  const orderCreator = String(order.creator || '').trim();
+  const orderPartner = String(order.partner || '').trim();
+
+  if (isRestricted && currentUser?.name) {
+    const myName = String(currentUser.name).trim();
+    const isMine = orderManager === myName || (!orderManager && orderCreator === myName);
+    if (isMine) return true;
+    if (orderPartner && Array.isArray(partners) && partners.length > 0) {
+      const partnerOwned = partners.some(
+        (p) => p && String(p.name || '').trim() === orderPartner && String(p.manager || '').trim() === myName
+      );
+      if (partnerOwned) return true;
+    }
+    return false;
+  }
+
+  const target = String(selectedStaff ?? '').trim();
+  if (!target || target === 'all' || target === '전체') return true;
+  return orderManager === target || (!orderManager && orderCreator === target);
+}
+
+/**
+ * Single source of truth for daily salesOrder statistics across Dashboard widgets and OrderList.
+ * Guarantees waitingCount + completedCount === totalCount.
+ */
+export function computeDailyOrderStats({
+  salesOrders = [],
+  salesInvoices = [],
+  dateStr = '',
+  selectedStaff = 'all',
+  currentUser = null,
+  partners = [],
+  products = [],
+  isRestricted = false
+} = {}) {
+  const targetDate = String(dateStr || '').trim().slice(0, 10);
+  const myPartnerSet =
+    isRestricted && currentUser?.name && Array.isArray(partners) && partners.length > 0
+      ? new Set(
+          partners
+            .filter((p) => p && String(p.manager || '').trim() === String(currentUser.name).trim())
+            .map((p) => String(p.name || '').trim())
+        )
+      : null;
+
+  const filtered = (Array.isArray(salesOrders) ? salesOrders : []).filter((o) => {
+    if (!isActiveSalesOrder(o)) return false;
+    if (targetDate && getNormalizedOrderDate(o) !== targetDate) return false;
+    if (isRestricted && currentUser?.name) {
+      const myName = String(currentUser.name).trim();
+      const oMgr = String(o.manager || '').trim();
+      const oCreator = String(o.creator || '').trim();
+      const oPartner = String(o.partner || '').trim();
+      const isMine = oMgr === myName || (!oMgr && oCreator === myName);
+      if (isMine) return true;
+      return Boolean(myPartnerSet && oPartner && myPartnerSet.has(oPartner));
+    }
+    return matchesSalesOrderStaff(o, selectedStaff, { currentUser, partners, isRestricted: false });
+  });
+
+  const completedOrders = [];
+  const waitingOrders = [];
+  let totalQty = 0;
+  let completedQty = 0;
+  let waitingQty = 0;
+  let totalAmount = 0;
+
+  filtered.forEach((o) => {
+    const qty = getSalesOrderItemQty(o);
+    const amt = getSalesOrderTotalAmount(o, products);
+    totalQty += qty;
+    totalAmount += amt;
+    if (isSalesOrderInvoicedOrCompleted(o, salesInvoices)) {
+      completedOrders.push(o);
+      completedQty += qty;
+    } else {
+      waitingOrders.push(o);
+      waitingQty += qty;
+    }
+  });
+
+  return {
+    orders: filtered,
+    completedOrders,
+    waitingOrders,
+    totalCount: filtered.length,
+    completedCount: completedOrders.length,
+    waitingCount: waitingOrders.length,
+    totalQty,
+    completedQty,
+    waitingQty,
+    totalAmount
+  };
+}

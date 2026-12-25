@@ -1,9 +1,18 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Printer, Download, Search, RotateCw, X } from 'lucide-react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { Printer, Download, Search, RotateCw, Settings, X } from 'lucide-react';
 import WindowModal from './WindowModal';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { exportToExcel } from '../utils/excelUtils';
 import { addDays, DateNavButton, formatMonthDay } from '../utils/dateNavigationUtils';
+import {
+  MOBILE_SALES_LEDGER_COLUMNS,
+  getDefaultVisibleColumns,
+  getVisibleColumnCount,
+  getHiddenColumnCount,
+  toggleVisibleColumn,
+  loadSalesLedgerVisibleColumns,
+  saveSalesLedgerVisibleColumns
+} from '../utils/salesLedgerColumnsUtils';
 
 const SalesLedger = ({ 
   onClose, 
@@ -35,10 +44,54 @@ const SalesLedger = ({
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const searchRef = useRef(null);
 
+  // 표시 항목(컬럼) 가리기/보이기 설정
+  const [visibleColumns, setVisibleColumns] = useState(() =>
+    loadSalesLedgerVisibleColumns(currentUser, MOBILE_SALES_LEDGER_COLUMNS, 'mobile')
+  );
+  const [isColSettingsOpen, setIsColSettingsOpen] = useState(false);
+  const colSettingsRef = useRef(null);
+
+  useEffect(() => {
+    setVisibleColumns(loadSalesLedgerVisibleColumns(currentUser, MOBILE_SALES_LEDGER_COLUMNS, 'mobile'));
+  }, [currentUser?.companyId, currentUser?.userId, currentUser?.uid, currentUser?.authUid]);
+
+  const handleToggleColumn = useCallback((colKey) => {
+    setVisibleColumns((prev) => {
+      const { next, blocked } = toggleVisibleColumn(prev, colKey, MOBILE_SALES_LEDGER_COLUMNS);
+      if (blocked) return prev;
+      saveSalesLedgerVisibleColumns(currentUser, next, MOBILE_SALES_LEDGER_COLUMNS, 'mobile');
+      return next;
+    });
+  }, [currentUser]);
+
+  const handleShowAllColumns = useCallback(() => {
+    const allVisible = getDefaultVisibleColumns(MOBILE_SALES_LEDGER_COLUMNS);
+    setVisibleColumns(allVisible);
+    saveSalesLedgerVisibleColumns(currentUser, allVisible, MOBILE_SALES_LEDGER_COLUMNS, 'mobile');
+  }, [currentUser]);
+
+  const handleResetColumns = useCallback(() => {
+    const defaults = getDefaultVisibleColumns(MOBILE_SALES_LEDGER_COLUMNS);
+    setVisibleColumns(defaults);
+    saveSalesLedgerVisibleColumns(currentUser, defaults, MOBILE_SALES_LEDGER_COLUMNS, 'mobile');
+  }, [currentUser]);
+
+  const visibleColumnCount = useMemo(
+    () => getVisibleColumnCount(visibleColumns, MOBILE_SALES_LEDGER_COLUMNS),
+    [visibleColumns]
+  );
+  const hiddenColumnCount = useMemo(
+    () => getHiddenColumnCount(visibleColumns, MOBILE_SALES_LEDGER_COLUMNS),
+    [visibleColumns]
+  );
+
   useEffect(() => {
     const handleClick = (e) => {
       if (searchRef.current && !searchRef.current.contains(e.target)) {
         setShowSuggestions(false);
+      }
+      if (colSettingsRef.current && !colSettingsRef.current.contains(e.target)) {
+        setIsColSettingsOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClick);
@@ -151,6 +204,7 @@ const SalesLedger = ({
     dayInvoices.forEach(inv => {
       const partner = (partners || []).find(p => p.name === inv.partner);
       const partnerBankAccount = partner ? partner.bankAccount : '';
+      const invManager = String(inv.manager || partner?.manager || inv.creator || '').trim();
 
       // A. 매출 품목
       const items = getMatchingInvoiceItems(inv);
@@ -167,6 +221,7 @@ const SalesLedger = ({
           invoiceId: inv.id,
           invObj: inv,
           date: dateStr,
+          manager: invManager,
           partner: inv.partner,
           name: item.name || '품목',
           spec: item.spec || '',
@@ -203,6 +258,7 @@ const SalesLedger = ({
           invoiceId: inv.id,
           invObj: inv,
           date: dateStr,
+          manager: invManager,
           partner: inv.partner,
           name: pm.label,
           qty: 0,
@@ -225,6 +281,7 @@ const SalesLedger = ({
           invoiceId: inv.id,
           invObj: inv,
           date: dateStr,
+          manager: invManager,
           partner: inv.partner,
           name: '할인(DC)',
           qty: 0,
@@ -263,17 +320,20 @@ const SalesLedger = ({
   };
 
   const handleExcelExport = () => {
-    const dataToExport = rows.map(r => ({
-      '일자': r.date,
-      '거래처': r.partner || selectedPartner || '',
-      '구분/상품명': r.name,
-      '규격': r.spec || '',
-      '단가': r.price || '',
-      '수량': r.qty || '',
-      '금액': r.total || '',
-      '입금액': r.received || '',
-      '잔액': r.balance || ''
-    }));
+    const dataToExport = rows.map(r => {
+      const rowObj = {};
+      if (visibleColumns.date !== false) rowObj['일자'] = r.date;
+      if (visibleColumns.manager !== false) rowObj['담당직원'] = r.manager || '';
+      if (visibleColumns.partner !== false) rowObj['거래처'] = r.partner || selectedPartner || '';
+      if (visibleColumns.name !== false) rowObj['구분/상품명'] = r.name;
+      if (visibleColumns.spec !== false) rowObj['규격'] = r.spec || '';
+      if (visibleColumns.price !== false) rowObj['단가'] = r.price || '';
+      if (visibleColumns.qty !== false) rowObj['수량'] = r.qty || '';
+      if (visibleColumns.total !== false) rowObj['금액'] = r.total || '';
+      if (visibleColumns.received !== false) rowObj['입금액'] = r.received || '';
+      if (visibleColumns.balance !== false) rowObj['잔액'] = r.balance || '';
+      return rowObj;
+    });
     exportToExcel(dataToExport, `매출원장_${selectedPartner || '전체'}_${startDate}_${endDate}`);
   };
 
@@ -462,6 +522,147 @@ const SalesLedger = ({
               <Printer size={13} /> 인쇄
             </button>
 
+            <div ref={colSettingsRef} style={{ position: 'relative', display: 'inline-flex' }}>
+              <button
+                type="button"
+                onClick={() => setIsColSettingsOpen((prev) => !prev)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '3px',
+                  padding: '5px 8px',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  color: isColSettingsOpen || hiddenColumnCount > 0 ? '#1d4ed8' : '#475569',
+                  background: isColSettingsOpen || hiddenColumnCount > 0 ? '#eff6ff' : '#ffffff',
+                  border: `1px solid ${isColSettingsOpen || hiddenColumnCount > 0 ? '#3b82f6' : '#cbd5e1'}`,
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap'
+                }}
+                title="표시 항목 설정"
+              >
+                <Settings size={13} />
+                <span>설정</span>
+                {hiddenColumnCount > 0 && (
+                  <span style={{
+                    fontSize: '0.65rem',
+                    fontWeight: 800,
+                    backgroundColor: '#2563eb',
+                    color: '#ffffff',
+                    borderRadius: '999px',
+                    padding: '0 4px',
+                    lineHeight: 1.4
+                  }}>
+                    {hiddenColumnCount}
+                  </span>
+                )}
+              </button>
+
+              {isColSettingsOpen && (
+                <div style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 6px)',
+                  left: 0,
+                  width: '260px',
+                  maxWidth: '88vw',
+                  backgroundColor: '#ffffff',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '10px',
+                  boxShadow: '0 10px 26px rgba(15, 23, 42, 0.18)',
+                  zIndex: 1100,
+                  overflow: 'hidden'
+                }}>
+                  <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '8px 10px',
+                    backgroundColor: '#f8fafc',
+                    borderBottom: '1px solid #e2e8f0'
+                  }}>
+                    <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0f172a' }}>표시 항목 설정</span>
+                    <div style={{ display: 'flex', gap: '4px' }}>
+                      <button
+                        type="button"
+                        onClick={handleShowAllColumns}
+                        style={{
+                          padding: '2px 6px',
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          borderRadius: '4px',
+                          border: '1px solid #bfdbfe',
+                          backgroundColor: '#eff6ff',
+                          color: '#1d4ed8',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        전체 표시
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleResetColumns}
+                        style={{
+                          padding: '2px 6px',
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          borderRadius: '4px',
+                          border: '1px solid #cbd5e1',
+                          backgroundColor: '#ffffff',
+                          color: '#475569',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        기본값
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: '5px',
+                    padding: '10px',
+                    maxHeight: '240px',
+                    overflowY: 'auto'
+                  }}>
+                    {MOBILE_SALES_LEDGER_COLUMNS.map((col) => {
+                      const checked = visibleColumns[col.key] !== false;
+                      const isLastVisible = checked && visibleColumnCount <= 1;
+                      return (
+                        <label
+                          key={col.key}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '5px 7px',
+                            borderRadius: '6px',
+                            border: `1px solid ${checked ? '#bfdbfe' : '#e2e8f0'}`,
+                            backgroundColor: checked ? '#eff6ff' : '#f8fafc',
+                            color: checked ? '#1e3a8a' : '#64748b',
+                            fontSize: '0.76rem',
+                            fontWeight: checked ? 700 : 500,
+                            cursor: isLastVisible ? 'not-allowed' : 'pointer',
+                            userSelect: 'none'
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={isLastVisible}
+                            onChange={() => handleToggleColumn(col.key)}
+                            style={{ cursor: isLastVisible ? 'not-allowed' : 'pointer', accentColor: '#2563eb' }}
+                          />
+                          <span>{col.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <label style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -611,7 +812,7 @@ const SalesLedger = ({
           </div>
         </div>
 
-        {/* 컬럼 헤더 (일자 | 상품명 | 단가 | 수량 | 금액) */}
+        {/* 컬럼 헤더 (설정 반영) */}
         <div className="sales-ledger-table-header" style={{
           display: 'flex',
           alignItems: 'center',
@@ -624,11 +825,20 @@ const SalesLedger = ({
           color: '#475569',
           flexShrink: 0
         }}>
-          <div style={{ width: '42px', textAlign: 'left' }}>일자</div>
-          <div style={{ flex: 1, textAlign: 'left', minWidth: 0, paddingLeft: '4px' }}>상품명</div>
-          <div style={{ width: '75px', textAlign: 'right' }}>단가</div>
-          <div style={{ width: '48px', textAlign: 'right' }}>수량</div>
-          <div style={{ width: '85px', textAlign: 'right' }}>금액</div>
+          {visibleColumns.date !== false && <div style={{ width: '42px', textAlign: 'left' }}>일자</div>}
+          {(visibleColumns.name !== false || visibleColumns.partner !== false || visibleColumns.manager !== false || visibleColumns.spec !== false) && (
+            <div style={{ flex: 1, textAlign: 'left', minWidth: 0, paddingLeft: visibleColumns.date !== false ? '4px' : '0px' }}>
+              {[
+                visibleColumns.name !== false ? '상품명' : '',
+                visibleColumns.partner !== false ? '거래처' : '',
+                visibleColumns.manager !== false ? '담당' : ''
+              ].filter(Boolean).join(' · ') || '항목'}
+            </div>
+          )}
+          {visibleColumns.price !== false && <div style={{ width: '68px', textAlign: 'right' }}>단가</div>}
+          {visibleColumns.qty !== false && <div style={{ width: '46px', textAlign: 'right' }}>수량</div>}
+          {(visibleColumns.total !== false || visibleColumns.received !== false) && <div style={{ width: '80px', textAlign: 'right' }}>금액</div>}
+          {visibleColumns.balance !== false && <div style={{ width: '78px', textAlign: 'right' }}>잔액</div>}
         </div>
 
         {/* 스크롤 거래 내역 목록 */}
@@ -698,13 +908,16 @@ const SalesLedger = ({
                   }}
                   title={inv ? '클릭하여 해당 전표 열기' : ''}
                 >
-                  {/* 1행: 일자 (MM-DD) + 상품명/내용 */}
+                  {/* 1행: 일자 (MM-DD) + 담당직원/거래처명 + 상품명/규격 */}
+                  {(visibleColumns.date !== false || visibleColumns.manager !== false || visibleColumns.partner !== false || visibleColumns.name !== false || visibleColumns.spec !== false) && (
                   <div style={{
                     display: 'flex',
                     alignItems: 'center',
                     gap: '4px',
-                    marginBottom: '1px'
+                    marginBottom: '1px',
+                    flexWrap: 'wrap'
                   }}>
+                    {visibleColumns.date !== false && (
                     <span style={{
                       width: '38px',
                       fontSize: '0.78rem',
@@ -714,8 +927,41 @@ const SalesLedger = ({
                     }}>
                       {formatShortDate(r.date)}
                     </span>
+                    )}
+                    {visibleColumns.manager !== false && r.manager && (
+                    <span style={{
+                      fontSize: '0.68rem',
+                      fontWeight: 700,
+                      color: '#475569',
+                      backgroundColor: '#f1f5f9',
+                      padding: '0 5px',
+                      borderRadius: '4px',
+                      flexShrink: 0
+                    }}>
+                      {r.manager}
+                    </span>
+                    )}
+                    {visibleColumns.partner !== false && r.partner && (
+                    <span style={{
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      color: '#1d4ed8',
+                      backgroundColor: '#eff6ff',
+                      padding: '0 5px',
+                      borderRadius: '4px',
+                      flexShrink: 0,
+                      maxWidth: '120px',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap'
+                    }}>
+                      {r.partner}
+                    </span>
+                    )}
+                    {(visibleColumns.name !== false || visibleColumns.spec !== false) && (
                     <span style={{
                       flex: 1,
+                      minWidth: '80px',
                       fontSize: '0.86rem',
                       fontWeight: isPayment ? 700 : 600,
                       color: isPayment ? '#15803d' : '#1e293b',
@@ -723,25 +969,29 @@ const SalesLedger = ({
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap'
                     }}>
-                      {r.name}
-                      {r.spec && (
-                        <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 400, marginLeft: '4px' }}>
-                          ({r.spec})
+                      {visibleColumns.name !== false ? r.name : ''}
+                      {visibleColumns.spec !== false && r.spec && (
+                        <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 400, marginLeft: visibleColumns.name !== false ? '4px' : '0px' }}>
+                          {visibleColumns.name !== false ? `(${r.spec})` : r.spec}
                         </span>
                       )}
                     </span>
+                    )}
                   </div>
+                  )}
 
-                  {/* 2행: 단가, 수량, 금액 (매출) 또는 입금액 (입금) */}
+                  {/* 2행: 단가, 수량, 금액 (매출) 또는 입금액 (입금), 잔액 */}
                   {!isPayment ? (
+                    (visibleColumns.price !== false || visibleColumns.qty !== false || visibleColumns.total !== false || visibleColumns.balance !== false) && (
                     <div style={{
                       display: 'flex',
                       justifyContent: 'flex-end',
                       alignItems: 'center',
                       gap: '0px'
                     }}>
+                      {visibleColumns.price !== false && (
                       <div style={{
-                        width: '75px',
+                        width: '68px',
                         textAlign: 'right',
                         fontSize: '0.82rem',
                         color: '#64748b',
@@ -749,8 +999,10 @@ const SalesLedger = ({
                       }}>
                         {Number(r.price || 0).toLocaleString()}
                       </div>
+                      )}
+                      {visibleColumns.qty !== false && (
                       <div style={{
-                        width: '50px',
+                        width: '46px',
                         textAlign: 'right',
                         fontSize: '0.82rem',
                         color: '#334155',
@@ -759,8 +1011,10 @@ const SalesLedger = ({
                       }}>
                         {Number(r.qty || 0).toFixed(1)}
                       </div>
+                      )}
+                      {visibleColumns.total !== false && (
                       <div style={{
-                        width: '85px',
+                        width: '80px',
                         textAlign: 'right',
                         fontSize: '0.86rem',
                         color: '#0f172a',
@@ -769,26 +1023,58 @@ const SalesLedger = ({
                       }}>
                         {Number(r.total || 0).toLocaleString()}
                       </div>
+                      )}
+                      {visibleColumns.balance !== false && (
+                      <div style={{
+                        width: '78px',
+                        textAlign: 'right',
+                        fontSize: '0.82rem',
+                        color: '#dc2626',
+                        fontWeight: 700,
+                        fontVariantNumeric: 'tabular-nums'
+                      }}>
+                        {Number(r.balance || 0).toLocaleString()}
+                      </div>
+                      )}
                     </div>
+                    )
                   ) : (
+                    (visibleColumns.received !== false || visibleColumns.balance !== false) && (
                     <div style={{
                       display: 'flex',
                       justifyContent: 'flex-end',
                       alignItems: 'center',
                       gap: '8px'
                     }}>
-                      <span style={{ fontSize: '0.76rem', color: '#16a34a', fontWeight: 600 }}>입금액</span>
+                      {visibleColumns.received !== false && (
+                      <>
+                        <span style={{ fontSize: '0.76rem', color: '#16a34a', fontWeight: 600 }}>입금액</span>
+                        <div style={{
+                          width: '80px',
+                          textAlign: 'right',
+                          fontSize: '0.9rem',
+                          color: '#16a34a',
+                          fontWeight: 800,
+                          fontVariantNumeric: 'tabular-nums'
+                        }}>
+                          {Number(r.received || 0).toLocaleString()}
+                        </div>
+                      </>
+                      )}
+                      {visibleColumns.balance !== false && (
                       <div style={{
-                        width: '85px',
+                        width: '78px',
                         textAlign: 'right',
-                        fontSize: '0.9rem',
-                        color: '#16a34a',
-                        fontWeight: 800,
+                        fontSize: '0.82rem',
+                        color: '#dc2626',
+                        fontWeight: 700,
                         fontVariantNumeric: 'tabular-nums'
                       }}>
-                        {Number(r.received || 0).toLocaleString()}
+                        {Number(r.balance || 0).toLocaleString()}
                       </div>
+                      )}
                     </div>
+                    )
                   )}
                 </div>
               );

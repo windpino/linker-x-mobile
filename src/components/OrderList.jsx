@@ -23,7 +23,8 @@ import {
   filterDisplayedOrdersByCategory,
   computeVisibleCategoryTotals,
   isSalesOrderInvoicedOrCompleted,
-  allocateUniqueNumericId
+  allocateUniqueNumericId,
+  computeDailyOrderStats
 } from '../utils/orderWarehouseUtils';
 
 const OrderList = ({ 
@@ -115,13 +116,11 @@ const OrderList = ({
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin' || currentUser?.userId === 'admin';
   const canSelectOtherStaff = isAdmin || currentUser?.viewOtherWarehouseOrders === true;
   const [selectedStaff, setSelectedStaff] = useState(() => {
-    if (initialSelectedStaff && initialSelectedStaff !== 'all') return initialSelectedStaff;
-    if (initialTab === 'summary' && currentUser?.name) return currentUser.name;
     if (!canSelectOtherStaff && currentUser?.name) return currentUser.name;
-    if (canSelectOtherStaff && initialTab === 'summary' && currentUser?.name) return currentUser.name;
-    if (canSelectOtherStaff) return 'all';
-    if (currentUser?.name) return currentUser.name;
-    return 'all';
+    if (initialSelectedStaff === 'all') return 'all';
+    if (initialSelectedStaff) return initialSelectedStaff;
+    if (initialTab === 'summary' && currentUser?.name) return currentUser.name;
+    return canSelectOtherStaff ? 'all' : (currentUser?.name || 'all');
   });
 
   const activeCurrentWarehouse = React.useMemo(() => {
@@ -134,10 +133,14 @@ const OrderList = ({
   }, [selectedStaff, currentUser, staffList, warehouses]);
 
   React.useEffect(() => {
+    if (!canSelectOtherStaff && currentUser?.name) {
+      setSelectedStaff(currentUser.name);
+      return;
+    }
     if (initialSelectedStaff) {
       setSelectedStaff(initialSelectedStaff);
     }
-  }, [initialSelectedStaff]);
+  }, [initialSelectedStaff, canSelectOtherStaff, currentUser?.name]);
 
   const [processedItems, setProcessedItems] = useState({}); // { "orderId-itemIdx": true } (in-flight optimistic overlay)
   const pendingLoadSeqRef = React.useRef({}); // { "orderId-itemIdx": number }
@@ -381,30 +384,26 @@ const OrderList = ({
     return 999999;
   }, [partnerSortRankMap]);
 
-  // [성능 최적화 및 렌더링 폭탄 방지] staffOrders 및 필터링 결과 메모이제이션 (거래처 순번대로 정렬)
-  const staffOrders = React.useMemo(() => {
-    const staffObj = staffList.find(s => s.name === selectedStaff);
-    const targetWarehouse = (selectedStaff === currentUser?.name ? loggedInWarehouse : null) || staffObj?.warehouse;
+  // [성능 최적화 및 렌더링 폭탄 방지] staffOrders 및 필터링 결과 메모이제이션 (대시보드와 동일 기준 + 거래처 순번대로 정렬)
+  const dayOrderStats = React.useMemo(() => computeDailyOrderStats({
+    salesOrders,
+    salesInvoices,
+    dateStr,
+    selectedStaff: canSelectOtherStaff ? selectedStaff : (currentUser?.name || 'all'),
+    currentUser,
+    partners: resolvedPartners,
+    products,
+    isRestricted: !canSelectOtherStaff
+  }), [salesOrders, salesInvoices, dateStr, selectedStaff, canSelectOtherStaff, currentUser, resolvedPartners, products]);
 
-    return (salesOrders || [])
-      .filter(o => {
-        const oDate = o.date || o.orderDate;
-        const isToday = !dateStr || oDate === dateStr || (typeof oDate === 'string' && oDate.startsWith(dateStr));
-        const isStaffUnassigned = !o.manager || o.manager === '알 수 없음' || o.manager === '-' || o.manager === '미지정';
-        const matchesStaff = selectedStaff === 'all' || 
-          o.manager === selectedStaff || 
-          o.creator === selectedStaff || 
-          (targetWarehouse && (o.inWarehouse === targetWarehouse || o.warehouse === targetWarehouse)) ||
-          isStaffUnassigned;
-        return isToday && matchesStaff;
-      })
-      .sort((a, b) => {
-        const rankA = getOrderPartnerRank(a);
-        const rankB = getOrderPartnerRank(b);
-        if (rankA !== rankB) return rankA - rankB;
-        return Number(a.id || 0) - Number(b.id || 0);
-      });
-  }, [salesOrders, dateStr, selectedStaff, loggedInWarehouse, staffList, currentUser, getOrderPartnerRank]);
+  const staffOrders = React.useMemo(() => {
+    return [...dayOrderStats.orders].sort((a, b) => {
+      const rankA = getOrderPartnerRank(a);
+      const rankB = getOrderPartnerRank(b);
+      if (rankA !== rankB) return rankA - rankB;
+      return Number(a.id || 0) - Number(b.id || 0);
+    });
+  }, [dayOrderStats.orders, getOrderPartnerRank]);
 
   const handleToggleAllOrders = (shouldCollapse) => {
     const next = {};
@@ -414,9 +413,9 @@ const OrderList = ({
     setCollapsedOrders(next);
   };
 
-  const totalOrderCount = staffOrders.length;
-  const completedOrderCount = React.useMemo(() => staffOrders.filter(isOrderCompleted).length, [staffOrders, isOrderCompleted]);
-  const waitingOrderCount = React.useMemo(() => staffOrders.filter(o => !isOrderCompleted(o) && o.status !== '취소').length, [staffOrders, isOrderCompleted]);
+  const totalOrderCount = dayOrderStats.totalCount;
+  const completedOrderCount = dayOrderStats.completedCount;
+  const waitingOrderCount = dayOrderStats.waitingCount;
 
   const filteredOrders = React.useMemo(() => {
     return staffOrders.filter(o => {

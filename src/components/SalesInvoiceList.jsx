@@ -146,12 +146,16 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, 
     acc.account += inv.payments?.account || 0;
     acc.card += inv.payments?.card || 0;
     acc.bill += inv.payments?.bill || 0;
+    const invQty = (inv.items && inv.items.length > 0) ? inv.items.reduce((sum, i) => sum + (Number(i.qty) || 0), 0) : 0;
     const invSales = (inv.items && inv.items.length > 0) ? inv.items.reduce((sum, i) => sum + (Number(i.total) || 0), 0) : (Number(inv.totalAmount) || 0);
+    const invDiscount = Number(inv.discount) || 0;
+    acc.totalQty += invQty;
     acc.totalSales += invSales;
     acc.totalReceived += inv.receivedAmount || 0;
-    acc.totalBalance += (invSales - (inv.receivedAmount || 0) - (inv.discount || 0));
+    acc.totalDiscount += invDiscount;
+    acc.totalBalance += (invSales - (inv.receivedAmount || 0) - invDiscount);
     return acc;
-  }, { cash: 0, account: 0, card: 0, bill: 0, totalSales: 0, totalReceived: 0, totalBalance: 0 });
+  }, { cash: 0, account: 0, card: 0, bill: 0, totalQty: 0, totalSales: 0, totalReceived: 0, totalDiscount: 0, totalBalance: 0 });
 
   const handleExcelExport = () => {
     const dataToExport = filteredInvoices.map(inv => {
@@ -449,7 +453,55 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, 
                 </tr>
               )}
             </tbody>
+            <tfoot>
+              <tr style={{
+                backgroundColor: '#f1f5f9',
+                borderTop: '2px solid #cbd5e1',
+                fontWeight: 800
+              }}>
+                <td colSpan={4} style={{ textAlign: 'center', color: '#0f172a' }}>
+                  합계 (총 {filteredInvoices.length.toLocaleString()}건)
+                </td>
+                <td className="text-center" style={{ color: '#0f172a' }}>
+                  {totals.totalQty.toLocaleString()}
+                </td>
+                <td style={{ textAlign: 'right', color: '#0f172a' }}>
+                  {totals.totalSales.toLocaleString()}
+                </td>
+                <td style={{ textAlign: 'right', color: '#10b981' }}>
+                  {totals.totalReceived.toLocaleString()}
+                </td>
+                <td style={{ textAlign: 'right', color: '#ef4444' }}>
+                  {totals.totalDiscount.toLocaleString()}
+                </td>
+                <td style={{ textAlign: 'right', color: '#2563eb' }}>
+                  {totals.totalBalance.toLocaleString()}
+                </td>
+              </tr>
+            </tfoot>
           </table>
+        </div>
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '8px',
+          marginTop: '10px',
+          padding: '8px 12px',
+          backgroundColor: '#eff6ff',
+          border: '1px solid #bfdbfe',
+          borderRadius: '8px',
+          fontSize: '0.8rem',
+          color: '#1e3a8a'
+        }}>
+          <span>총 <strong>{filteredInvoices.length.toLocaleString()}</strong>건</span>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <span>수량 합계: <strong>{totals.totalQty.toLocaleString()}</strong></span>
+            <span>매출액 합계: <strong>{totals.totalSales.toLocaleString()}원</strong></span>
+            <span>입금액 합계: <strong style={{ color: '#059669' }}>{totals.totalReceived.toLocaleString()}원</strong></span>
+            <span>할인액 합계: <strong style={{ color: '#ef4444' }}>{totals.totalDiscount.toLocaleString()}원</strong></span>
+          </div>
         </div>
       </div>
     </WindowModal>
