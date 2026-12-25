@@ -844,6 +844,7 @@ const SalesLedger = ({
         {/* 스크롤 거래 내역 목록 */}
         <div className="sales-ledger-list" style={{
           flex: 1,
+          minHeight: 0,
           overflowY: 'auto',
           backgroundColor: '#ffffff'
         }}>
