@@ -23,6 +23,43 @@ const getTodayStr = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+const SELECT_CHEVRON_BG = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")`;
+const SELECT_STYLE = {
+  appearance: 'none',
+  WebkitAppearance: 'none',
+  MozAppearance: 'none',
+  display: 'block',
+  flex: 1,
+  minWidth: 0,
+  height: '36px',
+  lineHeight: '34px',
+  padding: '0 26px 0 10px',
+  borderRadius: '7px',
+  border: '1px solid #cbd5e1',
+  fontSize: '0.82rem',
+  fontWeight: 600,
+  fontFamily: 'inherit',
+  backgroundColor: '#ffffff',
+  color: '#0f172a',
+  boxSizing: 'border-box',
+  verticalAlign: 'middle',
+  backgroundImage: SELECT_CHEVRON_BG,
+  backgroundRepeat: 'no-repeat',
+  backgroundPosition: 'right 8px center',
+  backgroundSize: '12px 12px'
+};
+const SELECT_COMPACT_STYLE = {
+  ...SELECT_STYLE,
+  flex: '0 0 auto',
+  height: '28px',
+  lineHeight: '26px',
+  padding: '0 22px 0 7px',
+  fontSize: '0.75rem',
+  backgroundPosition: 'right 5px center',
+  backgroundSize: '10px 10px',
+  borderRadius: '5px'
+};
+
 const ReturnManagementModal = ({
   onClose,
   initialMode = 'request',
@@ -168,11 +205,11 @@ const ReturnManagementModal = ({
     <WindowModal title={mode === 'invoice' ? '반품 전표' : '반품 요청서'} onClose={onClose} width="100%" zIndex={zIndex}>
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '10px', gap: '8px', boxSizing: 'border-box', overflow: 'hidden', background: '#fff' }}>
         <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
-          <button type="button" onClick={() => setMode('request')} style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', fontWeight: 800, fontSize: '0.84rem', background: mode === 'request' ? '#dc2626' : '#f1f5f9', color: mode === 'request' ? '#fff' : '#475569' }}>
-            <RotateCcw size={13} style={{ verticalAlign: '-2px', marginRight: '3px' }} /> 반품 요청서
+          <button type="button" onClick={() => setMode('request')} style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', fontWeight: 800, fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', whiteSpace: 'nowrap', background: mode === 'request' ? '#dc2626' : '#f1f5f9', color: mode === 'request' ? '#fff' : '#475569' }}>
+            <RotateCcw size={13} /> 반품 요청서
           </button>
-          <button type="button" onClick={() => setMode('invoice')} style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', fontWeight: 800, fontSize: '0.84rem', background: mode === 'invoice' ? '#0f172a' : '#f1f5f9', color: mode === 'invoice' ? '#fff' : '#475569' }}>
-            <FileCheck2 size={13} style={{ verticalAlign: '-2px', marginRight: '3px' }} /> 반품 전표 ({pendingReturnRequests.length})
+          <button type="button" onClick={() => setMode('invoice')} style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', fontWeight: 800, fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', whiteSpace: 'nowrap', background: mode === 'invoice' ? '#0f172a' : '#f1f5f9', color: mode === 'invoice' ? '#fff' : '#475569' }}>
+            <FileCheck2 size={13} /> 반품 전표 ({pendingReturnRequests.length})
           </button>
         </div>
 
@@ -217,11 +254,11 @@ const ReturnManagementModal = ({
                       </>
                     ) : (
                       <>
-                        <button type="button" onClick={() => setRejectingId(req.id)} style={{ height: '32px', padding: '0 10px', borderRadius: '6px', border: '1px solid #fca5a5', background: '#fff', color: '#dc2626', fontSize: '0.78rem', fontWeight: 700 }}>
-                          <XCircle size={13} style={{ verticalAlign: '-2px' }} /> 반려
+                        <button type="button" onClick={() => setRejectingId(req.id)} style={{ height: '32px', padding: '0 10px', borderRadius: '6px', border: '1px solid #fca5a5', background: '#fff', color: '#dc2626', fontSize: '0.78rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                          <XCircle size={13} /> 반려
                         </button>
-                        <button type="button" onClick={() => onIssueReturnInvoice?.(req, { restockWarehouse: req.restockWarehouse, inspectedItems: req.items })} style={{ height: '32px', padding: '0 12px', borderRadius: '6px', border: 'none', background: '#dc2626', color: '#fff', fontSize: '0.78rem', fontWeight: 800 }}>
-                          <CheckCircle2 size={13} style={{ verticalAlign: '-2px' }} /> 반품 전표 발행
+                        <button type="button" onClick={() => onIssueReturnInvoice?.(req, { restockWarehouse: req.restockWarehouse, inspectedItems: req.items })} style={{ height: '32px', padding: '0 12px', borderRadius: '6px', border: 'none', background: '#dc2626', color: '#fff', fontSize: '0.78rem', fontWeight: 800, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                          <CheckCircle2 size={13} /> 반품 전표 발행
                         </button>
                       </>
                     )}
@@ -256,10 +293,10 @@ const ReturnManagementModal = ({
                 )}
               </div>
               <div style={{ display: 'flex', gap: '6px' }}>
-                <select value={reason} onChange={(e) => setReason(e.target.value)} style={{ flex: 1, height: '36px', padding: '0 6px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.82rem', fontWeight: 700 }}>
-                  {RETURN_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
+                <select value={reason} onChange={(e) => setReason(e.target.value)} style={{ ...SELECT_STYLE, fontWeight: 700 }}>
+                  {RETURN_REASONS.map((r) => <option key={r} value={r}>사유: {r}</option>)}
                 </select>
-                <select value={restockWh} onChange={(e) => setRestockWh(e.target.value)} style={{ flex: 1, height: '36px', padding: '0 6px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
+                <select value={restockWh} onChange={(e) => setRestockWh(e.target.value)} style={SELECT_STYLE}>
                   {restockWarehouseOptions.map((w) => <option key={w} value={w}>{w}</option>)}
                 </select>
               </div>
@@ -281,7 +318,7 @@ const ReturnManagementModal = ({
                 <div key={it.id} style={{ display: 'flex', alignItems: 'center', gap: '5px', padding: '6px 8px', background: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
                   <span style={{ flex: 1, fontSize: '0.82rem', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.name}</span>
                   <input type="number" min="1" value={it.qty} onChange={(e) => setItems((prev) => prev.map((r, i) => (i === idx ? { ...r, qty: Math.max(0, Number(e.target.value) || 0) } : r)))} style={{ width: '50px', height: '28px', textAlign: 'right', padding: '0 4px', borderRadius: '4px', border: '1px solid #cbd5e1' }} />
-                  <select value={it.condition} onChange={(e) => setItems((prev) => prev.map((r, i) => (i === idx ? { ...r, condition: e.target.value } : r)))} style={{ height: '28px', fontSize: '0.74rem', fontWeight: 700, borderRadius: '4px', border: `1px solid ${it.condition === 'defective' ? '#fca5a5' : '#86efac'}`, background: it.condition === 'defective' ? '#fef2f2' : '#f0fdf4', color: it.condition === 'defective' ? '#b91c1c' : '#15803d' }}>
+                  <select value={it.condition} onChange={(e) => setItems((prev) => prev.map((r, i) => (i === idx ? { ...r, condition: e.target.value } : r)))} style={{ ...SELECT_COMPACT_STYLE, fontWeight: 700, border: `1px solid ${it.condition === 'defective' ? '#fca5a5' : '#86efac'}`, backgroundColor: it.condition === 'defective' ? '#fef2f2' : '#f0fdf4', color: it.condition === 'defective' ? '#b91c1c' : '#15803d' }}>
                     <option value="normal">정상</option>
                     <option value="defective">불량</option>
                   </select>
@@ -289,8 +326,8 @@ const ReturnManagementModal = ({
                 </div>
               ))}
               <input type="text" value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="메모 (선택)" style={{ height: '34px', padding: '0 10px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
-              <button type="submit" disabled={submitting} style={{ height: '40px', borderRadius: '8px', border: 'none', background: '#dc2626', color: '#fff', fontWeight: 800, fontSize: '0.88rem' }}>
-                <Plus size={14} style={{ verticalAlign: '-2px' }} /> {submitting ? '등록 중...' : '반품 요청서 제출 (검수 대기)'}
+              <button type="submit" disabled={submitting} style={{ height: '40px', borderRadius: '8px', border: 'none', background: '#dc2626', color: '#fff', fontWeight: 800, fontSize: '0.88rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                <Plus size={14} /> {submitting ? '등록 중...' : '반품 요청서 제출 (검수 대기)'}
               </button>
             </form>
 

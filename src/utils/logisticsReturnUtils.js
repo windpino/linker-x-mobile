@@ -5,6 +5,7 @@
 
 import { isCompanyAdminIdentity } from './tenantAdminUtils.js';
 import { allocateUniqueNumericId } from './orderWarehouseUtils.js';
+import { convertEnToKo, matchesInitialSound } from './koreanUtils.js';
 
 export const RETURN_REASONS = ['오배송', '파손', '유통기한', '단순변심'];
 export const RETURN_RESTOCK_VIRTUAL_WAREHOUSE = '반품대기창고';
@@ -528,4 +529,126 @@ export function rejectReturnRequest({
       updatedAt: nowIso
     }
   };
+}
+
+/**
+ * Matches a product by shortcut (abbreviation), full name, en->ko conversion,
+ * prefix, substring, or Korean initial sound (초성).
+ */
+export function findProductByShortcut(searchTerm, productList) {
+  if (!searchTerm || !Array.isArray(productList) || productList.length === 0) return null;
+  const clean = String(searchTerm).trim().toLowerCase();
+  if (!clean) return null;
+  const converted = convertEnToKo(clean);
+  const convertedLower = converted ? converted.toLowerCase() : '';
+
+  const getAbbr = (p) => (p?.abbreviation ? String(p.abbreviation).trim() : '');
+  const getName = (p) => (p?.name ? String(p.name).trim() : '');
+
+  // 1. Exact abbreviation match
+  let found = productList.find((p) => getAbbr(p).toLowerCase() === clean);
+  if (found) return found;
+
+  // 2. Exact name match
+  found = productList.find((p) => getName(p).toLowerCase() === clean);
+  if (found) return found;
+
+  // 3. Exact en->ko converted match (abbreviation then name)
+  if (convertedLower) {
+    found = productList.find((p) => getAbbr(p).toLowerCase() === convertedLower);
+    if (found) return found;
+    found = productList.find((p) => getName(p).toLowerCase() === convertedLower);
+    if (found) return found;
+  }
+
+  // 4. Prefix match (abbreviation then name)
+  found = productList.find((p) => getAbbr(p).toLowerCase().startsWith(clean));
+  if (found) return found;
+  found = productList.find((p) => getName(p).toLowerCase().startsWith(clean));
+  if (found) return found;
+
+  // 5. Substring match (abbreviation then name)
+  found = productList.find((p) => getAbbr(p).toLowerCase().includes(clean));
+  if (found) return found;
+  found = productList.find((p) => getName(p).toLowerCase().includes(clean));
+  if (found) return found;
+
+  // 6. Initial sound (초성) match (clean then converted)
+  found = productList.find((p) => getAbbr(p) && matchesInitialSound(getAbbr(p), clean));
+  if (found) return found;
+  found = productList.find((p) => getName(p) && matchesInitialSound(getName(p), clean));
+  if (found) return found;
+
+  if (converted) {
+    found = productList.find((p) => getAbbr(p) && matchesInitialSound(getAbbr(p), converted));
+    if (found) return found;
+    found = productList.find((p) => getName(p) && matchesInitialSound(getName(p), converted));
+    if (found) return found;
+  }
+
+  return null;
+}
+
+/**
+ * Parses quick-input shortcut text such as "크릴10 감천5", "감천 5", "ㅋㄹ20", or "크릴".
+ * Returns { matched: [{ product, qty, rawName }], unrecognized: [{ rawName, qty }] }.
+ */
+export function parseQuickStockInputTokens(text, productList) {
+  if (!text || !String(text).trim()) return { matched: [], unrecognized: [] };
+  const rawTokens = String(text).trim().split(/[\s,]+/);
+  const matched = [];
+  const unrecognized = [];
+
+  let i = 0;
+  while (i < rawTokens.length) {
+    const token = rawTokens[i].trim();
+    if (!token) {
+      i++;
+      continue;
+    }
+
+    // Pattern 1: joined shortcut+qty (e.g. 크릴10, 감천5, ㅋㄹ20)
+    const matchJoined = token.match(/^(.+?)(\d+)$/);
+    if (matchJoined) {
+      const rawName = matchJoined[1].trim();
+      const qty = parseInt(matchJoined[2], 10);
+      if (rawName && qty > 0) {
+        const product = findProductByShortcut(rawName, productList);
+        if (product) {
+          matched.push({ product, qty, rawName });
+        } else {
+          unrecognized.push({ rawName, qty });
+        }
+      }
+      i++;
+      continue;
+    }
+
+    // Pattern 2: space-separated shortcut and qty (e.g. "감천" "5")
+    const nextToken = rawTokens[i + 1] ? rawTokens[i + 1].trim() : '';
+    if (nextToken && /^\d+$/.test(nextToken)) {
+      const qty = parseInt(nextToken, 10);
+      if (qty > 0) {
+        const product = findProductByShortcut(token, productList);
+        if (product) {
+          matched.push({ product, qty, rawName: token });
+        } else {
+          unrecognized.push({ rawName: token, qty });
+        }
+      }
+      i += 2;
+      continue;
+    }
+
+    // Pattern 3: shortcut alone (default qty 1)
+    const product = findProductByShortcut(token, productList);
+    if (product) {
+      matched.push({ product, qty: 1, rawName: token });
+    } else {
+      unrecognized.push({ rawName: token, qty: 1 });
+    }
+    i++;
+  }
+
+  return { matched, unrecognized };
 }

@@ -1,14 +1,41 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { ArrowLeftRight, Truck, PackageCheck, Plus, Trash2, CheckCircle2, XCircle, Search } from 'lucide-react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { ArrowLeftRight, Truck, PackageCheck, Plus, Trash2, CheckCircle2, XCircle, Search, Zap } from 'lucide-react';
 import WindowModal from './WindowModal';
-import { matchesInitialSound } from '../utils/koreanUtils';
+import { convertEnToKo, matchesInitialSound } from '../utils/koreanUtils';
 import { getMainWarehouseName, resolveUserOwnWarehouse } from '../utils/orderWarehouseUtils';
 import {
   STOCK_TRANSFER_REQUEST_TYPES,
   REQUEST_STATUS,
   REQUEST_STATUS_LABELS,
-  isLogisticsManager
+  isLogisticsManager,
+  parseQuickStockInputTokens
 } from '../utils/logisticsReturnUtils';
+
+const SELECT_CHEVRON_BG = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")`;
+const SELECT_STYLE = {
+  appearance: 'none',
+  WebkitAppearance: 'none',
+  MozAppearance: 'none',
+  display: 'block',
+  flex: 1,
+  minWidth: 0,
+  height: '36px',
+  lineHeight: '34px',
+  padding: '0 26px 0 10px',
+  borderRadius: '7px',
+  border: '1px solid #cbd5e1',
+  fontSize: '0.82rem',
+  fontWeight: 600,
+  fontFamily: 'inherit',
+  backgroundColor: '#ffffff',
+  color: '#0f172a',
+  boxSizing: 'border-box',
+  verticalAlign: 'middle',
+  backgroundImage: SELECT_CHEVRON_BG,
+  backgroundRepeat: 'no-repeat',
+  backgroundPosition: 'right 8px center',
+  backgroundSize: '12px 12px'
+};
 
 const fmtDateTime = (iso) => {
   if (!iso) return '-';
@@ -78,6 +105,10 @@ const StockTransferRequestModal = ({
   const [memo, setMemo] = useState('');
   const [itemSearch, setItemSearch] = useState('');
   const [showProdList, setShowProdList] = useState(false);
+  const [quickInputText, setQuickInputText] = useState('');
+  const [showQuickSuggestions, setShowQuickSuggestions] = useState(false);
+  const [quickSelectedIndex, setQuickSelectedIndex] = useState(-1);
+  const quickInputRef = useRef(null);
   const [items, setItems] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [statusFilter, setStatusFilter] = useState('all');
@@ -136,6 +167,124 @@ const StockTransferRequestModal = ({
     });
     setItemSearch('');
     setShowProdList(false);
+  };
+
+  const lastQuickWord = (quickInputText.split(/[\s,]+/).pop() || '').trim();
+  const lastQuickWordClean = lastQuickWord.replace(/\d+$/, '');
+  const convertedQuickWord = convertEnToKo(lastQuickWordClean);
+
+  const quickFilteredProducts = useMemo(() => {
+    if (!lastQuickWordClean) return [];
+    const qLower = lastQuickWordClean.toLowerCase();
+    const convLower = convertedQuickWord ? convertedQuickWord.toLowerCase() : '';
+    return (products || [])
+      .filter((p) => {
+        const pName = p?.name || '';
+        const pAbbr = p?.abbreviation || '';
+        if (!pName) return false;
+        const matchName = pName.toLowerCase().includes(qLower) || matchesInitialSound(pName, lastQuickWordClean);
+        const matchAbbr = pAbbr && (pAbbr.toLowerCase().includes(qLower) || matchesInitialSound(pAbbr, lastQuickWordClean));
+        const matchConverted = convLower && (
+          pName.toLowerCase().includes(convLower) ||
+          matchesInitialSound(pName, convertedQuickWord) ||
+          (pAbbr && (pAbbr.toLowerCase().includes(convLower) || matchesInitialSound(pAbbr, convertedQuickWord)))
+        );
+        return matchName || matchAbbr || matchConverted;
+      })
+      .slice(0, 10);
+  }, [products, lastQuickWordClean, convertedQuickWord]);
+
+  useEffect(() => {
+    if (showQuickSuggestions && quickFilteredProducts.length > 0) {
+      setQuickSelectedIndex(0);
+    } else {
+      setQuickSelectedIndex(-1);
+    }
+  }, [showQuickSuggestions, lastQuickWordClean, quickFilteredProducts.length]);
+
+  const handleQuickProductSelect = (product) => {
+    const textToUse = product.abbreviation || product.name;
+    const words = quickInputText.split(/([\s,]+)/);
+    for (let i = words.length - 1; i >= 0; i--) {
+      if (words[i].trim()) {
+        const qtyMatch = words[i].match(/\d+$/);
+        const qty = qtyMatch ? qtyMatch[0] : '';
+        words[i] = textToUse + qty;
+        break;
+      }
+    }
+    const newText = words.join('');
+    setQuickInputText(newText);
+    setShowQuickSuggestions(false);
+    setTimeout(() => {
+      if (quickInputRef.current) {
+        quickInputRef.current.focus();
+        const len = newText.length;
+        quickInputRef.current.setSelectionRange(len, len);
+      }
+    }, 10);
+  };
+
+  const handleBatchAddQuickItems = () => {
+    setFeedback(null);
+    if (!quickInputText.trim()) return;
+    const { matched, unrecognized } = parseQuickStockInputTokens(quickInputText, products);
+    if (matched.length > 0) {
+      setItems((prev) => {
+        const next = prev.map((it) => ({ ...it }));
+        matched.forEach(({ product, qty }) => {
+          const idx = next.findIndex((it) => it.name === product.name);
+          if (idx >= 0) {
+            next[idx] = { ...next[idx], qty: (Number(next[idx].qty) || 0) + qty };
+          } else {
+            next.push({ productId: product.id ?? null, name: product.name, spec: product.spec || '', qty });
+          }
+        });
+        return next;
+      });
+    }
+    if (unrecognized.length > 0) {
+      const missingText = unrecognized.map((u) => `${u.rawName}${u.qty > 1 ? u.qty : ''}`).join(', ');
+      if (matched.length > 0) {
+        setFeedback({ type: 'error', text: `${matched.length}개 추가 · 미인식: ${missingText}` });
+        setQuickInputText('');
+      } else {
+        setFeedback({ type: 'error', text: `미인식 단축어: ${missingText}` });
+      }
+    } else if (matched.length > 0) {
+      setQuickInputText('');
+      setFeedback({ type: 'success', text: `빠른 입력 ${matched.length}건 추가됨` });
+    }
+    setShowQuickSuggestions(false);
+  };
+
+  const handleQuickInputKeyDown = (e) => {
+    if (showQuickSuggestions && quickFilteredProducts.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setQuickSelectedIndex((prev) => (prev + 1) % quickFilteredProducts.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setQuickSelectedIndex((prev) => (prev - 1 + quickFilteredProducts.length) % quickFilteredProducts.length);
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const target = quickFilteredProducts[quickSelectedIndex >= 0 ? quickSelectedIndex : 0];
+        if (target) handleQuickProductSelect(target);
+        return;
+      }
+      if (e.key === 'Escape') {
+        setShowQuickSuggestions(false);
+        return;
+      }
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleBatchAddQuickItems();
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -230,37 +379,39 @@ const StockTransferRequestModal = ({
                 type="button"
                 onClick={() => switchRequestType(STOCK_TRANSFER_REQUEST_TYPES.LOADING)}
                 style={{
-                  flex: 1, padding: '7px', borderRadius: '7px', fontWeight: 800, fontSize: '0.82rem',
+                  flex: 1, height: '36px', padding: '0 8px', borderRadius: '7px', fontWeight: 800, fontSize: '0.82rem',
+                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', whiteSpace: 'nowrap',
                   border: `1px solid ${requestType === 'loading' ? '#2563eb' : '#cbd5e1'}`,
                   background: requestType === 'loading' ? '#eff6ff' : '#fff',
                   color: requestType === 'loading' ? '#1d4ed8' : '#475569'
                 }}
               >
-                <Truck size={13} style={{ verticalAlign: '-2px', marginRight: '3px' }} /> 상차 요청
+                <Truck size={14} /> 상차 요청
               </button>
               <button
                 type="button"
                 onClick={() => switchRequestType(STOCK_TRANSFER_REQUEST_TYPES.UNLOADING)}
                 style={{
-                  flex: 1, padding: '7px', borderRadius: '7px', fontWeight: 800, fontSize: '0.82rem',
+                  flex: 1, height: '36px', padding: '0 8px', borderRadius: '7px', fontWeight: 800, fontSize: '0.82rem',
+                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', whiteSpace: 'nowrap',
                   border: `1px solid ${requestType === 'unloading' ? '#d97706' : '#cbd5e1'}`,
                   background: requestType === 'unloading' ? '#fffbeb' : '#fff',
                   color: requestType === 'unloading' ? '#b45309' : '#475569'
                 }}
               >
-                <PackageCheck size={13} style={{ verticalAlign: '-2px', marginRight: '3px' }} /> 하차 요청
+                <PackageCheck size={14} /> 하차 요청
               </button>
             </div>
 
-            <input type="date" value={reqDate} onChange={(e) => setReqDate(e.target.value)} style={{ height: '36px', padding: '0 10px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.86rem' }} />
+            <input type="date" value={reqDate} onChange={(e) => setReqDate(e.target.value)} style={{ height: '36px', lineHeight: '34px', padding: '0 10px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.86rem', boxSizing: 'border-box' }} />
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <select value={fromWh} onChange={(e) => setFromWh(e.target.value)} style={{ flex: 1, height: '36px', padding: '0 6px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
-                {warehouseNames.map((w) => <option key={`mf-${w}`} value={w}>{w}</option>)}
+              <select value={fromWh} onChange={(e) => setFromWh(e.target.value)} style={SELECT_STYLE}>
+                {warehouseNames.map((w) => <option key={`mf-${w}`} value={w}>출발: {w}</option>)}
               </select>
-              <ArrowLeftRight size={15} color="#64748b" />
-              <select value={toWh} onChange={(e) => setToWh(e.target.value)} style={{ flex: 1, height: '36px', padding: '0 6px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
-                {warehouseNames.map((w) => <option key={`mt-${w}`} value={w}>{w}</option>)}
+              <ArrowLeftRight size={15} color="#64748b" style={{ flexShrink: 0 }} />
+              <select value={toWh} onChange={(e) => setToWh(e.target.value)} style={SELECT_STYLE}>
+                {warehouseNames.map((w) => <option key={`mt-${w}`} value={w}>도착: {w}</option>)}
               </select>
             </div>
 
@@ -285,6 +436,64 @@ const StockTransferRequestModal = ({
                   ))}
                 </div>
               )}
+            </div>
+
+            {/* Quick Input Bar (단축어 + 수량 일괄 입력) */}
+            <div style={{
+              position: 'relative', display: 'flex', alignItems: 'center', gap: '6px',
+              background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', padding: '5px 6px'
+            }}>
+              <Zap size={14} color="#1d4ed8" style={{ flexShrink: 0, marginLeft: '2px' }} />
+              <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+                <input
+                  ref={quickInputRef}
+                  type="text"
+                  value={quickInputText}
+                  placeholder="빠른 입력 (예: 크릴10 감천5)"
+                  onChange={(e) => { setQuickInputText(e.target.value); setShowQuickSuggestions(true); }}
+                  onFocus={() => setShowQuickSuggestions(true)}
+                  onBlur={() => setTimeout(() => setShowQuickSuggestions(false), 160)}
+                  onKeyDown={handleQuickInputKeyDown}
+                  style={{
+                    width: '100%', height: '32px', padding: '0 8px', borderRadius: '6px',
+                    border: '1px solid #93c5fd', fontSize: '0.83rem', boxSizing: 'border-box',
+                    backgroundColor: '#fff', color: '#0f172a'
+                  }}
+                />
+                {showQuickSuggestions && quickFilteredProducts.length > 0 && (
+                  <div style={{ position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 55, background: '#fff', border: '1px solid #93c5fd', borderRadius: '8px', maxHeight: '180px', overflowY: 'auto', boxShadow: '0 8px 20px rgba(0,0,0,0.14)' }}>
+                    {quickFilteredProducts.map((p, idx) => (
+                      <div
+                        key={p.id || p.name}
+                        onMouseDown={(e) => { e.preventDefault(); handleQuickProductSelect(p); }}
+                        style={{
+                          padding: '7px 10px', borderBottom: '1px solid #f1f5f9', fontSize: '0.82rem',
+                          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                          backgroundColor: idx === quickSelectedIndex ? '#eff6ff' : '#fff'
+                        }}
+                      >
+                        <strong style={{ color: '#0f172a' }}>
+                          {p.name}
+                          {p.abbreviation && <span style={{ marginLeft: '5px', fontSize: '0.7rem', color: '#2563eb' }}>[{p.abbreviation}]</span>}
+                        </strong>
+                        <span style={{ color: '#64748b', fontSize: '0.74rem' }}>{p.spec || ''}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={handleBatchAddQuickItems}
+                style={{
+                  height: '32px', padding: '0 10px', borderRadius: '6px', border: 'none',
+                  background: '#2563eb', color: '#fff', fontSize: '0.78rem', fontWeight: 800,
+                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '3px',
+                  whiteSpace: 'nowrap', flexShrink: 0
+                }}
+              >
+                <Plus size={13} /> 추가
+              </button>
             </div>
 
             <div style={{ flex: 1, minHeight: '110px', border: '1px solid #e2e8f0', borderRadius: '8px', overflowY: 'auto' }}>
@@ -316,10 +525,11 @@ const StockTransferRequestModal = ({
               disabled={submitting}
               style={{
                 height: '40px', borderRadius: '8px', border: 'none', fontWeight: 800, fontSize: '0.9rem', color: '#fff',
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px', whiteSpace: 'nowrap', flexShrink: 0,
                 background: requestType === 'unloading' ? '#d97706' : '#2563eb'
               }}
             >
-              <Plus size={15} style={{ verticalAlign: '-2px', marginRight: '4px' }} />
+              <Plus size={15} />
               {submitting ? '등록 중...' : '요청서 제출 (승인 전 재고 미반영)'}
             </button>
           </form>
@@ -377,11 +587,11 @@ const StockTransferRequestModal = ({
                           </>
                         ) : (
                           <>
-                            <button type="button" onClick={() => setRejectingId(req.id)} style={{ height: '32px', padding: '0 10px', borderRadius: '6px', border: '1px solid #fca5a5', background: '#fff', color: '#dc2626', fontSize: '0.78rem', fontWeight: 700 }}>
-                              <XCircle size={13} style={{ verticalAlign: '-2px' }} /> 반려
+                            <button type="button" onClick={() => setRejectingId(req.id)} style={{ height: '32px', padding: '0 10px', borderRadius: '6px', border: '1px solid #fca5a5', background: '#fff', color: '#dc2626', fontSize: '0.78rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                              <XCircle size={13} /> 반려
                             </button>
-                            <button type="button" onClick={() => onApproveRequest?.(req)} style={{ height: '32px', padding: '0 12px', borderRadius: '6px', border: 'none', background: '#16a34a', color: '#fff', fontSize: '0.78rem', fontWeight: 800 }}>
-                              <CheckCircle2 size={13} style={{ verticalAlign: '-2px' }} /> 승인/확정
+                            <button type="button" onClick={() => onApproveRequest?.(req)} style={{ height: '32px', padding: '0 12px', borderRadius: '6px', border: 'none', background: '#16a34a', color: '#fff', fontSize: '0.78rem', fontWeight: 800, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                              <CheckCircle2 size={13} /> 승인/확정
                             </button>
                           </>
                         )}
