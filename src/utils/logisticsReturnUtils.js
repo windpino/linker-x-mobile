@@ -100,13 +100,19 @@ export function createStockTransferRequestRecord({
 
   const normalizedItems = (Array.isArray(items) ? items : [])
     .map((it) => {
-      const name = String(it?.name || it?.item || '').trim();
+      const name = String(it?.productNameSnapshot || it?.name || it?.item || '').trim();
       const qty = Number(it?.qty) || 0;
       if (!name || qty <= 0) return null;
+      const spec = String(it?.specSnapshot ?? it?.spec ?? '').trim();
+      const unitPriceSnapshot = Number(it?.unitPriceSnapshot ?? it?.price ?? 0) || 0;
       return {
         productId: it?.productId ?? null,
         name,
-        spec: String(it?.spec || '').trim(),
+        spec,
+        productNameSnapshot: name,
+        specSnapshot: spec,
+        unitPriceSnapshot,
+        snapshotCapturedAt: it?.snapshotCapturedAt || nowIso,
         qty
       };
     })
@@ -257,17 +263,22 @@ export function createReturnRequestRecord({
 
   const normalizedItems = (Array.isArray(items) ? items : [])
     .map((it, idx) => {
-      const name = String(it?.name || '').trim();
+      const name = String(it?.productNameSnapshot || it?.name || '').trim();
       const qty = Math.abs(Number(it?.qty) || 0);
       if (!name || qty <= 0) return null;
-      const price = Math.max(0, Number(it?.price) || 0);
+      const price = Math.max(0, Number(it?.price ?? it?.unitPriceSnapshot) || 0);
+      const spec = String(it?.specSnapshot ?? it?.spec ?? '').trim();
       const total = Math.round(qty * price);
       const condition = it?.condition === 'defective' ? 'defective' : 'normal';
       return {
         id: it?.id ?? idx + 1,
         productId: it?.productId ?? null,
         name,
-        spec: String(it?.spec || '').trim(),
+        spec,
+        productNameSnapshot: name,
+        specSnapshot: spec,
+        unitPriceSnapshot: Number(it?.unitPriceSnapshot ?? price) || 0,
+        snapshotCapturedAt: it?.snapshotCapturedAt || nowIso,
         qty,
         price,
         total,
@@ -352,17 +363,22 @@ export function issueReturnInvoiceFromRequest({
   const sourceItems = Array.isArray(inspectedItems) && inspectedItems.length > 0 ? inspectedItems : (Array.isArray(request.items) ? request.items : []);
   const finalItems = sourceItems
     .map((it, idx) => {
-      const name = String(it?.name || '').trim();
+      const name = String(it?.productNameSnapshot || it?.name || '').trim();
       const qty = Math.abs(Number(it?.qty) || 0);
       if (!name || qty <= 0) return null;
-      const price = Math.max(0, Number(it?.price) || 0);
+      const price = Math.max(0, Number(it?.price ?? it?.unitPriceSnapshot) || 0);
+      const spec = String(it?.specSnapshot ?? it?.spec ?? '').trim();
       const total = Math.round(qty * price);
       const condition = it?.condition === 'defective' ? 'defective' : 'normal';
       return {
         id: it?.id ?? idx + 1,
         productId: it?.productId ?? null,
         name,
-        spec: String(it?.spec || '').trim(),
+        spec,
+        productNameSnapshot: name,
+        specSnapshot: spec,
+        unitPriceSnapshot: Number(it?.unitPriceSnapshot ?? price) || 0,
+        snapshotCapturedAt: it?.snapshotCapturedAt || nowIso,
         qty,
         price,
         total,
@@ -392,8 +408,12 @@ export function issueReturnInvoiceFromRequest({
     return {
       id: idx + 1,
       productId: it.productId,
-      name: it.name,
-      spec: it.spec,
+      name: it.productNameSnapshot || it.name,
+      spec: it.specSnapshot ?? it.spec,
+      productNameSnapshot: it.productNameSnapshot || it.name,
+      specSnapshot: it.specSnapshot ?? it.spec,
+      unitPriceSnapshot: Number(it.unitPriceSnapshot ?? it.price) || 0,
+      snapshotCapturedAt: it.snapshotCapturedAt || nowIso,
       qty: -it.qty,
       price: it.price,
       supplyValue: -supplyPos,

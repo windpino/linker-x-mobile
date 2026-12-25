@@ -459,6 +459,25 @@ const ProductRegistration = ({ onClose, onSave, categories = [], initialData, on
                   상품명 <span style={{ color: '#ef4444' }}>*</span>
                 </label>
                 <input type="text" name="name" value={formData.name} onChange={handleChange} required placeholder="상품명 입력" style={{ width: '100%', height: '36px', borderRadius: '6px', border: '1px solid #cbd5e1', padding: '0 8px', fontSize: '0.88rem', fontWeight: 700, boxSizing: 'border-box' }} />
+                {initialData?.id && Array.isArray(initialData?.nameHistory) && initialData.nameHistory.length > 0 && (
+                  <div style={{ marginTop: '6px', padding: '6px 8px', borderRadius: '6px', background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '0.72rem', color: '#475569' }}>
+                    <div style={{ fontWeight: 800, color: '#1e3a8a', marginBottom: '3px' }}>
+                      품목명 변경 이력 ({initialData.nameHistory.length}건)
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', maxHeight: '72px', overflowY: 'auto' }}>
+                      {[...initialData.nameHistory].reverse().map((h, i) => (
+                        <div key={`${h.changedAt}-${i}`} style={{ display: 'flex', justifyContent: 'space-between', gap: '6px' }}>
+                          <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <strong>{h.previousName}</strong> → <strong style={{ color: '#2563eb' }}>{h.newName}</strong>
+                          </span>
+                          <span style={{ color: '#64748b', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                            {String(h.changedAt || '').slice(0, 10)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>

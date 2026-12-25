@@ -74,6 +74,11 @@ import {
   issueReturnInvoiceFromRequest,
   rejectReturnRequest
 } from './utils/logisticsReturnUtils';
+import {
+  attachProductSnapshotsToItems,
+  findUnissuedDocumentsUsingProduct,
+  refreshUnissuedDocumentsProductName
+} from './utils/productSnapshotUtils';
 import PartnerManagement from './components/PartnerManagement';
 import ProductManagement from './components/ProductManagement';
 import AccountManagement from './components/AccountManagement';
@@ -2699,6 +2704,82 @@ function App({ authSession }) {
     return true;
   };
 
+  const handleProductNameChanged = async ({ productId, previousName, newName, newSpec }) => {
+    const companyId = currentUser?.companyId;
+    if (!companyId || !previousName || !newName || previousName === newName) return;
+
+    const latestOrders = Array.isArray(salesOrdersRef.current) ? salesOrdersRef.current : (salesOrders || []);
+    const latestTransferReqs = Array.isArray(stockTransferRequestsRef.current) ? stockTransferRequestsRef.current : (stockTransferRequests || []);
+    const latestReturnReqs = Array.isArray(returnRequestsRef.current) ? returnRequestsRef.current : (returnRequests || []);
+
+    const found = findUnissuedDocumentsUsingProduct({
+      companyId,
+      productId,
+      previousName,
+      salesOrders: latestOrders,
+      stockTransferRequests: latestTransferReqs,
+      returnRequests: latestReturnReqs
+    });
+
+    if (found.totalCount === 0) return;
+
+    const parts = [];
+    if (found.salesOrderIds.length > 0) parts.push(`미발행 주문서 ${found.salesOrderIds.length}건`);
+    if (found.stockTransferRequestIds.length > 0) parts.push(`대기 상차/하차 요청서 ${found.stockTransferRequestIds.length}건`);
+    if (found.returnRequestIds.length > 0) parts.push(`대기 반품 요청서 ${found.returnRequestIds.length}건`);
+
+    const shouldRefresh = window.confirm(
+      `품목명이 '${previousName}' → '${newName}'(으)로 변경되었습니다.\n\n` +
+      `※ 이미 발행·완료된 전표/주문서/반품전표는 기존 스냅샷 품목명이 그대로 유지됩니다.\n\n` +
+      `현재 미발행(임시·대기) 문서에 변경된 품목명을 반영할까요?\n- ${parts.join('\n- ')}\n\n` +
+      `[확인]: 미발행 문서만 새 품목명으로 갱신\n[취소]: 미발행 문서도 기존 품목명 유지`
+    );
+
+    if (!shouldRefresh) return;
+
+    const nowIso = new Date().toISOString();
+    const saves = [];
+
+    if (found.salesOrderIds.length > 0) {
+      const res = refreshUnissuedDocumentsProductName({
+        companyId, productId, previousName, newName, newSpec, docs: latestOrders, kind: 'salesOrder', nowIso
+      });
+      if (res.updatedCount > 0) {
+        const safe = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', res.docs));
+        salesOrdersRef.current = safe;
+        setSalesOrders(safe);
+        saves.push(saveBundle(companyId, 'salesOrders', safe));
+      }
+    }
+    if (found.stockTransferRequestIds.length > 0) {
+      const res = refreshUnissuedDocumentsProductName({
+        companyId, productId, previousName, newName, newSpec, docs: latestTransferReqs, kind: 'stockTransferRequest', nowIso
+      });
+      if (res.updatedCount > 0) {
+        const safe = withoutSecrets(filterBundleListForCompany(companyId, 'stockTransferRequests', res.docs));
+        stockTransferRequestsRef.current = safe;
+        setStockTransferRequests(safe);
+        saves.push(saveBundle(companyId, 'stockTransferRequests', safe));
+      }
+    }
+    if (found.returnRequestIds.length > 0) {
+      const res = refreshUnissuedDocumentsProductName({
+        companyId, productId, previousName, newName, newSpec, docs: latestReturnReqs, kind: 'returnRequest', nowIso
+      });
+      if (res.updatedCount > 0) {
+        const safe = withoutSecrets(filterBundleListForCompany(companyId, 'returnRequests', res.docs));
+        returnRequestsRef.current = safe;
+        setReturnRequests(safe);
+        saves.push(saveBundle(companyId, 'returnRequests', safe));
+      }
+    }
+
+    if (saves.length > 0) {
+      await Promise.all(saves);
+      showToast(`미발행 문서 ${found.totalCount}건의 품목명을 '${newName}'(으)로 갱신했습니다.`, 'success');
+    }
+  };
+
   const onDeleteMoveStock = async (historyIdOrIds) => {
     const rawList = Array.isArray(historyIdOrIds) ? historyIdOrIds : [historyIdOrIds];
     const ids = rawList.map(item => (typeof item === 'object' && item !== null) ? String(item.id) : String(item)).filter(Boolean);
@@ -3725,8 +3806,14 @@ function App({ authSession }) {
       nextInv[targetWH] = whInv;
 
       const normalizedPurchId = (typeof id === 'string' && !/^\d+$/.test(id.trim())) ? id.trim() : Number(id);
+      const snapshottedPurchItems = attachProductSnapshotsToItems(
+        invData.items || [],
+        products,
+        { existingItems: existingInv?.items || null, nowIso: now.toISOString() }
+      );
       const finalData = cleanForFirestore({ 
         ...invData, 
+        items: snapshottedPurchItems,
         id: normalizedPurchId, 
         companyId, 
         updatedAt: now.toISOString(), 
@@ -4030,8 +4117,14 @@ function App({ authSession }) {
             remainingOrderId: null
           };
 
+      const snapshottedSalesItems = attachProductSnapshotsToItems(
+        cleanInvData.items || [],
+        products,
+        { existingItems: oldInv?.items || null, nowIso: now.toISOString() }
+      );
       const finalData = cleanForFirestore({ 
         ...cleanInvData, 
+        items: snapshottedSalesItems,
         ...(orderDeliveryResult.changed ? {
           salesOrderId: orderDeliveryResult.resolvedSalesOrderId,
           orderId: orderDeliveryResult.resolvedSalesOrderId,
@@ -7113,7 +7206,7 @@ function App({ authSession }) {
           logOperation={logOperation}
         />
       )}
-      {isProductManagerOpen && <ProductManagement onClose={() => setIsProductManagerOpen(false)} products={products} setProducts={setProducts} categories={categories} setCategories={setCategories} onOpenBulk={() => setIsProductBulkOpen(true)} currentUser={currentUser} warehouses={warehouses} />}
+      {isProductManagerOpen && <ProductManagement onClose={() => setIsProductManagerOpen(false)} products={products} setProducts={setProducts} categories={categories} setCategories={setCategories} onOpenBulk={() => setIsProductBulkOpen(true)} currentUser={currentUser} warehouses={warehouses} onProductNameChanged={handleProductNameChanged} />}
       {isPartnerSpecialPriceManagerOpen && (
         <PartnerSpecialPriceManager 
           onClose={() => setIsPartnerSpecialPriceManagerOpen(false)} 
@@ -7481,14 +7574,16 @@ function App({ authSession }) {
             }
             const isEdit = Boolean(existingOrder);
             const id = isEdit ? existingOrder.id : allocateUniqueNumericId(prevList, od.id || Date.now());
+            const nowIso = new Date().toISOString();
             const fullOrder = cleanForFirestore({
               ...od,
               id: Number(id),
+              items: attachProductSnapshotsToItems(od.items || [], products, { existingItems: existingOrder?.items || null, nowIso }),
               companyId,
               status: isEdit ? (existingOrder?.status || od.status || '대기') : (od.status === '주문대기' ? '주문대기' : '대기'),
               isCompleted: isEdit ? Boolean(existingOrder?.isCompleted) : false,
               salesInvoiceId: isEdit ? (existingOrder?.salesInvoiceId ?? null) : null,
-              updatedAt: new Date().toISOString()
+              updatedAt: nowIso
             });
             const idx = prevList.findIndex(o => String(o.id) === String(id));
             const nextSalesOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', idx >= 0
@@ -7660,14 +7755,16 @@ function App({ authSession }) {
               }
               const isEdit = Boolean(existingOrder);
               const id = isEdit ? existingOrder.id : allocateUniqueNumericId(prevList, od.id || Date.now());
+              const nowIso = new Date().toISOString();
               const fullOrder = cleanForFirestore({
                 ...od,
                 id: Number(id),
+                items: attachProductSnapshotsToItems(od.items || [], products, { existingItems: existingOrder?.items || null, nowIso }),
                 companyId,
                 status: isEdit ? (existingOrder?.status || od.status || '대기') : (od.status === '주문대기' ? '주문대기' : '대기'),
                 isCompleted: isEdit ? Boolean(existingOrder?.isCompleted) : false,
                 salesInvoiceId: isEdit ? (existingOrder?.salesInvoiceId ?? null) : null,
-                updatedAt: new Date().toISOString()
+                updatedAt: nowIso
               });
               const idx = prevList.findIndex(o => String(o.id) === String(id));
               const nextSalesOrders = withoutSecrets(filterBundleListForCompany(companyId, 'salesOrders', idx >= 0

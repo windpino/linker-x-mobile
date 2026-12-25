@@ -42,27 +42,61 @@ export function buildSanitizedProductSavePayload(
   editingProduct,
   productData,
   forceNew = false,
-  sanitizer = withoutSecrets
+  sanitizer = withoutSecrets,
+  actorName = ''
 ) {
   const isCreatingNew = forceNew === true || !editingProduct;
+  if (
+    !isCreatingNew &&
+    editingProduct?.companyId &&
+    companyId &&
+    String(editingProduct.companyId) !== String(companyId)
+  ) {
+    throw new Error('다른 회원사의 품목은 수정할 수 없습니다.');
+  }
   const rawId = isCreatingNew
     ? (productData?.id && !editingProduct ? productData.id : Date.now())
     : editingProduct.id;
   const productId = String(rawId);
   const numericOrStrId = /^\d+$/.test(productId) ? Number(productId) : productId;
+  const nowIso = new Date().toISOString();
+
+  const previousName = !isCreatingNew ? String(editingProduct?.name || '').trim() : '';
+  const newName = String(productData?.name ?? editingProduct?.name ?? '').trim();
+  const nameChanged = !isCreatingNew && Boolean(previousName) && Boolean(newName) && previousName !== newName;
+
+  const existingHistory = Array.isArray(editingProduct?.nameHistory)
+    ? editingProduct.nameHistory
+    : [];
+  const nextNameHistory = nameChanged
+    ? [
+        ...existingHistory,
+        {
+          previousName,
+          newName,
+          changedAt: nowIso,
+          changedBy: String(actorName || '').trim() || '담당자',
+          companyId: String(companyId)
+        }
+      ]
+    : (isCreatingNew ? [] : existingHistory);
 
   const merged = {
     ...(isCreatingNew ? {} : editingProduct),
     ...(productData || {}),
     id: numericOrStrId,
     companyId: String(companyId),
-    updatedAt: new Date().toISOString()
+    nameHistory: nextNameHistory,
+    updatedAt: nowIso
   };
 
   return {
     finalData: sanitizer(merged),
     productId,
-    isCreatingNew
+    isCreatingNew,
+    nameChanged,
+    previousName,
+    newName
   };
 }
 

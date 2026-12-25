@@ -36,7 +36,7 @@ const DEFAULT_COLUMNS = {
   management: true
 };
 
-const ProductManagement = ({ onClose, products, setProducts, categories, setCategories, onOpenBulk, currentUser, warehouses = [] }) => {
+const ProductManagement = ({ onClose, products, setProducts, categories, setCategories, onOpenBulk, currentUser, warehouses = [], onProductNameChanged }) => {
   const isMobile = true;
   const isSavingProductRef = useRef(false);
 
@@ -246,12 +246,14 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
     isSavingProductRef.current = true;
     try {
       const companyId = currentUser?.companyId;
-      const { finalData, isCreatingNew } = buildSanitizedProductSavePayload(
+      const actorName = currentUser?.name || currentUser?.userId || '담당자';
+      const { finalData, isCreatingNew, nameChanged, previousName, newName } = buildSanitizedProductSavePayload(
         companyId,
         editingProduct,
         productData,
         forceNew,
-        withoutSecrets
+        withoutSecrets,
+        actorName
       );
       const nextProducts = upsertProductInList(
         companyId,
@@ -276,7 +278,15 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
       if (!persistRes.syncedRemotely) {
         alert('현재 화면에는 반영되었으나 서버 동기화에 실패했습니다: ' + (persistRes.syncError?.message || '네트워크 또는 권한을 확인해 주세요.'));
       } else {
-        alert(isCreatingNew ? '신규 품목이 등록되었습니다.' : '품목 정보가 수정되었습니다.');
+        alert(isCreatingNew ? '신규 품목이 등록되었습니다.' : (nameChanged ? '품목 정보가 수정되었습니다. (기존 발행 전표·주문서의 스냅샷 품목명은 유지됩니다.)' : '품목 정보가 수정되었습니다.'));
+      }
+      if (nameChanged && typeof onProductNameChanged === 'function') {
+        await onProductNameChanged({
+          productId: finalData.id,
+          previousName,
+          newName,
+          newSpec: finalData.spec
+        });
       }
       setEditingProduct(null);
       setIsRegistrationOpen(false);
@@ -686,8 +696,18 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
                         ) : (
                           <Package size={24} color="#cbd5e1" />
                         )}
-                        <div style={{ display: 'flex', flexDirection: 'column' }}>
-                          <span>{product.name}</span>
+                        <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                            <span>{product.name}</span>
+                            {Array.isArray(product.nameHistory) && product.nameHistory.length > 0 && (
+                              <span
+                                title={product.nameHistory.map((h) => `${h.previousName} → ${h.newName} (${String(h.changedAt || '').slice(0, 10)})`).join('\n')}
+                                style={{ fontSize: '0.64rem', fontWeight: 700, color: '#1d4ed8', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', padding: '0 5px', borderRadius: '999px', whiteSpace: 'nowrap' }}
+                              >
+                                명칭이력 {product.nameHistory.length}
+                              </span>
+                            )}
+                          </div>
                           {product.abbreviation && <span style={{ fontSize: '0.75rem', color: '#64748b' }}>{product.abbreviation}</span>}
                         </div>
                       </div>
@@ -885,7 +905,17 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
                           {visibleColumns.name && (
                             <td style={getCellStyle('name')}>
                               <div className="prod-name-cell" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                <span className="main-name" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block', fontWeight: 600 }}>{product.name}</span>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
+                                  <span className="main-name" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>{product.name}</span>
+                                  {Array.isArray(product.nameHistory) && product.nameHistory.length > 0 && (
+                                    <span
+                                      title={product.nameHistory.map((h) => `${h.previousName} → ${h.newName} (${String(h.changedAt || '').slice(0, 10)})`).join('\n')}
+                                      style={{ fontSize: '0.66rem', fontWeight: 700, color: '#1d4ed8', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', padding: '0 5px', borderRadius: '999px', whiteSpace: 'nowrap', flexShrink: 0 }}
+                                    >
+                                      명칭이력 {product.nameHistory.length}
+                                    </span>
+                                  )}
+                                </div>
                                 {visibleColumns.abbreviation && product.abbreviation && <span className="sub-name" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block', fontSize: '0.8rem', color: '#64748b' }}>{product.abbreviation}</span>}
                               </div>
                             </td>
