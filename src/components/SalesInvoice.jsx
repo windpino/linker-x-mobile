@@ -1816,8 +1816,8 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
             alignItems: 'center',
             backgroundColor: '#1e293b',
             color: '#cbd5e1',
-            padding: '6px 8px',
-            fontSize: '0.78rem',
+            padding: '4px 6px',
+            fontSize: '0.74rem',
             fontWeight: 700,
             flexShrink: 0,
             userSelect: 'none'
@@ -1869,11 +1869,11 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                   style={{
                     borderBottom: '1px solid #e2e8f0',
                     backgroundColor: idx % 2 === 1 ? '#f8fafc' : '#ffffff',
-                    padding: '6px 8px'
+                    padding: '3px 6px'
                   }}
                 >
                   {/* Line 1: 순번(노란색) + 상품명 + 삭제버튼 */}
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px', lineHeight: 1.15 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
                       <span style={{ color: '#eab308', fontWeight: 900, fontSize: '0.92rem', width: '24px', textAlign: 'center', flexShrink: 0 }}>
                         {idx + 1}
@@ -1906,7 +1906,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                   </div>
 
                   {/* Line 2: 우측 정렬 단가, 수량, 금액 */}
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', marginTop: '2px', lineHeight: 1.15 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
                       {(() => {
                         const rowProd = products?.find(p => String(p.id) === String(item.productId) || p.name === item.name);
@@ -1928,11 +1928,13 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                               onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }}
                               style={{
                                 width: '74px',
+                                height: '22px',
+                                boxSizing: 'border-box',
                                 textAlign: 'right',
-                                padding: '2px 4px',
+                                padding: '1px 4px',
                                 border: isSpRow ? '1px solid #60a5fa' : '1px solid #cbd5e1',
                                 borderRadius: '4px',
-                                fontSize: '0.82rem',
+                                fontSize: '0.8rem',
                                 fontWeight: 700,
                                 color: isSpRow ? '#1e40af' : '#0f172a',
                                 backgroundColor: isSpRow ? '#eff6ff' : '#ffffff',
@@ -1952,11 +1954,13 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                         onChange={(e) => handleUpdateItemQty(item.id, e.target.value)}
                         style={{
                           width: '46px',
+                          height: '22px',
+                          boxSizing: 'border-box',
                           textAlign: 'right',
-                          padding: '2px 4px',
+                          padding: '1px 4px',
                           border: '1px solid #cbd5e1',
                           borderRadius: '4px',
-                          fontSize: '0.82rem',
+                          fontSize: '0.8rem',
                           fontWeight: 700,
                           color: '#0f172a',
                           backgroundColor: '#ffffff',
