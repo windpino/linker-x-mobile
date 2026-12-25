@@ -467,11 +467,15 @@ export function applySalesInvoiceDeliveryToOrders({
     const completedItems = deliveredItems.length > 0
       ? deliveredItems
       : sourceItems.map(it => ({ ...it, loaded: true }));
+    const completedQty = getSalesOrderItemQty({ items: completedItems });
+    const completedTotal = calcOrderItemsTotal(completedItems);
     const updatedOrder = {
       ...sourceOrder,
       items: completedItems,
       itemsText: formatOrderItemsText(completedItems, { preferRaw: false }),
-      totalAmount: calcOrderItemsTotal(completedItems),
+      totalQty: completedQty,
+      totalAmount: completedTotal,
+      totalPrice: completedTotal,
       status: '완료',
       isCompleted: true,
       deliveryReverted: false,
@@ -501,12 +505,18 @@ export function applySalesInvoiceDeliveryToOrders({
     ...item,
     loaded: false
   }));
+  const pendingQty = getSalesOrderItemQty({ items: pendingItems });
+  const pendingTotal = calcOrderItemsTotal(pendingItems);
+  const deliveredQty = getSalesOrderItemQty({ items: deliveredItems });
+  const deliveredTotal = calcOrderItemsTotal(deliveredItems);
 
   const updatedPendingOrder = {
     ...sourceOrder,
     items: pendingItems,
     itemsText: formatOrderItemsText(pendingItems, { preferRaw: true }),
-    totalAmount: calcOrderItemsTotal(pendingItems),
+    totalQty: pendingQty,
+    totalAmount: pendingTotal,
+    totalPrice: pendingTotal,
     status: '대기',
     isCompleted: false,
     deliveryReverted: false,
@@ -525,7 +535,9 @@ export function applySalesInvoiceDeliveryToOrders({
     invoicedDate: invoiceData.date || sourceOrder.date,
     items: deliveredItems,
     itemsText: formatOrderItemsText(deliveredItems, { preferRaw: false }),
-    totalAmount: calcOrderItemsTotal(deliveredItems),
+    totalQty: deliveredQty,
+    totalAmount: deliveredTotal,
+    totalPrice: deliveredTotal,
     status: '완료',
     isCompleted: true,
     deliveryReverted: false,
@@ -896,22 +908,23 @@ export function getSalesOrderItemQty(order) {
 }
 
 /**
- * Extracts total order amount from a salesOrder (totalPrice / totalAmount / items / itemsText).
+ * Extracts total order amount from a salesOrder (prefers live items sum so split orders stay accurate).
  */
 export function getSalesOrderTotalAmount(order, products = []) {
   if (!order || typeof order !== 'object') return 0;
+  if (Array.isArray(order.items) && order.items.length > 0) {
+    const itemsSum = order.items.reduce((sum, item) => {
+      const t = Number(item?.total);
+      if (!Number.isNaN(t) && t > 0) return sum + t;
+      return sum + ((Number(item?.price) || 0) * (Number(item?.qty ?? item?.quantity) || 0));
+    }, 0);
+    if (itemsSum > 0) return itemsSum;
+  }
   if (typeof order.totalPrice === 'number' && !Number.isNaN(order.totalPrice) && order.totalPrice > 0) {
     return order.totalPrice;
   }
   if (typeof order.totalAmount === 'number' && !Number.isNaN(order.totalAmount) && order.totalAmount > 0) {
     return order.totalAmount;
-  }
-  if (Array.isArray(order.items) && order.items.length > 0) {
-    return order.items.reduce((sum, item) => {
-      const t = Number(item?.total);
-      if (!Number.isNaN(t) && t > 0) return sum + t;
-      return sum + ((Number(item?.price) || 0) * (Number(item?.qty ?? item?.quantity) || 0));
-    }, 0);
   }
   if (typeof order.itemsText === 'string' && order.itemsText.trim() && Array.isArray(products) && products.length > 0) {
     let sum = 0;
