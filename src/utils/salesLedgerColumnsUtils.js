@@ -137,3 +137,159 @@ export function saveSalesLedgerVisibleColumns(currentUser = null, visibleMap, co
   } catch {}
   return normalized;
 }
+
+/**
+ * Ideal, minimum readable width, and relative grow weights for PC SalesLedger columns.
+ * Sum(min) = 856px, Sum(ideal) = 1207px.
+ * - Container >= totalBase: extra space distributes smoothly by `grow`.
+ * - totalMin <= Container < totalBase: slack shrinks smoothly & cell padding/font auto-compact (zero horizontal scroll).
+ * - Container < totalMin: columns clamp at `min` and horizontal scroll ("오른쪽 더보기") activates.
+ */
+export const PC_COLUMN_WIDTH_SPECS = {
+  date: { ideal: 88, min: 72, grow: 0.4 },
+  manager: { ideal: 72, min: 52, grow: 0.5 },
+  partner: { ideal: 118, min: 78, grow: 1.4 },
+  name: { ideal: 165, min: 100, grow: 2.2 },
+  spec: { ideal: 84, min: 48, grow: 0.9 },
+  qty: { ideal: 56, min: 42, grow: 0.3 },
+  price: { ideal: 76, min: 56, grow: 0.6 },
+  supplyValue: { ideal: 86, min: 64, grow: 0.7 },
+  total: { ideal: 88, min: 66, grow: 0.7 },
+  received: { ideal: 84, min: 62, grow: 0.7 },
+  balance: { ideal: 94, min: 70, grow: 0.8 },
+  creator: { ideal: 68, min: 50, grow: 0.4 },
+  createdAt: { ideal: 64, min: 48, grow: 0.3 },
+  updatedAt: { ideal: 64, min: 48, grow: 0.3 }
+};
+
+export function computeAutoFitColumnLayout({
+  containerWidth = 0,
+  visibleKeys = [],
+  manualWidths = {},
+  specs = PC_COLUMN_WIDTH_SPECS
+} = {}) {
+  const keys = (Array.isArray(visibleKeys) ? visibleKeys : []).filter((k) => Boolean(k));
+  if (keys.length === 0) {
+    return {
+      widths: {},
+      tableWidth: 0,
+      needsHorizontalScroll: false,
+      cellPaddingX: 7,
+      cellPaddingY: 5,
+      fontSizePx: 13
+    };
+  }
+
+  const manual = manualWidths && typeof manualWidths === 'object' ? manualWidths : {};
+  const baseWidths = {};
+  const minWidths = {};
+  let totalBase = 0;
+  let totalMin = 0;
+
+  keys.forEach((k) => {
+    const spec = specs[k] || { ideal: 80, min: 50, grow: 0.5 };
+    const hasManual = Number.isFinite(Number(manual[k])) && Number(manual[k]) > 0;
+    const base = hasManual ? Math.max(spec.min, Math.round(Number(manual[k]))) : spec.ideal;
+    const minW = hasManual ? Math.max(spec.min, Math.round(Number(manual[k]))) : spec.min;
+    baseWidths[k] = base;
+    minWidths[k] = minW;
+    totalBase += base;
+    totalMin += minW;
+  });
+
+  const avail = Math.floor(Number(containerWidth) || 0);
+  if (avail <= 0) {
+    return {
+      widths: { ...baseWidths },
+      tableWidth: totalBase,
+      needsHorizontalScroll: false,
+      cellPaddingX: 7,
+      cellPaddingY: 5,
+      fontSizePx: 13
+    };
+  }
+
+  // Case A: Plenty of space -> distribute extra space weighted by `grow`
+  if (avail >= totalBase) {
+    const extra = avail - totalBase;
+    const totalGrow = keys.reduce((sum, k) => sum + ((specs[k]?.grow) || 0.5), 0) || keys.length;
+    const widths = {};
+    let allocated = 0;
+    keys.forEach((k) => {
+      const share = Math.floor((extra * ((specs[k]?.grow) || 0.5)) / totalGrow);
+      widths[k] = baseWidths[k] + share;
+      allocated += widths[k];
+    });
+    const remainder = avail - allocated;
+    const growTarget = keys.includes('name') ? 'name' : keys[keys.length - 1];
+    widths[growTarget] += remainder;
+
+    return {
+      widths,
+      tableWidth: avail,
+      needsHorizontalScroll: false,
+      cellPaddingX: 7,
+      cellPaddingY: 5,
+      fontSizePx: 13
+    };
+  }
+
+  // Case B: Medium width -> compress column slack + tighten padding & font size (no horizontal scroll)
+  if (avail >= totalMin) {
+    const totalSlack = Math.max(1, totalBase - totalMin);
+    const deficit = totalBase - avail;
+    const compression = Math.min(1, Math.max(0, deficit / totalSlack));
+    const widths = {};
+    let allocated = 0;
+
+    keys.forEach((k) => {
+      const slack = Math.max(0, baseWidths[k] - minWidths[k]);
+      const cut = Math.floor((deficit * slack) / totalSlack);
+      widths[k] = Math.max(minWidths[k], baseWidths[k] - cut);
+      allocated += widths[k];
+    });
+
+    // Fix integer rounding so sum(widths) === avail without dropping below minWidths
+    let diff = allocated - avail;
+    const shrinkOrder = [...keys].sort(
+      (a, b) => (widths[b] - minWidths[b]) - (widths[a] - minWidths[a])
+    );
+    let guard = 0;
+    while (diff > 0 && guard < keys.length * 4) {
+      let shrunkAny = false;
+      for (const k of shrinkOrder) {
+        if (diff <= 0) break;
+        if (widths[k] > minWidths[k]) {
+          widths[k] -= 1;
+          diff -= 1;
+          shrunkAny = true;
+        }
+      }
+      if (!shrunkAny) break;
+      guard += 1;
+    }
+
+    const cellPaddingX = Math.max(2, Math.round(7 - compression * 4.5));
+    const cellPaddingY = Math.max(4, Math.round(5 - compression * 1));
+    const fontSizePx = Number((13 - compression * 1.2).toFixed(1));
+
+    return {
+      widths,
+      tableWidth: avail,
+      needsHorizontalScroll: false,
+      cellPaddingX,
+      cellPaddingY,
+      fontSizePx
+    };
+  }
+
+  // Case C: Too narrow -> clamp at readable minimums and enable horizontal scroll hints
+  return {
+    widths: { ...minWidths },
+    tableWidth: totalMin,
+    needsHorizontalScroll: true,
+    cellPaddingX: 2,
+    cellPaddingY: 4,
+    fontSizePx: 11.8
+  };
+}
