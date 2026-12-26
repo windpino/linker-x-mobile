@@ -9081,7 +9081,15 @@ function App({ authSession }) {
         />
       )}
       {isPurchaseLedgerExcelOpen && <PurchaseLedgerExcelManager onClose={() => setIsPurchaseLedgerExcelOpen(false)} purchaseInvoices={purchaseInvoices} setPurchaseInvoices={setPurchaseInvoices} currentUser={currentUser} />}
-      {isSalesLedgerExcelOpen && <SalesLedgerExcelManager onClose={() => setIsSalesLedgerExcelOpen(false)} salesInvoices={salesInvoices} setSalesInvoices={setSalesInvoices} currentUser={currentUser} />}
+      {isSalesLedgerExcelOpen && (
+        <SalesLedgerExcelManager
+          onClose={() => setIsSalesLedgerExcelOpen(false)}
+          salesInvoices={salesInvoices}
+          setSalesInvoices={setSalesInvoices}
+          onInvoicesSynced={(nextList) => { salesInvoicesRef.current = nextList; }}
+          currentUser={currentUser}
+        />
+      )}
       {isMobileSettingsOpen && (
         <MobileSettingsManager 
           onClose={() => setIsMobileSettingsOpen(false)} 

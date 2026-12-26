@@ -867,9 +867,12 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
     }
 
     // 서버 tenantWrite(800KB UTF-8) 및 Firestore 프로토버프 1MiB 문서 한도를 안전하게 준수하기 위해 UTF-8 바이트 기준으로 청크 분할
-    const MAX_CHUNK_BYTES = 240000;
-    const MAX_ITEMS_PER_CHUNK = 250;
+    const MAX_CHUNK_BYTES = 450000;
+    const MAX_ITEMS_PER_CHUNK = 1000;
     let chunkCount = 0;
+    let writtenChunks = 0;
+    let skippedChunks = 0;
+    let firestoreWrites = 0;
 
     if (jsonBytes > MAX_CHUNK_BYTES || cleanList.length > MAX_ITEMS_PER_CHUNK) {
       const chunks = [];
@@ -952,6 +955,9 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
           masterBundleEntry,
           syncStateEntry
         ]));
+        writtenChunks = dirtyChunkEntries.length;
+        skippedChunks = chunks.length - dirtyChunkEntries.length;
+        firestoreWrites = dirtyChunkEntries.length + 2;
         if (typeof options?.onProgress === 'function') {
           options.onProgress({
             uploadedChunks: chunks.length,
@@ -961,23 +967,28 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
           });
         }
       } else {
-        await writeChunksBatched(companyId, colName, chunks, nowIso, cleanList.length, options?.onProgress, {
+        const batchResult = await writeChunksBatched(companyId, colName, chunks, nowIso, cleanList.length, options?.onProgress, {
           prevHashes,
           nextHashes,
           preSerializedChunks
         });
+        writtenChunks = batchResult?.uploadedChunks || 0;
+        skippedChunks = batchResult?.skippedChunks || 0;
 
         // Delete surplus chunks if new chunk count is smaller
+        let deletedSurplusCount = 0;
         if (oldChunkCount > chunks.length) {
           const delPromises = [];
           for (let i = chunks.length; i < oldChunkCount; i++) {
             delPromises.push(deleteDoc(doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${i}`)));
           }
+          deletedSurplusCount = delPromises.length;
           await Promise.all(delPromises).catch(console.warn);
         }
 
         // Commit master index document + syncState metadata together in ONE atomic batch transaction
         await writeWithRetry(() => writeDocsBatch([masterBundleEntry, syncStateEntry]));
+        firestoreWrites = writtenChunks + 2 + deletedSurplusCount;
       }
       setSyncedChunkHashes(companyId, colName, {
         version: nextVer,
@@ -1017,6 +1028,7 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
         }
       ]));
       clearSyncedChunkHashes(companyId, colName);
+      firestoreWrites = 2;
       try { localStorage.setItem(chunkCountKey, '0'); } catch (e) {}
       if (typeof options?.onProgress === 'function') {
         options.onProgress({
@@ -1043,7 +1055,15 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
     } else if (storeInIdb) {
       void setIdbBundle(companyId, colName, cleanList).catch(console.warn);
     }
-    return { version: nextVer, count: cleanList.length, chunkCount };
+    return {
+      version: nextVer,
+      count: cleanList.length,
+      totalItems: cleanList.length,
+      chunkCount,
+      writtenChunks,
+      skippedChunks,
+      firestoreWrites
+    };
   } catch (err) {
     console.error(`[BundleSync] Error saving bundle ${colName}:`, err);
     throw err;

@@ -5,14 +5,18 @@ import BulkEditor from './BulkEditor';
 import * as XLSX from 'xlsx';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
 import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { prepareMigratedSalesInvoices, estimateBundleWriteStats } from '../utils/salesMigrationUtils';
 import { withoutSecrets } from '../auth/sanitize';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 import './ExcelManager.css';
 
-const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices, currentUser }) => {
+const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices, onInvoicesSynced, currentUser }) => {
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const [step, setStep] = useState('main'); // main | mapping | preview
   const [isLoading, setIsLoading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
+  const [stagedInvoices, setStagedInvoices] = useState([]);
+  const [stagedPaymentsCount, setStagedPaymentsCount] = useState(0);
   const [rawHeaders, setRawHeaders] = useState([]);
   const [rawRows, setRawRows] = useState([]);
   const [fileName, setFileName] = useState('');
@@ -267,14 +271,92 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
     setStep('preview');
   };
 
-  const handleConfirmImport = () => {
+  const commitBulkSalesInvoices = async (incomingInvoices, paymentsCount = 0) => {
+    const companyId = currentUser?.companyId;
+    if (!companyId || companyId === 'default' || companyId === 'default_company') {
+      alert('회사 정보를 확인할 수 없습니다. 다시 로그인한 후 시도해 주세요.');
+      return false;
+    }
+    if (!Array.isArray(incomingInvoices) || incomingInvoices.length === 0) {
+      alert('저장할 매출전표 데이터가 없습니다.');
+      return false;
+    }
+
+    setIsLoading(true);
+    setUploadProgress({ uploadedChunks: 0, totalChunks: 1, uploadedItems: 0, totalItems: incomingInvoices.length });
+    try {
+      const { mergedInvoices, newInvoices, duplicateCount } = prepareMigratedSalesInvoices({
+        incomingInvoices,
+        existingInvoices: salesInvoices,
+        companyId,
+        operatorName: currentUser?.name || currentUser?.userId || '마이그레이션'
+      });
+
+      if (newInvoices.length === 0) {
+        alert(`중복 제외 후 새로 저장할 전표가 없습니다. (중복 제외: ${duplicateCount}건)`);
+        return false;
+      }
+
+      const safeMerged = withoutSecrets(
+        filterBundleListForCompany(companyId, 'salesInvoices', mergedInvoices)
+      );
+
+      const saveResult = await saveBundle(companyId, 'salesInvoices', safeMerged, {
+        onProgress: (p) => setUploadProgress(p)
+      });
+
+      setSalesInvoices(safeMerged);
+      onInvoicesSynced?.(safeMerged);
+      try {
+        localStorage.setItem(`salesInvoices_${companyId}`, JSON.stringify(safeMerged));
+      } catch {}
+
+      const writes = saveResult?.firestoreWrites ?? 0;
+      const skipped = saveResult?.skippedChunks ?? 0;
+      const chunkCount = saveResult?.chunkCount ?? 0;
+      const pct = newInvoices.length > 0 ? Math.max(0, Math.round((1 - writes / newInvoices.length) * 1000) / 10) : 0;
+
+      alert(
+        `✅ 최소 쓰기 일괄 저장 완료!\n\n` +
+        `• 신규 저장: ${newInvoices.length.toLocaleString()}건 (중복 제외: ${duplicateCount.toLocaleString()}건, 입금 반영: ${paymentsCount.toLocaleString()}건)\n` +
+        `• 실제 파이어베이스 쓰기: 약 ${writes}회 (청크 ${chunkCount}개, 스킵 ${skipped}개)\n` +
+        `• 건별 쓰기 대비 약 ${pct}% 절감`
+      );
+      return true;
+    } catch (err) {
+      console.error('Bulk migration save error:', err);
+      alert('매출전표 일괄 저장 중 오류가 발생했습니다: ' + (err?.message || err));
+      return false;
+    } finally {
+      setIsLoading(false);
+      setUploadProgress(null);
+    }
+  };
+
+  const handleStagePreview = () => {
     const { invoices, payments } = previewData;
-    const existingKeys = new Set(salesInvoices.map(inv => `${inv.date}_${inv.partner}_${inv.totalAmount}`));
-    const newOnes = invoices.filter(inv => !existingKeys.has(`${inv.date}_${inv.partner}_${inv.totalAmount}`));
-    setSalesInvoices([...salesInvoices, ...newOnes]);
-    alert(`✅ 매출전표 ${newOnes.length}건, 입금 ${payments.length}건 등록 완료!`);
+    if (!invoices || invoices.length === 0) return;
+    setStagedInvoices(prev => [...prev, ...invoices]);
+    setStagedPaymentsCount(prev => prev + (payments?.length || 0));
     setStep('main');
     setPreviewData({ invoices: [], payments: [] });
+  };
+
+  const handleCommitStaged = async () => {
+    const ok = await commitBulkSalesInvoices(stagedInvoices, stagedPaymentsCount);
+    if (ok) {
+      setStagedInvoices([]);
+      setStagedPaymentsCount(0);
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    const { invoices, payments } = previewData;
+    const ok = await commitBulkSalesInvoices(invoices, payments?.length || 0);
+    if (ok) {
+      setStep('main');
+      setPreviewData({ invoices: [], payments: [] });
+    }
   };
 
   const handleDownload = () => {
@@ -336,12 +418,11 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
         title="매출원장 일괄 편집" 
         initialData={ed} 
         columns={columns} 
-        onSave={(newData) => { 
-          // Merge grid changes back to original invoices to avoid losing the 'items' array
+        onSave={async (newData) => {
+          const companyId = currentUser?.companyId;
           const mergedInvoices = newData.map(gridRow => {
             const original = salesInvoices.find(inv => inv.id === gridRow.id);
             if (original) {
-              // Only update fields that are in the grid
               return {
                 ...original,
                 date: gridRow.date,
@@ -350,13 +431,19 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
                 warehouse: gridRow.warehouse,
                 receivedAmount: Number(gridRow.receivedAmount) || 0,
                 totalAmount: Number(gridRow.totalAmount) || 0,
-                // If itemsText was changed, we might want to flag it or handle it, 
-                // but for now, we preserve the original items structure.
               };
             }
-            return gridRow; // New rows added in grid (might lack full structure)
+            return { ...gridRow, companyId: companyId || gridRow.companyId };
           });
-          setSalesInvoices(mergedInvoices); 
+          if (companyId && companyId !== 'default' && companyId !== 'default_company') {
+            const safeMerged = withoutSecrets(filterBundleListForCompany(companyId, 'salesInvoices', mergedInvoices));
+            await saveBundle(companyId, 'salesInvoices', safeMerged);
+            setSalesInvoices(safeMerged);
+            onInvoicesSynced?.(safeMerged);
+            try { localStorage.setItem(`salesInvoices_${companyId}`, JSON.stringify(safeMerged)); } catch {}
+          } else {
+            setSalesInvoices(mergedInvoices);
+          }
         }} 
         onClose={() => setIsBulkOpen(false)} 
       />
@@ -476,14 +563,34 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
             </div>
           )}
 
-          <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', borderTop: '1px solid #f1f5f9', paddingTop: '14px' }}>
-            <button onClick={() => setStep('mapping')} style={{ padding: '9px 20px', borderRadius: '8px', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#64748b', fontWeight: 600, cursor: 'pointer' }}>
+          {(() => {
+            const est = estimateBundleWriteStats({ existingInvoices: salesInvoices, newInvoices: invoices });
+            return (
+              <div style={{ marginBottom: '12px', padding: '10px 12px', borderRadius: '8px', background: '#ecfdf5', border: '1px solid #6ee7b7', fontSize: '0.8rem', color: '#065f46' }}>
+                ⚡ <strong>최소 쓰기 일괄 저장 준비됨</strong> — 건별 쓰기 {est.perRecordWrites.toLocaleString()}회 대신 약 <strong>{est.estimatedFirestoreWrites}회</strong> (약 {est.savingsPercent}% 절감)
+              </div>
+            );
+          })()}
+
+          {uploadProgress && (
+            <div style={{ marginBottom: '12px', padding: '8px 12px', borderRadius: '8px', background: '#eff6ff', border: '1px solid #93c5fd', fontSize: '0.8rem', color: '#1d4ed8', fontWeight: 600 }}>
+              ⏳ 업로드 중... 청크 {uploadProgress.uploadedChunks}/{uploadProgress.totalChunks} ({Number(uploadProgress.uploadedItems || 0).toLocaleString()}건)
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', borderTop: '1px solid #f1f5f9', paddingTop: '14px', flexWrap: 'wrap' }}>
+            <button onClick={() => setStep('mapping')} disabled={isLoading} style={{ padding: '9px 18px', borderRadius: '8px', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#64748b', fontWeight: 600, cursor: 'pointer' }}>
               ← 다시 매핑
             </button>
             {invoices.length > 0 && (
-              <button onClick={handleConfirmImport} style={{ padding: '9px 24px', borderRadius: '8px', border: 'none', background: '#10b981', color: '#fff', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <CheckCircle size={16} /> {invoices.length}건 전표 등록 + 입금처리
-              </button>
+              <>
+                <button onClick={handleStagePreview} disabled={isLoading} style={{ padding: '9px 16px', borderRadius: '8px', border: '1px solid #3b82f6', background: '#eff6ff', color: '#1d4ed8', fontWeight: 700, cursor: 'pointer' }}>
+                  + 대기열 담기 (쓰기 0회)
+                </button>
+                <button onClick={handleConfirmImport} disabled={isLoading} style={{ padding: '9px 20px', borderRadius: '8px', border: 'none', background: '#10b981', color: '#fff', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <CheckCircle size={16} /> {isLoading ? '저장 중...' : `${invoices.length.toLocaleString()}건 일괄 저장`}
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -501,6 +608,23 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
         </div>
         <p className="excel-desc">매출 내역을 엑셀(.xlsx) 파일로 내보내거나, 외부 엑셀 파일을 업로드해 일괄 등록 및 필요시 전체 데이터를 일괄 삭제합니다.</p>
       </div>
+
+      {stagedInvoices.length > 0 && (() => {
+        const est = estimateBundleWriteStats({ existingInvoices: salesInvoices, newInvoices: stagedInvoices });
+        return (
+          <div style={{ margin: '0 16px 12px', padding: '10px 14px', borderRadius: '10px', background: '#ecfdf5', border: '1.5px solid #10b981', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+            <div style={{ fontSize: '0.82rem', color: '#065f46' }}>
+              <strong>📦 대기열: {stagedInvoices.length.toLocaleString()}건</strong> (예상 쓰기 약 <strong>{est.estimatedFirestoreWrites}회</strong> · {est.savingsPercent}% 절감)
+            </div>
+            <div style={{ display: 'inline-flex', gap: '6px' }}>
+              <button type="button" disabled={isLoading} onClick={() => { setStagedInvoices([]); setStagedPaymentsCount(0); }} style={{ padding: '6px 10px', borderRadius: '7px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.76rem', fontWeight: 700 }}>비우기</button>
+              <button type="button" disabled={isLoading} onClick={handleCommitStaged} style={{ padding: '6px 12px', borderRadius: '7px', border: 'none', background: '#059669', color: '#fff', fontSize: '0.78rem', fontWeight: 800 }}>
+                {isLoading ? '저장 중...' : '한 번에 저장'}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       <div className="excel-actions-grid">
         <div className="excel-card">
