@@ -1482,3 +1482,16 @@ export function parseQuickStockInputTokens(text, productList) {
 
   return { matched, unrecognized };
 }
+
+/**
+ * Formats a sales-ledger item display name.
+ * For return invoices (type === 'return' or isReturn === true), appends `반품` and `(사유)`
+ * after the snapshot product name.
+ */
+export function formatSalesLedgerItemName(invoice, item) {
+  const baseName = String(item?.productNameSnapshot || item?.name || '').trim() || '품목';
+  const isReturn = Boolean(invoice?.type === 'return' || invoice?.isReturn === true);
+  if (!isReturn) return baseName;
+  const reason = String(item?.returnReason || invoice?.returnReason || '').trim();
+  return reason ? `${baseName} 반품 (${reason})` : `${baseName} 반품`;
+}

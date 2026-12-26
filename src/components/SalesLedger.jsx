@@ -4,6 +4,7 @@ import WindowModal from './WindowModal';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { exportToExcel } from '../utils/excelUtils';
 import { addDays, DateNavButton, formatMonthDay } from '../utils/dateNavigationUtils';
+import { formatSalesLedgerItemName } from '../utils/logisticsReturnUtils';
 import {
   MOBILE_SALES_LEDGER_COLUMNS,
   getDefaultVisibleColumns,
@@ -249,6 +250,10 @@ const SalesLedger = ({
         dayTotalAmount += itemTotal;
         totalSales += itemTotal;
 
+        const isReturnInv = Boolean(inv.type === 'return' || inv.isReturn === true);
+        const rawName = item.productNameSnapshot || item.name || '품목';
+        const returnReason = isReturnInv ? String(item.returnReason || inv.returnReason || '').trim() : '';
+
         dayRows.push({
           rowType: 'sale',
           invoiceId: inv.id,
@@ -256,7 +261,10 @@ const SalesLedger = ({
           date: dateStr,
           manager: invManager,
           partner: inv.partner,
-          name: item.name || '품목',
+          name: formatSalesLedgerItemName(inv, item),
+          rawName,
+          isReturn: isReturnInv,
+          returnReason,
           spec: item.spec || '',
           qty: itemQty,
           price: Number(item.price || 0),
@@ -1003,7 +1011,17 @@ const SalesLedger = ({
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap'
                     }}>
-                      {visibleColumns.name !== false ? r.name : ''}
+                      {visibleColumns.name !== false ? (
+                        r.isReturn ? (
+                          <>
+                            <span>{r.rawName || r.name}</span>
+                            <span style={{ marginLeft: '4px', padding: '1px 4px', borderRadius: '4px', background: '#fee2e2', color: '#dc2626', fontSize: '0.68rem', fontWeight: 700, whiteSpace: 'nowrap' }}>반품</span>
+                            {r.returnReason ? (
+                              <span style={{ marginLeft: '3px', color: '#dc2626', fontSize: '0.73rem', fontWeight: 600 }}>({r.returnReason})</span>
+                            ) : null}
+                          </>
+                        ) : r.name
+                      ) : ''}
                       {visibleColumns.spec !== false && r.spec && (
                         <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 400, marginLeft: visibleColumns.name !== false ? '4px' : '0px' }}>
                           {visibleColumns.name !== false ? `(${r.spec})` : r.spec}
