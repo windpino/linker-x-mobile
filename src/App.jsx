@@ -20,7 +20,7 @@ import {
   AlertTriangle, Package, TrendingUp, ShoppingCart, Users, User, Home, ClipboardList, Star, Settings as SettingsIcon,
   CreditCard, FileInput, FileText, Send, FileOutput, List, BarChart2, Box, DollarSign, Database, UserPlus, Calendar as CalendarIcon, LayoutDashboard,
   CheckCircle2, Info, FileSearch, Percent, History, FileSpreadsheet,
-  Key, Search, MoreVertical, ChevronLeft, ChevronRight, Plus, Menu, LogOut, Warehouse, Trash2, Clock, Lock, Unlock
+  Key, Search, MoreVertical, ChevronLeft, ChevronRight, Plus, Menu, LogOut, Warehouse, Trash2, Clock, Lock, Unlock, RotateCcw, Shield
 } from 'lucide-react';
 import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, isSameMonth, isSameDay, addDays, addMonths, subMonths } from 'date-fns';
 import { ko } from 'date-fns/locale';
@@ -143,7 +143,7 @@ import { db, auth } from './firebase';
 import { doc, onSnapshot, collection, writeBatch, query, where } from 'firebase/firestore';
 import { safeSetDoc as setDoc, safeUpdateDoc as updateDoc, safeDeleteDoc as deleteDoc } from './utils/firestoreSafety';
 import UserSignup from './components/UserSignup';
-import { hasMenuPermission, hasMobileMenuPermission, MOBILE_CORE_MENUS, MENU_ID_TO_PERM } from './utils/menuPermissions';
+import { hasMenuPermission, hasMobileMenuPermission, MOBILE_CORE_MENUS, MENU_ID_TO_PERM, canAccessMenuId, canAccessDashboardWidget } from './utils/menuPermissions';
 import {
   clampCalendarHeight,
   clampWidgetRowHeight,
@@ -175,6 +175,10 @@ const ALL_FAVORITE_MENUS = [
   { id: 'product',             name: '품목등록/관리',    category: '기초자료등록',   emoji: '📦' },
   { id: 'physical_inventory',  name: '실재고 입력',      category: '재고관리',       emoji: '📝' },
   { id: 'warehouse_initial_stock', name: '창고별 기초재고 일괄설정', category: '기초자료등록', emoji: '🏢' },
+  { id: 'loading_request',     name: '상차 요청서',      category: '재고관리',       emoji: '🚛' },
+  { id: 'unloading_request',   name: '하차 요청서',      category: '재고관리',       emoji: '📥' },
+  { id: 'return_request',      name: '반품 요청서',      category: '재고관리',       emoji: '↩️' },
+  { id: 'return_invoice',      name: '반품 전표 (관리자)', category: '재고관리',     emoji: '🛡️' },
   { id: 'inventory_transfer',  name: '재고이동',        category: '재고관리',       emoji: '🚚' },
   { id: 'inventory_adjustment', name: '재고조정 (손실처리)', category: '재고관리', emoji: '🔧' },
   { id: 'inventory_mismatch',  name: '재고 불일치 현황', category: '재고관리',       emoji: '⚠️' },
@@ -227,6 +231,10 @@ const getFavMenuIcon = (menuId, size = 18) => {
     product:                    <Package size={size} />,
     physical_inventory:         <ClipboardList size={size} />,
     warehouse_initial_stock:    <Warehouse size={size} />,
+    loading_request:            <Send size={size} />,
+    unloading_request:          <Package size={size} />,
+    return_request:             <RotateCcw size={size} />,
+    return_invoice:             <Shield size={size} />,
     inventory_transfer:         <History size={size} />,
     inventory_movement_manager: <List size={size} />,
     inventory_adjustment:       <Box size={size} />,
@@ -482,12 +490,19 @@ function App({ authSession }) {
   const [purchaseLedgerInitialPartner, setPurchaseLedgerInitialPartner] = useState('');
   const [purchaseLedgerInitialDate, setPurchaseLedgerInitialDate] = useState('');
 
+  const requireMenuAccess = (perm, label) => {
+    if (hasMenuPermission(currentUserRef.current || currentUser, perm)) return true;
+    showToast?.(`[${label || perm}] 메뉴에 대한 접근 권한이 없습니다.`, 'error');
+    return false;
+  };
   const openPurchaseInvoice = (invoice = null) => {
+    if (!requireMenuAccess('매입전표', '매입전표 등록')) return;
     setEditingPurchaseInvoice(invoice);
     setIsPurchaseInvoiceOpen(true);
     setActiveSalesModal('purchase_invoice');
   };
   const openPurchaseLedger = (partner = '', date = '') => {
+    if (!requireMenuAccess('매입원장', '매입전표 관리')) return;
     setPurchaseLedgerInitialPartner(typeof partner === 'string' ? partner : (partner?.name || ''));
     setPurchaseLedgerInitialDate(typeof date === 'string' ? date : '');
     setIsPurchaseLedgerOpen(true);
@@ -518,6 +533,7 @@ function App({ authSession }) {
       openDepositSlip(invoice);
       return;
     }
+    if (!requireMenuAccess('매출전표', '매출 전표')) return;
     setEditingInvoice(invoice);
     setIsSalesInvoiceOpen(true);
     setActiveSalesModal('invoice');
@@ -526,6 +542,7 @@ function App({ authSession }) {
     }, 50);
   };
   const openDepositSlip = (slipOrContext = null) => {
+    if (!requireMenuAccess('입금전표발행', '입금전표발행')) return;
     let initialSlip = null;
     if (slipOrContext && (slipOrContext.id || slipOrContext.invoiceId || slipOrContext.slipId || slipOrContext.rawInvoice)) {
       const raw = slipOrContext.rawInvoice || slipOrContext;
@@ -587,11 +604,13 @@ function App({ authSession }) {
     }, 50);
   };
   const openSalesInvoiceList = () => {
+    if (!requireMenuAccess('매출전표내역', '매출전표내역')) return;
     setSalesInvoiceListInitialDate(null);
     setIsSalesInvoiceListOpen(true);
     setActiveSalesModal('invoice_list');
   };
   const openSalesLedger = (partner = '', date = '') => {
+    if (!requireMenuAccess('매출원장', '매출원장')) return;
     setSalesLedgerInitialPartner(typeof partner === 'string' ? partner : (partner?.name || ''));
     setSalesLedgerInitialDate(typeof date === 'string' ? date : '');
     setIsSalesLedgerOpen(true);
@@ -609,6 +628,7 @@ function App({ authSession }) {
   });
   const [isQuotationManagementOpen, setIsQuotationManagementOpen] = useState(false);
   const openQuotationManagement = () => {
+    if (!requireMenuAccess('견적서', '견적서 관리')) return;
     setIsQuotationManagementOpen(true);
   };
   const [orderListSelectedStaff, setOrderListSelectedStaff] = useState(() => 'all');
@@ -616,6 +636,15 @@ function App({ authSession }) {
   const [orderListInitialTab, setOrderListInitialTab] = useState('list');
 
   const openOrderList = (staffName = null, date = null, initialStatus = 'waiting', tab = 'list') => {
+    if (tab === 'summary') {
+      if (!hasMobileMenuPermission(currentUserRef.current || currentUser, '모바일_상차')) {
+        showToast?.('[상차] 메뉴에 대한 접근 권한이 없습니다.', 'error');
+        return;
+      }
+    } else if (!hasMobileMenuPermission(currentUserRef.current || currentUser, '모바일_상차') && !hasMenuPermission(currentUserRef.current || currentUser, '수주목록')) {
+      showToast?.('[수주목록] 메뉴에 대한 접근 권한이 없습니다.', 'error');
+      return;
+    }
     setOrderListSelectedStaff(staffName || 'all');
     setOrderListInitialTab(tab || 'list');
     if (initialStatus) {
@@ -634,6 +663,7 @@ function App({ authSession }) {
   const [cashReportTab, setCashReportTab] = useState('결산');
 
   const openCashReport = (tab = '결산') => {
+    if (!requireMenuAccess('입출금보고서', '입출금 보고서')) return;
     setCashReportTab(tab);
     setIsCashReportOpen(true);
   };
@@ -648,6 +678,7 @@ function App({ authSession }) {
   const [inventoryReportTab, setInventoryReportTab] = useState('daily');
 
   const openInventoryReport = (tab = 'daily') => {
+    if (!requireMenuAccess('재고보고서', '재고보고서')) return;
     const norm = tab === '일자별' || tab === 'daily' || tab === '일자별 재고현황(창고별이동현황)' ? 'daily' :
                  tab === '최종' || tab === 'final' || tab === '최종 재고 현황(창고별 최종재고현황)' ? 'final' :
                  tab === '매입처별' || tab === 'partner' ? 'partner' : 'daily';
@@ -4858,6 +4889,7 @@ function App({ authSession }) {
 
   const handleOpenScheduleDetail = async (schedule) => {
     if (!schedule) return;
+    if (!requireMenuAccess('일정', '업무 일정')) return;
     
     setSelectedScheduleForDetail(schedule);
     setIsScheduleDetailOpen(true);
@@ -5268,15 +5300,15 @@ function App({ authSession }) {
             currentUser={currentUser} 
             scheduleTypes={scheduleTypes}
             hiddenScheduleTypes={hiddenScheduleTypes}
-            onAdd={() => setIsScheduleRegistrationOpen(true)}
-            onAddOrder={() => { setEditingOrder(null); setOrderingPartner(null); setIsSalesOrderOpen(true); }}
+            onAdd={() => { if (requireMenuAccess('일정', '일정 추가')) setIsScheduleRegistrationOpen(true); }}
+            onAddOrder={() => { if (requireMenuAccess('수주', '수주 등록')) { setEditingOrder(null); setOrderingPartner(null); setIsSalesOrderOpen(true); } }}
             isDashboardLocked={isDashboardLocked}
             onOpenScheduleDetail={handleOpenScheduleDetail}
             onCopy={(s) => {
               setCopiedSchedule(s);
               alert('일정이 복사되었습니다. 달력에서 날짜 선택 후 Ctrl+V를 누르면 붙여넣기 됩니다.');
             }}
-            onEdit={(s) => { setEditingSchedule(s); setIsScheduleRegistrationOpen(true); }}
+            onEdit={(s) => { if (requireMenuAccess('일정', '일정 수정')) { setEditingSchedule(s); setIsScheduleRegistrationOpen(true); } }}
             onDelete={async (id) => {
               console.log("onDelete triggered. Target ID:", id, "Type:", typeof id);
               const nextSchedules = schedules.filter(s => String(s.id) !== String(id));
@@ -5336,38 +5368,53 @@ function App({ authSession }) {
           }</h3>
           
           {/* 자세히 보기 버튼 이동 */}
-          {['Inventory', 'Sales', 'Purchase', 'Partners', 'Warehouses', 'OrderReport', 'CashReport', 'Favorites'].includes(widgetId) && (
-            <button 
-              className="widget-header-more-btn" 
-              onClick={(e) => {
-                e.stopPropagation();
-                if (widgetId === 'Inventory') setIsDailyInventoryReportOpen(true);
-                if (widgetId === 'Sales') setIsSalesReportOpen(true);
-                if (widgetId === 'Purchase') setIsPurchaseLedgerOpen(true);
-                if (widgetId === 'Partners') setIsPartnerManagerOpen(true);
-                if (widgetId === 'Warehouses') setIsRecentActivityModalOpen(true);
-                if (widgetId === 'OrderReport') setIsOrderReportOpen(true);
-                if (widgetId === 'CashReport') openCashReport('결산');
-                if (widgetId === 'Favorites') setIsFavoriteSettingsOpen(true);
-              }}
-              style={{
-                fontSize: '0.7rem',
-                fontWeight: 800,
-                color: '#3b82f6',
-                background: '#eff6ff',
-                border: 'none',
-                padding: '4px 8px',
-                borderRadius: '6px',
-                cursor: 'pointer',
-                transition: 'all 0.15s',
-                whiteSpace: 'nowrap'
-              }}
-              onMouseEnter={e => e.currentTarget.style.background = '#dbeafe'}
-              onMouseLeave={e => e.currentTarget.style.background = '#eff6ff'}
-            >
-              자세히 보기
-            </button>
-          )}
+          {(() => {
+            const widgetMorePermMap = {
+              Inventory: '재고보고서',
+              Sales: '종합매출보고서',
+              Purchase: '매입원장',
+              Partners: '거래처등록/관리',
+              Warehouses: '최근 처리 현황 보고서',
+              OrderReport: '수주보고서',
+              CashReport: '입출금보고서',
+              Favorites: null
+            };
+            if (!Object.prototype.hasOwnProperty.call(widgetMorePermMap, widgetId)) return null;
+            const reqPerm = widgetMorePermMap[widgetId];
+            if (reqPerm && !hasMenuPermission(currentUser, reqPerm)) return null;
+            return (
+              <button 
+                className="widget-header-more-btn" 
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (widgetId === 'Inventory') openInventoryReport('일자별');
+                  if (widgetId === 'Sales') { if (requireMenuAccess('종합매출보고서', '종합매출보고서')) setIsSalesReportOpen(true); }
+                  if (widgetId === 'Purchase') openPurchaseLedger();
+                  if (widgetId === 'Partners') { if (requireMenuAccess('거래처등록/관리', '거래처 관리')) setIsPartnerManagerOpen(true); }
+                  if (widgetId === 'Warehouses') { if (requireMenuAccess('최근 처리 현황 보고서', '최근 처리 현황')) setIsRecentActivityModalOpen(true); }
+                  if (widgetId === 'OrderReport') { if (requireMenuAccess('수주보고서', '수주보고서')) setIsOrderReportOpen(true); }
+                  if (widgetId === 'CashReport') openCashReport('결산');
+                  if (widgetId === 'Favorites') setIsFavoriteSettingsOpen(true);
+                }}
+                style={{
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  color: '#3b82f6',
+                  background: '#eff6ff',
+                  border: 'none',
+                  padding: '4px 8px',
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s',
+                  whiteSpace: 'nowrap'
+                }}
+                onMouseEnter={e => e.currentTarget.style.background = '#dbeafe'}
+                onMouseLeave={e => e.currentTarget.style.background = '#eff6ff'}
+              >
+                자세히 보기
+              </button>
+            );
+          })()}
 
           {widgetId === 'Favorites' && (
             <button 
@@ -5393,15 +5440,19 @@ function App({ authSession }) {
               }}>
                 {Array.from({ length: MAX_FAVORITE_MENUS }).map((_, idx) => {
                   const menuId = (favoriteMenus || [])[idx];
-                  const menu = [
+                  const menu = (menuId && canAccessMenuId(currentUser, menuId)) ? [
                     { id: 'staff', name: '직원 관리', icon: <Users size={20} />, action: () => setIsStaffManagerOpen(true) },
                     { id: 'warehouse', name: '창고 관리', icon: <Home size={20} />, action: () => setIsWarehouseManagerOpen(true) },
                     { id: 'partner', name: '거래처 관리', icon: <UserPlus size={20} />, action: () => setIsPartnerManagerOpen(true) },
                     { id: 'product', name: '품목 관리', icon: <Package size={20} />, action: () => setIsProductManagerOpen(true) },
+                    { id: 'loading_request', name: '상차 요청서', icon: <Send size={20} />, action: openLoadingRequest },
+                    { id: 'unloading_request', name: '하차 요청서', icon: <Package size={20} />, action: openUnloadingRequest },
+                    { id: 'return_request', name: '반품 요청서', icon: <RotateCcw size={20} />, action: openReturnRequest },
+                    { id: 'return_invoice', name: '반품 전표', icon: <Shield size={20} />, action: openReturnInvoice },
                     { id: 'account', name: '계좌 관리', icon: <CreditCard size={20} />, action: () => setIsAccountManagerOpen(true) },
                     { id: 'schedule', name: '일정 추가', icon: <CalendarIcon size={20} />, action: () => setIsScheduleRegistrationOpen(true) },
                     { id: 'purchase_invoice', name: '매입 전표', icon: <FileInput size={20} />, action: () => openPurchaseInvoice() },
-                    { id: 'purchase_ledger', name: '매입 관리', icon: <FileText size={20} />, action: () => setIsPurchaseLedgerOpen(true) },
+                    { id: 'purchase_ledger', name: '매입 관리', icon: <FileText size={20} />, action: () => openPurchaseLedger() },
                     { id: 'purchase_order', name: '발주 등록', icon: <Send size={20} />, action: () => setIsPurchaseOrderOpen(true) },
                     { id: 'sales_invoice', name: '매출 전표', icon: <FileOutput size={20} />, action: () => openSalesInvoice() },
                     { id: 'sales_invoice_list', name: '매출전표내역', icon: <List size={20} />, action: () => openSalesInvoiceList() },
@@ -5419,7 +5470,7 @@ function App({ authSession }) {
                     { id: 'expense', name: '경비 등록', icon: <DollarSign size={20} />, action: () => setIsExpenseRegistrationOpen(true) },
                     { id: 'data_manager', name: '데이터 관리', icon: <Database size={20} />, action: () => setIsDataManagerOpen(true) },
                     { id: 'settings', name: '환경 설정', icon: <SettingsIcon size={20} />, action: () => setIsSettingsOpen(true) },
-                  ].find(m => m.id === menuId);
+                  ].find(m => m.id === menuId) : null;
 
                   if (!menu) return (
                     <div key={idx} className="favorite-item empty" style={{ 
@@ -5585,7 +5636,7 @@ function App({ authSession }) {
                 <div style={{ display: 'flex', justifyContent: 'space-around', alignItems: 'flex-end', height: '110px', padding: '10px 0 4px', borderBottom: '1px solid #f1f5f9', position: 'relative' }}>
                   
                   {/* Bar 1: 수주 금액 */}
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', cursor: 'pointer' }} title={`전체 수주금액: ${totalOrderAmount.toLocaleString()}원`} onClick={() => openOrderList(salesTargetStaff, null, 'waiting', 'list')}>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', cursor: hasMenuPermission(currentUser, '수주') ? 'pointer' : 'default' }} title={`전체 수주금액: ${totalOrderAmount.toLocaleString()}원`} onClick={() => { if (hasMenuPermission(currentUser, '수주')) openOrderList(salesTargetStaff, null, 'waiting', 'list'); }}>
                     <div style={{ width: '24px', height: '80px', backgroundColor: '#f1f5f9', borderRadius: '12px', display: 'flex', alignItems: 'flex-end', overflow: 'hidden' }}>
                       <div style={{ width: '100%', height: `${amountPercent}%`, background: 'linear-gradient(to top, #3b82f6, #6366f1)', borderRadius: '12px', transition: 'height 0.5s ease-out' }} />
                     </div>
@@ -5593,7 +5644,7 @@ function App({ authSession }) {
                   </div>
 
                   {/* Bar 2: 주문 건수 */}
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', cursor: 'pointer' }} title={`수주 주문건수: ${totalOrderCount}건`} onClick={() => openOrderList(salesTargetStaff, null, 'waiting', 'list')}>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', cursor: hasMenuPermission(currentUser, '수주') ? 'pointer' : 'default' }} title={`수주 주문건수: ${totalOrderCount}건`} onClick={() => { if (hasMenuPermission(currentUser, '수주')) openOrderList(salesTargetStaff, null, 'waiting', 'list'); }}>
                     <div style={{ width: '24px', height: '80px', backgroundColor: '#f1f5f9', borderRadius: '12px', display: 'flex', alignItems: 'flex-end', overflow: 'hidden' }}>
                       <div style={{ width: '100%', height: `${countPercent}%`, background: 'linear-gradient(to top, #10b981, #059669)', borderRadius: '12px', transition: 'height 0.5s ease-out' }} />
                     </div>
@@ -5601,7 +5652,7 @@ function App({ authSession }) {
                   </div>
 
                   {/* Bar 3: 완료 건수 */}
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', cursor: 'pointer' }} title={`전표 발행완료: ${completedOrderCount}건`} onClick={() => openOrderList(salesTargetStaff, null, 'completed', 'list')}>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', cursor: hasMenuPermission(currentUser, '수주') ? 'pointer' : 'default' }} title={`전표 발행완료: ${completedOrderCount}건`} onClick={() => { if (hasMenuPermission(currentUser, '수주')) openOrderList(salesTargetStaff, null, 'completed', 'list'); }}>
                     <div style={{ width: '24px', height: '80px', backgroundColor: '#f1f5f9', borderRadius: '12px', display: 'flex', alignItems: 'flex-end', overflow: 'hidden' }}>
                       <div style={{ width: '100%', height: `${completePercent}%`, background: 'linear-gradient(to top, #f59e0b, #d97706)', borderRadius: '12px', transition: 'height 0.5s ease-out' }} />
                     </div>
@@ -5618,13 +5669,15 @@ function App({ authSession }) {
                 </div>
 
                 {/* 하단 액션 버튼 */}
-                <button 
-                  className="btn-primary" 
-                  style={{ width: '100%', justifyContent: 'center', gap: '8px', padding: '8px', fontSize: '0.8rem' }} 
-                  onClick={() => { setEditingOrder(null); setOrderingPartner(null); setIsSalesOrderOpen(true); }}
-                >
-                  <ShoppingCart size={14} /> 수주 등록
-                </button>
+                {hasMenuPermission(currentUser, '수주') && (
+                  <button 
+                    className="btn-primary" 
+                    style={{ width: '100%', justifyContent: 'center', gap: '8px', padding: '8px', fontSize: '0.8rem' }} 
+                    onClick={() => { setEditingOrder(null); setOrderingPartner(null); setIsSalesOrderOpen(true); }}
+                  >
+                    <ShoppingCart size={14} /> 수주 등록
+                  </button>
+                )}
               </div>
             );
           })()}
@@ -6774,7 +6827,7 @@ function App({ authSession }) {
         <MobileHomeFavorites
           menus={[...new Set(favoriteMenus || [])]
             .map(id => ALL_FAVORITE_MENUS.find(menu => menu.id === id))
-            .filter(menu => menu && hasMenuPermission(currentUser, MENU_ID_TO_PERM[menu.id] || menu.name))}
+            .filter(menu => menu && canAccessMenuId(currentUser, menu.id))}
           notice={SYSTEM_NOTICES[currentNoticeIdx]}
           noticeFade={noticeFade}
           onOpenNotice={setSelectedSystemNotice}
@@ -6782,6 +6835,10 @@ function App({ authSession }) {
           onOpenMenu={() => window.dispatchEvent(new CustomEvent('linkerx_open_mobile_menu'))}
           renderMenuIcon={getFavMenuIcon}
           onMenuAction={(menuId) => {
+            if (!canAccessMenuId(currentUser, menuId)) {
+              showToast?.('해당 메뉴에 대한 접근 권한이 없습니다.', 'error');
+              return;
+            }
             const actions = {
               staff:                      () => setIsStaffManagerOpen(true),
               warehouse:                  () => setIsWarehouseManagerOpen(true),
@@ -6789,6 +6846,10 @@ function App({ authSession }) {
               product:                    () => setIsProductManagerOpen(true),
               physical_inventory:         () => setIsPhysicalInventoryOpen(true),
               warehouse_initial_stock:    () => setIsWarehouseInitialStockOpen(true),
+              loading_request:            () => openLoadingRequest(),
+              unloading_request:          () => openUnloadingRequest(),
+              return_request:             () => openReturnRequest(),
+              return_invoice:             () => openReturnInvoice(),
               inventory_transfer:         () => openInventoryTransfer(),
               loading_check:              () => openLoadingCheck(),
               inventory_movement_manager: () => setIsInventoryMovementManagerOpen(true),
@@ -6853,7 +6914,7 @@ function App({ authSession }) {
             currentUser={currentUser} 
             scheduleTypes={scheduleTypes}
             hiddenScheduleTypes={hiddenScheduleTypes}
-            onAdd={() => setIsScheduleRegistrationOpen(true)}
+            onAdd={() => { if (requireMenuAccess('일정', '일정 추가')) setIsScheduleRegistrationOpen(true); }}
             isDashboardLocked={true}
             onOpenScheduleDetail={handleOpenScheduleDetail}
             onOpenCalendar={() => setIsCalendarModalOpen(true)}
@@ -6861,7 +6922,7 @@ function App({ authSession }) {
               setCopiedSchedule(s);
               alert('일정이 복사되었습니다.');
             }}
-            onEdit={(s) => { setEditingSchedule(s); setIsScheduleRegistrationOpen(true); }}
+            onEdit={(s) => { if (requireMenuAccess('일정', '일정 수정')) { setEditingSchedule(s); setIsScheduleRegistrationOpen(true); } }}
             onDelete={async (id) => {
               const nextSchedules = withoutSecrets(filterBundleListForCompany(currentUser?.companyId, 'schedules', schedules.filter(s => String(s.id) !== String(id))));
               try {
@@ -6983,9 +7044,16 @@ function App({ authSession }) {
             gap: '12px', padding: '12px', maxHeight: '78vh', overflowY: 'auto'
           }}>
             {(() => {
-              const activeWidgets = (dashboardConfig?.widgets || ['Schedule', 'Inventory', 'Sales', 'Purchase', 'Partners', 'Warehouses']).filter(id => id !== 'Calendar' && id !== 'Favorites');
+              const activeWidgets = (dashboardConfig?.widgets || ['Schedule', 'Inventory', 'Sales', 'Purchase', 'Partners', 'Warehouses']).filter(id => id !== 'Calendar' && id !== 'Favorites' && canAccessDashboardWidget(currentUser, id));
               const maxWidgets = 6;
               const displayWidgets = activeWidgets.slice(0, maxWidgets);
+              if (displayWidgets.length === 0) {
+                return (
+                  <div style={{ padding: '32px 16px', textAlign: 'center', color: '#64748b', fontSize: '0.88rem' }}>
+                    접근 권한이 허용된 현황 위젯이 없습니다.
+                  </div>
+                );
+              }
               return displayWidgets.map((widgetId, idx) => (
                 <div key={widgetId} style={{ display: 'flex', flexDirection: 'column', gap: '4px', flexShrink: 0 }}>
                   {!isDashboardLocked && (
@@ -7037,8 +7105,8 @@ function App({ authSession }) {
               selectedDate={selectedDate} 
               onDateSelect={setSelectedDate} 
               onLogout={handleLogout} 
-              onAddSchedule={() => setIsScheduleRegistrationOpen(true)} 
-              onAddOrder={() => { setEditingOrder(null); setOrderingPartner(null); setIsSalesOrderOpen(true); }}
+              onAddSchedule={() => { if (requireMenuAccess('일정', '일정 추가')) setIsScheduleRegistrationOpen(true); }} 
+              onAddOrder={() => { if (requireMenuAccess('수주', '수주 등록')) { setEditingOrder(null); setOrderingPartner(null); setIsSalesOrderOpen(true); } }}
               onOpenDashboardSettings={() => setIsDashboardSettingsOpen(true)}
               isDashboardLocked={isDashboardLocked}
               onToggleDashboardLock={handleToggleDashboardLock}
@@ -9013,6 +9081,7 @@ function App({ authSession }) {
       {isDashboardSettingsOpen && (
         <DashboardSettingsModal 
           config={dashboardConfig}
+          currentUser={currentUser}
           onClose={() => setIsDashboardSettingsOpen(false)}
           onSave={(newWidgets) => {
             setDashboardConfig({ ...dashboardConfig, widgets: newWidgets });
@@ -9025,9 +9094,10 @@ function App({ authSession }) {
       {isFavoriteSettingsOpen && (
         <FavoriteSettingsModal 
           currentMenus={favoriteMenus}
+          currentUser={currentUser}
           onClose={() => setIsFavoriteSettingsOpen(false)}
           onSave={(newMenus) => {
-            const trimmedMenus = (newMenus || []).slice(0, MAX_FAVORITE_MENUS);
+            const trimmedMenus = (newMenus || []).slice(0, MAX_FAVORITE_MENUS).map(id => (id && canAccessMenuId(currentUser, id)) ? id : null);
             setFavoriteMenus(trimmedMenus);
             // 로컬스토리지 저장
             const key = currentUser?.userId ? `favoriteMenus_${currentUser.userId}` : 'favoriteMenus';
@@ -9319,9 +9389,10 @@ function App({ authSession }) {
 
 // ─────────────────────────────────────────────────────────
 // Sub-component for Favorite Settings Modal (최대 4개)
-function FavoriteSettingsModal({ currentMenus, onClose, onSave }) {
+function FavoriteSettingsModal({ currentMenus, currentUser, onClose, onSave }) {
+  const permittedMenus = ALL_FAVORITE_MENUS.filter(o => canAccessMenuId(currentUser, o.id));
   const [tempMenus, setTempMenus] = useState(() => {
-    const base = (currentMenus || []).slice(0, MAX_FAVORITE_MENUS);
+    const base = (currentMenus || []).slice(0, MAX_FAVORITE_MENUS).map(id => (id && canAccessMenuId(currentUser, id)) ? id : null);
     return [...base, ...Array(MAX_FAVORITE_MENUS - base.length).fill(null)];
   });
 
@@ -9380,13 +9451,17 @@ function FavoriteSettingsModal({ currentMenus, onClose, onSave }) {
                 }}
               >
                 <option value="">없음</option>
-                {FAV_CATEGORIES.map(cat => (
-                  <optgroup key={cat} label={cat}>
-                    {ALL_FAVORITE_MENUS.filter(o => o.category === cat).map(opt => (
-                      <option key={opt.id} value={opt.id}>{opt.name}</option>
-                    ))}
-                  </optgroup>
-                ))}
+                {FAV_CATEGORIES.map(cat => {
+                  const catMenus = permittedMenus.filter(o => o.category === cat);
+                  if (catMenus.length === 0) return null;
+                  return (
+                    <optgroup key={cat} label={cat}>
+                      {catMenus.map(opt => (
+                        <option key={opt.id} value={opt.id}>{opt.name}</option>
+                      ))}
+                    </optgroup>
+                  );
+                })}
               </select>
             </div>
           ))}
@@ -9394,7 +9469,7 @@ function FavoriteSettingsModal({ currentMenus, onClose, onSave }) {
 
         <div className="modal-footer" style={{ marginTop: '24px', display: 'flex', gap: '12px' }}>
           <button className="btn-outline" style={{ flex: 1, justifyContent: 'center' }} onClick={onClose}>취소</button>
-          <button className="btn-primary" style={{ flex: 2, justifyContent: 'center' }} onClick={() => onSave(tempMenus)}>설정 저장하기</button>
+          <button className="btn-primary" style={{ flex: 2, justifyContent: 'center' }} onClick={() => onSave(tempMenus.map(id => (id && canAccessMenuId(currentUser, id)) ? id : null))}>설정 저장하기</button>
         </div>
       </div>
     </WindowModal>
@@ -9402,7 +9477,7 @@ function FavoriteSettingsModal({ currentMenus, onClose, onSave }) {
 }
 
 // Sub-component for Dashboard Settings Modal to manage local state
-function DashboardSettingsModal({ config, onClose, onSave }) {
+function DashboardSettingsModal({ config, currentUser, onClose, onSave }) {
   const [tempWidgets, setTempWidgets] = useState(config.widgets.filter(id => id !== 'Calendar' && id !== 'Favorites'));
 
   const toggleWidget = (id) => {
@@ -9443,7 +9518,7 @@ function DashboardSettingsModal({ config, onClose, onSave }) {
               { id: 'InventoryAdjustment', name: '재고조정', icon: <AlertTriangle size={18} /> },
               { id: 'TaxReport', name: '세금신고 지원', icon: <FileText size={18} /> },
               { id: 'Settings', name: '환경설정', icon: <SettingsIcon size={18} /> }
-            ].map(opt => (
+            ].filter(opt => canAccessDashboardWidget(currentUser, opt.id)).map(opt => (
               <label key={opt.id} className={`widget-option-label ${tempWidgets.includes(opt.id) ? 'active' : ''}`} style={{ 
                 display: 'flex', 
                 alignItems: 'center', 

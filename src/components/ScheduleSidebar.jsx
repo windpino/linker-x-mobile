@@ -4,6 +4,7 @@ import { playMenuClickSound } from '../utils/audio';
 import { format, isSameDay, startOfDay, isWithinInterval, addDays } from 'date-fns';
 import { ko } from 'date-fns/locale';
 import { canUserViewSchedule, getScheduleScopeMeta } from '../utils/scheduleVisibility';
+import { hasMenuPermission } from '../utils/menuPermissions';
 
 const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedules, currentUser, onAdd, onAddOrder, onCopy, onEdit, onDelete, isDashboardLocked, onOpenScheduleDetail, onOpenCalendar, scheduleTypes = [], hiddenScheduleTypes = [] }) => {
   const getBadgeStyles = (type) => {
@@ -177,20 +178,22 @@ const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedu
           )}
         </div>
 
-        <div className="mobile-schedule-actions" style={{ display: 'flex', alignItems: 'center', marginLeft: 'auto', flexShrink: 0 }}>
-          <button className="mobile-schedule-add"
-            type="button"
-            onClick={(e) => { e.stopPropagation(); playMenuClickSound(); onAdd(); }} 
-            style={{ 
-              padding: '6px 11px', fontSize: '0.78rem', fontWeight: 800, 
-              display: 'inline-flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap',
-              backgroundColor: '#0ea5e9', color: '#ffffff', borderRadius: '10px', border: 'none', cursor: 'pointer',
-              boxShadow: '0 3px 8px rgba(14, 165, 233, 0.3)', flexShrink: 0
-            }}
-          >
-            <Plus size={13} strokeWidth={2.5} /> 일정 추가
-          </button>
-        </div>
+        {hasMenuPermission(currentUser, '일정') && (
+          <div className="mobile-schedule-actions" style={{ display: 'flex', alignItems: 'center', marginLeft: 'auto', flexShrink: 0 }}>
+            <button className="mobile-schedule-add"
+              type="button"
+              onClick={(e) => { e.stopPropagation(); playMenuClickSound(); onAdd(); }} 
+              style={{ 
+                padding: '6px 11px', fontSize: '0.78rem', fontWeight: 800, 
+                display: 'inline-flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap',
+                backgroundColor: '#0ea5e9', color: '#ffffff', borderRadius: '10px', border: 'none', cursor: 'pointer',
+                boxShadow: '0 3px 8px rgba(14, 165, 233, 0.3)', flexShrink: 0
+              }}
+            >
+              <Plus size={13} strokeWidth={2.5} /> 일정 추가
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="sidebar-content" style={{ padding: '0', flex: 1, minHeight: 0, overflowY: 'auto' }}>

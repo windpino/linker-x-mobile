@@ -6,6 +6,7 @@ import { playMenuClickSound } from '../utils/audio';
 import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, isSameMonth, isSameDay, addDays, addMonths, subMonths } from 'date-fns';
 import { ko } from 'date-fns/locale';
 import { canUserViewSchedule, getScheduleScopeMeta } from '../utils/scheduleVisibility';
+import { hasMenuPermission, hasMobileMenuPermission } from '../utils/menuPermissions';
 
 const Calendar = ({ 
   height,
@@ -29,6 +30,8 @@ const Calendar = ({
   onOpenTypeManagement 
 }) => {
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin' || currentUser?.userId === 'admin';
+  const canAccessOrder = hasMobileMenuPermission(currentUser, '모바일_수주') || hasMenuPermission(currentUser, '수주');
+  const canAccessSchedule = hasMenuPermission(currentUser, '일정');
   const [showTypeFilter, setShowTypeFilter] = useState(false);
   const typeFilterRef = useRef(null);
 
@@ -107,6 +110,7 @@ const Calendar = ({
   }
 
   const handleAddSchedule = () => {
+    if (!canAccessSchedule) return;
     if (onAddSchedule) {
       playMenuClickSound();
       onAddSchedule();
@@ -116,6 +120,7 @@ const Calendar = ({
   };
 
   const handleAddOrder = () => {
+    if (!canAccessOrder) return;
     if (onAddOrder) {
       playMenuClickSound();
       onAddOrder();
@@ -164,7 +169,8 @@ const Calendar = ({
           </div>
 
           {/* 일정 유형 필터 드롭다운 영역 */}
-          <div ref={typeFilterRef} className="schedule-type-filters" style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+          {canAccessSchedule && (
+            <div ref={typeFilterRef} className="schedule-type-filters" style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
             <button 
               onClick={(e) => {
                 e.stopPropagation();
@@ -264,7 +270,8 @@ const Calendar = ({
                 </button>
               </div>
             )}
-          </div>
+            </div>
+          )}
         </div>
 
         {/* 행 2: 액션 버튼 그룹 (오늘, 수주, 일정) */}
@@ -275,18 +282,22 @@ const Calendar = ({
           >
             오늘
           </button>
-          <button 
-            style={{ flex: 1, padding: '3px 5px', fontSize: '0.72rem', fontWeight: 800, color: 'white', backgroundColor: '#2563eb', border: 'none', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '2px', whiteSpace: 'nowrap' }} 
-            onClick={handleAddOrder}
-          >
-            <Plus size={11} /> 수주
-          </button>
-          <button 
-            style={{ flex: 1, padding: '3px 5px', fontSize: '0.72rem', fontWeight: 800, color: '#0284c7', backgroundColor: '#e0f2fe', border: '1px solid #bae6fd', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '2px', whiteSpace: 'nowrap' }} 
-            onClick={handleAddSchedule}
-          >
-            <Plus size={11} /> 일정
-          </button>
+          {canAccessOrder && (
+            <button 
+              style={{ flex: 1, padding: '3px 5px', fontSize: '0.72rem', fontWeight: 800, color: 'white', backgroundColor: '#2563eb', border: 'none', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '2px', whiteSpace: 'nowrap' }} 
+              onClick={handleAddOrder}
+            >
+              <Plus size={11} /> 수주
+            </button>
+          )}
+          {canAccessSchedule && (
+            <button 
+              style={{ flex: 1, padding: '3px 5px', fontSize: '0.72rem', fontWeight: 800, color: '#0284c7', backgroundColor: '#e0f2fe', border: '1px solid #bae6fd', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '2px', whiteSpace: 'nowrap' }} 
+              onClick={handleAddSchedule}
+            >
+              <Plus size={11} /> 일정
+            </button>
+          )}
           {onToggleDashboardLock && (
             <button
               type="button"

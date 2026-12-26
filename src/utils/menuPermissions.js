@@ -167,6 +167,10 @@ export const MENU_ID_TO_PERM = {
   product: '모바일_상품등록',
   physical_inventory: '실재고 입력',
   warehouse_initial_stock: '창고별 기초재고 일괄설정',
+  loading_request: '상차요청서',
+  unloading_request: '하차요청서',
+  return_request: '반품요청서',
+  return_invoice: '반품전표',
   inventory_transfer: '모바일_재고이동',
   inventory_movement_manager: '모바일_재고이동',
   loading_check: '모바일_상차',
@@ -194,6 +198,7 @@ export const MENU_ID_TO_PERM = {
   cash_book: '금전출납부',
   expense: '경비출금',
   sales_report: '종합매출보고서',
+  interactive_analytics: '종합매출보고서',
   order_report: '수주보고서',
   edit_delete: '전표수정/삭제 보고서',
   staff_perf: '직원 실적 보고서',
@@ -221,33 +226,45 @@ export const hasMenuPermission = (currentUser, permName) => {
   if (currentUser.authRole === 'platform_admin' || currentUser.role === 'super_admin' || currentUser.isPlatformAdmin === true) {
     return Boolean(currentUser.isPlatformSupportMode);
   }
-  if (currentUser.authRole === 'tenant_staff') {
-    const p = currentUser.permissions || {};
-    if (p[permName] !== undefined) return Boolean(p[permName]);
-    // Fall through to canonical mobile/desktop mapping checks below
-  } else if (
-    currentUser.authRole === 'tenant_admin' ||
-    currentUser.role === 'tenant_admin' ||
-    currentUser.isTenantAdmin === true ||
-    currentUser.isRepresentative === true ||
-    currentUser.isAdmin === true ||
-    currentUser.role === 'admin' ||
-    currentUser.role === 'company' ||
-    currentUser.role === 'owner' ||
-    currentUser.role === 'representative' ||
-    currentUser.role === 'ceo' ||
-    currentUser.isCompanyAdmin === true ||
-    currentUser.isMasterAdmin === true ||
-    currentUser.userId === 'admin' ||
-    currentUser.userId === 'sadmin' ||
-    currentUser.userId === 'madmin' ||
-    (currentUser.companyId && currentUser.userId && String(currentUser.userId).trim().toLowerCase() === String(currentUser.companyId).trim().toLowerCase()) ||
-    currentUser.permissions?.ALL === true
+  const isAdmin =
+    currentUser.authRole !== 'tenant_staff' && (
+      currentUser.authRole === 'tenant_admin' ||
+      currentUser.role === 'tenant_admin' ||
+      currentUser.isTenantAdmin === true ||
+      currentUser.isRepresentative === true ||
+      currentUser.isAdmin === true ||
+      currentUser.role === 'admin' ||
+      currentUser.role === 'company' ||
+      currentUser.role === 'owner' ||
+      currentUser.role === 'representative' ||
+      currentUser.role === 'ceo' ||
+      currentUser.isCompanyAdmin === true ||
+      currentUser.isMasterAdmin === true ||
+      currentUser.userId === 'admin' ||
+      currentUser.userId === 'sadmin' ||
+      currentUser.userId === 'madmin' ||
+      (currentUser.companyId && currentUser.userId && String(currentUser.userId).trim().toLowerCase() === String(currentUser.companyId).trim().toLowerCase()) ||
+      currentUser.permissions?.ALL === true
+    );
+
+  if (isAdmin) return true;
+
+  // Normal staff: admin-only menus are always blocked; request menus always allowed.
+  if (
+    permName === '직원관리' ||
+    permName === '직원등록' ||
+    permName === '재고이동' ||
+    permName === '모바일_재고이동' ||
+    permName === '반품전표'
   ) {
+    return false;
+  }
+  if (permName === '상차요청서' || permName === '하차요청서' || permName === '반품요청서') {
     return true;
   }
 
   const p = currentUser.permissions || {};
+  if (p.ALL === true) return true;
 
   // 직관적 일치 검사
   if (p[permName] !== undefined) return Boolean(p[permName]);
@@ -258,7 +275,7 @@ export const hasMenuPermission = (currentUser, permName) => {
       return Boolean(p['모바일_수주'] ?? (p['수주 등록'] || p['수주목록'] || p['수주']));
     case '모바일_상차':
     case '상차':
-      return Boolean(p['모바일_상차'] ?? (p['상차'] ?? (p['수주목록'] || p['수주'] || p['재고이동'])));
+      return Boolean(p['모바일_상차'] ?? (p['상차'] ?? (p['수주목록'] || p['수주'])));
     case '모바일_재고이동':
       return Boolean(p['모바일_재고이동'] ?? p['재고이동']);
     case '모바일_매출전표발행':
@@ -356,7 +373,7 @@ export const hasMenuPermission = (currentUser, permName) => {
     case '정품등록':
       return Boolean(p['정품등록']);
     case '거래처몰':
-      return p['거래처몰'] !== undefined ? Boolean(p['거래처몰']) : true;
+      return Boolean(p['거래처몰']);
     default:
       if (permName.startsWith('데이터 전체 저장/불러오기')) {
         return Boolean(p['데이터 전체 저장/불러오기/삭제'] || p['데이터 전체 저장/불러오기']);
@@ -475,4 +492,70 @@ export const enrichMenuPermissions = (permissions = {}) => {
   }
 
   return p;
+};
+
+export const canAccessMenuId = (currentUser, menuId) => {
+  const perm = MENU_ID_TO_PERM[menuId];
+  if (!perm) return false;
+  return hasMenuPermission(currentUser, perm);
+};
+
+export const canAccessDashboardWidget = (currentUser, widgetId) => {
+  switch (widgetId) {
+    case 'Favorites':
+      return true;
+    case 'Schedule':
+    case 'ScheduleSidebar':
+      return hasMenuPermission(currentUser, '일정추가');
+    case 'OrderList':
+      return hasMobileMenuPermission(currentUser, '모바일_수주') || hasMenuPermission(currentUser, '수주');
+    case 'Inventory':
+      return (
+        hasMenuPermission(currentUser, '재고보고서') ||
+        hasMenuPermission(currentUser, '실재고 입력') ||
+        hasMenuPermission(currentUser, '재고 불일치 현황') ||
+        hasMenuPermission(currentUser, '재고조정 (손실처리)')
+      );
+    case 'Sales':
+      return (
+        hasMenuPermission(currentUser, '종합매출보고서') ||
+        hasMenuPermission(currentUser, '매출전표') ||
+        hasMenuPermission(currentUser, '매출원장') ||
+        hasMenuPermission(currentUser, '수주')
+      );
+    case 'Purchase':
+      return (
+        hasMenuPermission(currentUser, '매입원장') ||
+        hasMenuPermission(currentUser, '매입전표') ||
+        hasMenuPermission(currentUser, '발주')
+      );
+    case 'Partners':
+      return hasMenuPermission(currentUser, '거래처등록/관리');
+    case 'Warehouses':
+      return Boolean(
+        currentUser?.viewRecentActivity === true ||
+        currentUser?.permissions?.viewRecentActivity === true ||
+        hasMenuPermission(currentUser, '최근 처리 현황 보고서')
+      );
+    case 'OrderReport':
+      return hasMenuPermission(currentUser, '수주보고서');
+    case 'CashReport':
+      return hasMenuPermission(currentUser, '입출금보고서');
+    case 'CashBook':
+      return hasMenuPermission(currentUser, '금전출납부');
+    case 'Expense':
+      return hasMenuPermission(currentUser, '경비출금');
+    case 'Receivables':
+      return hasMenuPermission(currentUser, '미수금관리');
+    case 'InventoryAdjustment':
+      return hasMenuPermission(currentUser, '재고조정 (손실처리)');
+    case 'TaxReport':
+      return hasMenuPermission(currentUser, '세금신고 지원 보고서');
+    case 'Settings':
+      return hasMenuPermission(currentUser, '회사/시스템 환경설정');
+    case 'License':
+      return hasMenuPermission(currentUser, '정품등록');
+    default:
+      return false;
+  }
 };
