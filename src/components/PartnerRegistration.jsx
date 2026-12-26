@@ -392,7 +392,24 @@ const PartnerRegistration = ({ onClose, initialData, onSave, staffList = [], war
                   name="manager"
                   value={formData.manager}
                   onChange={handleChange}
-                  style={{ width: '100%', height: '38px', borderRadius: '8px', border: '1px solid #cbd5e1', padding: '0 8px', fontSize: '0.85rem', fontWeight: 700, background: '#ffffff', boxSizing: 'border-box' }}
+                  style={{
+                    appearance: 'none',
+                    WebkitAppearance: 'none',
+                    width: '100%',
+                    height: '38px',
+                    lineHeight: '36px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    padding: '0 26px 0 10px',
+                    fontSize: '0.85rem',
+                    fontWeight: 700,
+                    backgroundColor: '#ffffff',
+                    backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")`,
+                    backgroundRepeat: 'no-repeat',
+                    backgroundPosition: 'right 8px center',
+                    backgroundSize: '12px 12px',
+                    boxSizing: 'border-box'
+                  }}
                 >
                   <option value="-">담당 미지정</option>
                   {safeStaffList.map(s => (
