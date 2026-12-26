@@ -805,18 +805,47 @@ export async function handleDeleteCompanyPermanently(adminDb, account, decoded, 
   }
 
   const companyRef = adminDb.doc(`companies/${cid}`);
-  const deleted = { rootReferences: 0, memberships: 0 };
-  const deleteQueryInBatches = async (makeQuery, counter) => {
-    while (true) {
-      const snap = await makeQuery().limit(400).get();
-      if (snap.empty) return;
+  const deleted = { rootReferences: 0, memberships: 0, companyDocs: 0 };
+
+  const deleteRefsInBatches = async (refs, counter) => {
+    for (let i = 0; i < refs.length; i += 400) {
+      const chunk = refs.slice(i, i + 400);
+      if (chunk.length === 0) continue;
       const batch = adminDb.batch();
-      for (const row of snap.docs) batch.delete(row.ref);
+      for (const ref of chunk) batch.delete(ref);
       await batch.commit();
-      deleted[counter] += snap.size;
+      if (counter) deleted[counter] += chunk.length;
     }
   };
 
+  const deleteQueryInBatches = async (makeQuery, counter, { ignoreIndexError = false } = {}) => {
+    try {
+      while (true) {
+        const snap = await makeQuery().limit(400).get();
+        if (snap.empty) return;
+        const batch = adminDb.batch();
+        for (const row of snap.docs) batch.delete(row.ref);
+        await batch.commit();
+        if (counter) deleted[counter] += snap.size;
+      }
+    } catch (err) {
+      const code = String(err?.code ?? '');
+      const msg = String(err?.message || '');
+      const isMissingIndexOrPrecondition =
+        code === '9' ||
+        code === 'failed-precondition' ||
+        msg.includes('FAILED_PRECONDITION') ||
+        msg.includes('requires an index') ||
+        msg.includes('COLLECTION_GROUP');
+      if (ignoreIndexError && isMissingIndexOrPrecondition) {
+        console.warn('[deleteCompanyPermanently] skipping collectionGroup query (no index):', msg);
+        return;
+      }
+      throw err;
+    }
+  };
+
+  // 1. Delete root references concurrently (best-effort per optional collection so one missing collection never blocks deletion)
   const rootReferences = [
     ['cs_history', 'companyId'],
     ['agency_inquiries', 'approvedCompanyId'],
@@ -826,28 +855,103 @@ export async function handleDeleteCompanyPermanently(adminDb, account, decoded, 
     ['invitations', 'companyId'],
     ['authAudit', 'companyId']
   ];
-  for (const [collectionName, field] of rootReferences) {
-    await deleteQueryInBatches(
-      () => adminDb.collection(collectionName).where(field, '==', cid),
-      'rootReferences'
-    );
-  }
+  await Promise.all(
+    rootReferences.map(([collectionName, field]) =>
+      deleteQueryInBatches(
+        () => adminDb.collection(collectionName).where(field, '==', cid),
+        'rootReferences',
+        { ignoreIndexError: true }
+      ).catch((err) => {
+        console.warn(`[deleteCompanyPermanently] root reference cleanup skipped (${collectionName}):`, err?.message || err);
+      })
+    )
+  );
 
-  const legacyUserRef = adminDb.doc(`users/uid_${cid}`);
-  if ((await legacyUserRef.get()).exists) {
-    await legacyUserRef.delete();
-    deleted.rootReferences += 1;
+  // 2. Clean legacy user doc and legacy company settings collection
+  try {
+    const legacyUserRef = adminDb.doc(`users/uid_${cid}`);
+    if ((await legacyUserRef.get()).exists) {
+      await legacyUserRef.delete();
+      deleted.rootReferences += 1;
+    }
+  } catch (err) {
+    console.warn('[deleteCompanyPermanently] legacy user doc cleanup skipped:', err?.message || err);
   }
   await deleteQueryInBatches(
     () => adminDb.collection(`settings_${cid}`),
-    'rootReferences'
-  );
+    'rootReferences',
+    { ignoreIndexError: true }
+  ).catch((err) => {
+    console.warn(`[deleteCompanyPermanently] settings_${cid} cleanup skipped:`, err?.message || err);
+  });
+
+  // 3. Direct index-free membership deletion: authz/{uid}/companies/{cid}
+  try {
+    const authzCol = adminDb.collection('authz');
+    if (typeof authzCol.listDocuments === 'function') {
+      const authzUserRefs = await authzCol.listDocuments();
+      const existingMembershipRefs = [];
+      for (let i = 0; i < authzUserRefs.length; i += 100) {
+        const chunk = authzUserRefs.slice(i, i + 100);
+        const candidateRefs = chunk.map((uRef) => uRef.collection('companies').doc(cid));
+        if (candidateRefs.length === 0) continue;
+        if (typeof adminDb.getAll === 'function') {
+          const snaps = await adminDb.getAll(...candidateRefs);
+          for (const snap of snaps) {
+            if (snap && snap.exists) existingMembershipRefs.push(snap.ref);
+          }
+        } else {
+          const snaps = await Promise.all(candidateRefs.map((ref) => ref.get()));
+          for (const snap of snaps) {
+            if (snap && snap.exists) existingMembershipRefs.push(snap.ref);
+          }
+        }
+      }
+      await deleteRefsInBatches(existingMembershipRefs, 'memberships');
+    }
+  } catch (err) {
+    console.warn('[deleteCompanyPermanently] direct authz membership cleanup warning:', err?.message || err);
+  }
+
+  // Also attempt collectionGroup query as best-effort (never fail if the index is not deployed)
   await deleteQueryInBatches(
     () => adminDb.collectionGroup('companies').where('companyId', '==', cid),
-    'memberships'
+    'memberships',
+    { ignoreIndexError: true }
   );
 
-  await adminDb.recursiveDelete(companyRef);
+  // 4. Delete companies/{cid} and all nested subcollections
+  const deleteDocRecursivelyFallback = async (docRef) => {
+    if (typeof docRef.listCollections === 'function') {
+      const subCols = await docRef.listCollections();
+      for (const subCol of subCols) {
+        const subDocRefs = typeof subCol.listDocuments === 'function'
+          ? await subCol.listDocuments()
+          : (await subCol.get()).docs.map((d) => d.ref);
+        for (const subDocRef of subDocRefs) {
+          await deleteDocRecursivelyFallback(subDocRef);
+        }
+      }
+    }
+    const snap = await docRef.get();
+    if (snap && snap.exists) {
+      await docRef.delete();
+      deleted.companyDocs += 1;
+    }
+  };
+
+  if (typeof adminDb.recursiveDelete === 'function') {
+    await adminDb.recursiveDelete(companyRef);
+  } else {
+    await deleteDocRecursivelyFallback(companyRef);
+  }
+
+  // 5. Final safety check: ensure root company doc is truly gone
+  const remaining = await companyRef.get();
+  if (remaining && remaining.exists) {
+    await companyRef.delete();
+    deleted.companyDocs += 1;
+  }
 
   await adminDb.collection('deletionAudit').add({
     actor: account.uid,

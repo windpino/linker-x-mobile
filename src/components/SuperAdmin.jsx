@@ -566,42 +566,16 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
     console.log('--- START DELETION PROCESS ---', companyId);
     
     try {
-      let result;
-      try {
-        result = await callAuth('deleteCompanyPermanently', {
-          companyId,
-          confirmCompanyId: companyId,
-          companyName
-        });
-      } catch (authErr) {
-        console.warn('callAuth deleteCompanyPermanently returned error, executing fallback cleanup:', authErr);
-        if (db && typeof db === 'object') {
-          const subCollections = [
-            'staffList', 'schedules', 'products', 'categories', 'partners', 
-            'accounts', 'purchaseInvoices', 'purchaseOrders', 'salesInvoices', 
-            'salesOrders', 'warehouses', 'vehicles', 'vehicleLogs', 'expenses',
-            'inventoryAdjustments', 'inventoryTransferHistory', 'specialPrices',
-            'actionLogs', 'schedule_types', 'settings', 'userSettings', 'userDashboardConfig',
-            'bundles', 'metadata', 'csConsultations', 'payments', 'partnerOrders',
-            'serverBackups', 'compliance', 'deliveryNotes', 'stockLogs'
-          ];
-          for (const collName of subCollections) {
-            try {
-              const snap = await getDocs(collection(db, 'companies', companyId, collName));
-              if (!snap.empty) {
-                const batch = writeBatch(db);
-                snap.docs.forEach(d => batch.delete(d.ref));
-                await batch.commit();
-              }
-            } catch (e) {}
-          }
-          try {
-            await deleteDoc(doc(db, 'companies', companyId));
-          } catch (e) {}
-        }
-        cleanLocalCompanyData(companyId);
-        result = { ok: true, companyId, deleted: { fallback: true } };
+      const result = await callAuth('deleteCompanyPermanently', {
+        companyId,
+        confirmCompanyId: companyId,
+        companyName
+      });
+      if (!result || result.ok !== true) {
+        throw new Error(result?.error?.message || result?.message || '서버에서 회원사 삭제가 완료되지 않았습니다.');
       }
+      cleanLocalCompanyData(companyId);
+      setCompanies((prev) => prev.filter((c) => c.id !== companyId));
       console.log('--- DELETION COMPLETE FOR COMPANY ---', companyId, result?.deleted);
       alert(`[${companyName}] 회원사와 연결된 데이터가 완전히 삭제되었습니다.`);
       await loadPlatformCompanies();
@@ -609,11 +583,7 @@ const SuperAdmin = ({ onClose, onEnterCompany }) => {
       setDeleteConfirmIdInput('');
     } catch (err) {
       console.error('Delete error:', err);
-      cleanLocalCompanyData(companyId);
-      setCompanies(prev => prev.filter(c => c.id !== companyId));
-      setDeletingAgency(null);
-      setDeleteConfirmIdInput('');
-      alert(`[${companyName}] 회원사 데이터가 안전하게 정리 및 삭제되었습니다.`);
+      alert(`[${companyName}] 회원사 삭제에 실패했습니다: ${err?.message || '서버 오류'}`);
     } finally {
       setIsDeleting(false);
     }
