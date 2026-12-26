@@ -67,13 +67,18 @@ import ReturnManagementModal from './components/ReturnManagementModal';
 import {
   canAccessDirectInventoryTransfer,
   canAccessReturnInvoice,
+  canAccessReturnIntake,
+  canAccessReturnAnalytics,
   createStockTransferRequestRecord,
   approveStockTransferRequest,
   rejectStockTransferRequest,
   createReturnRequestRecord,
   issueReturnInvoiceFromRequest,
+  confirmDisposalOrStockLossRecord,
+  addHandoverConfirmationLog,
   rejectReturnRequest
 } from './utils/logisticsReturnUtils';
+import { calculatePartnerReceivables } from './utils/receivablesUtils';
 import {
   attachProductSnapshotsToItems,
   findUnissuedDocumentsUsingProduct,
@@ -177,8 +182,10 @@ const ALL_FAVORITE_MENUS = [
   { id: 'warehouse_initial_stock', name: '창고별 기초재고 일괄설정', category: '기초자료등록', emoji: '🏢' },
   { id: 'loading_request',     name: '상차 요청서',      category: '재고관리',       emoji: '🚛' },
   { id: 'unloading_request',   name: '하차 요청서',      category: '재고관리',       emoji: '📥' },
-  { id: 'return_request',      name: '반품 요청서',      category: '재고관리',       emoji: '↩️' },
-  { id: 'return_invoice',      name: '반품 전표 (관리자)', category: '재고관리',     emoji: '🛡️' },
+  { id: 'return_request',      name: '반품 요청서',           category: '반품 관리',       emoji: '↩️' },
+  { id: 'return_intake',       name: '반품·손실 통합 접수/이관', category: '반품 관리',       emoji: '🗂️' },
+  { id: 'return_invoice',      name: '반품 전표 발행 (관리자)', category: '반품 관리',     emoji: '🛡️' },
+  { id: 'return_analytics',    name: '기간별 반품·손실 현황',   category: '반품 관리',       emoji: '📊' },
   { id: 'inventory_transfer',  name: '재고이동',        category: '재고관리',       emoji: '🚚' },
   { id: 'inventory_adjustment', name: '재고조정 (손실처리)', category: '재고관리', emoji: '🔧' },
   { id: 'inventory_mismatch',  name: '재고 불일치 현황', category: '재고관리',       emoji: '⚠️' },
@@ -234,7 +241,9 @@ const getFavMenuIcon = (menuId, size = 18) => {
     loading_request:            <Send size={size} />,
     unloading_request:          <Package size={size} />,
     return_request:             <RotateCcw size={size} />,
+    return_intake:              <ClipboardList size={size} />,
     return_invoice:             <Shield size={size} />,
+    return_analytics:           <BarChart2 size={size} />,
     inventory_transfer:         <History size={size} />,
     inventory_movement_manager: <List size={size} />,
     inventory_adjustment:       <Box size={size} />,
@@ -721,8 +730,19 @@ function App({ authSession }) {
   };
   const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
   const [returnModalMode, setReturnModalMode] = useState('request');
+  const [returnModalPrefill, setReturnModalPrefill] = useState(null);
   const openReturnRequest = () => {
+    setReturnModalPrefill(null);
     setReturnModalMode('request');
+    setIsReturnModalOpen(true);
+  };
+  const openReturnIntake = (prefill = null) => {
+    if (!canAccessReturnIntake(currentUser)) {
+      showToast?.('반품·손실 통합 접수/이관 권한이 없습니다. 관리자에게 권한을 요청하세요.', 'error');
+      return;
+    }
+    setReturnModalPrefill(prefill && typeof prefill === 'object' ? prefill : null);
+    setReturnModalMode('intake');
     setIsReturnModalOpen(true);
   };
   const openReturnInvoice = () => {
@@ -730,7 +750,17 @@ function App({ authSession }) {
       showToast?.('반품 전표는 관리자 전용 메뉴입니다. 반품 요청서를 이용해주세요.', 'error');
       return;
     }
+    setReturnModalPrefill(null);
     setReturnModalMode('invoice');
+    setIsReturnModalOpen(true);
+  };
+  const openReturnAnalytics = () => {
+    if (!canAccessReturnAnalytics(currentUser)) {
+      showToast?.('기간별 반품·손실 현황은 관리자 전용 메뉴입니다.', 'error');
+      return;
+    }
+    setReturnModalPrefill(null);
+    setReturnModalMode('analytics');
     setIsReturnModalOpen(true);
   };
   const [isEditDeleteReportOpen, setIsEditDeleteReportOpen] = useState(false);
@@ -2596,7 +2626,7 @@ function App({ authSession }) {
   };
 
   const handleCreateReturnRequest = async (payload) => {
-    const companyId = currentUser?.companyId;
+    const companyId = currentUser?.companyId || companySettings?.companyId || companySettings?.id || '';
     const latest = Array.isArray(returnRequestsRef.current) ? returnRequestsRef.current : returnRequests;
     const record = createReturnRequestRecord({
       ...payload,
@@ -2608,22 +2638,28 @@ function App({ authSession }) {
     returnRequestsRef.current = nextList;
     setReturnRequests(nextList);
     await saveBundle(companyId, 'returnRequests', nextList);
+    const typeLabel = record.type === 'disposal' ? '폐기 접수' : (record.type === 'stock_loss' ? '실사 손실 이관' : '반품 요청서');
+    const targetLabel = record.type === 'return_request' ? record.partner : (record.sourceWarehouse || '-');
     logOperation({
       category: '반품',
-      subCategory: '반품요청',
+      subCategory: typeLabel,
       type: '등록',
-      title: `반품 요청서 등록 (${record.partner} / ${record.reason})`,
-      detail: `정상 ${record.normalQty}개, 불량 ${record.defectiveQty}개 | 금액: ${record.totalAmount.toLocaleString()}원 | 검수 대기`,
+      title: `${typeLabel} 등록 (${targetLabel} / ${record.reason})`,
+      detail: record.type === 'return_request'
+        ? `정상 ${record.normalQty}개, 불량 ${record.defectiveQty}개 | 금액: ${record.totalAmount.toLocaleString()}원 | 귀책: ${record.liabilityTag} | 검수 대기`
+        : `수량 ${record.totalQty}개 | 원가손실: ${(record.totalCostLoss || 0).toLocaleString()}원 | 귀책: ${record.liabilityTag} | 확정 대기`,
       user: record.requester,
       targetId: String(record.id),
       date: record.date
     }).catch(console.warn);
-    return true;
+    return record;
   };
 
   const handleIssueReturnInvoice = async (request, inspectOptions = {}) => {
-    const companyId = currentUser?.companyId;
+    const companyId = currentUser?.companyId || companySettings?.companyId || companySettings?.id || '';
     const latestInvoices = Array.isArray(salesInvoicesRef.current) ? salesInvoicesRef.current : salesInvoices;
+    const partnerObj = (Array.isArray(partners) ? partners : []).find((p) => (p?.name || '').trim() === (request?.partner || '').trim()) || null;
+    const partnerBalanceBefore = partnerObj ? calculatePartnerReceivables(partnerObj, latestInvoices) : null;
     const {
       returnInvoice,
       normalRestockItems,
@@ -2633,9 +2669,13 @@ function App({ authSession }) {
       request,
       existingInvoices: latestInvoices,
       approverUser: currentUser,
+      inspectorUser: currentUser,
       restockWarehouse: inspectOptions.restockWarehouse,
       inspectedItems: inspectOptions.inspectedItems,
       approverMemo: inspectOptions.approverMemo,
+      partnerBalanceBefore,
+      currentInventory: inventoryRef.current || inventory || {},
+      handoverConfirm: inspectOptions.handoverConfirm || null,
       companyId
     });
 
@@ -2707,12 +2747,15 @@ function App({ authSession }) {
     }
     await Promise.all(saves);
 
+    const balText = (returnInvoice.balanceBefore !== null && returnInvoice.balanceAfter !== null)
+      ? ` | 미수금 ${Number(returnInvoice.balanceBefore).toLocaleString()}원 → ${Number(returnInvoice.balanceAfter).toLocaleString()}원`
+      : '';
     logOperation({
       category: '반품',
       subCategory: '반품전표발행',
       type: '승인',
       title: `반품 전표 발행 (${returnInvoice.partner} / ${returnInvoice.returnReason})`,
-      detail: `정상 ${returnInvoice.normalQty}개(${returnInvoice.restockWarehouse} 입고), 불량 ${returnInvoice.defectiveQty}개(격리) | 미수금 차감: -${returnInvoice.returnTotalAmount.toLocaleString()}원`,
+      detail: `정상 ${returnInvoice.normalQty}개(${returnInvoice.restockWarehouse} 입고), 불량 ${returnInvoice.defectiveQty}개(격리) | 차감액: -${returnInvoice.returnTotalAmount.toLocaleString()}원${balText}`,
       user: returnInvoice.approver,
       targetId: String(returnInvoice.id),
       date: returnInvoice.date
@@ -2720,9 +2763,103 @@ function App({ authSession }) {
     return returnInvoice;
   };
 
+  const handleConfirmDisposalOrLoss = async (request, options = {}) => {
+    const companyId = currentUser?.companyId || companySettings?.companyId || companySettings?.id || '';
+    const prevInv = inventoryRef.current || inventory || {};
+    const {
+      nextInventory,
+      stockDeductions,
+      adjustmentRecords,
+      totalCostLoss,
+      updatedRequest
+    } = confirmDisposalOrStockLossRecord({
+      request,
+      approverUser: currentUser,
+      inspectorUser: currentUser,
+      currentInventory: prevInv,
+      inspectedItems: options.inspectedItems,
+      approverMemo: options.approverMemo,
+      handoverConfirm: options.handoverConfirm || null,
+      companyId
+    });
+
+    const saves = [];
+    if (stockDeductions.length > 0) {
+      inventoryRef.current = nextInventory;
+      setInventory(nextInventory);
+      saves.push(syncSettingDocSafe(companyId, 'inventory', { value: nextInventory }));
+    }
+
+    const prevAdj = Array.isArray(inventoryAdjustments) ? inventoryAdjustments : [];
+    const nextAdj = adjustmentRecords.length > 0
+      ? withoutSecrets(filterBundleListForCompany(companyId, 'inventoryAdjustments', [...adjustmentRecords, ...prevAdj]))
+      : prevAdj;
+    if (adjustmentRecords.length > 0) {
+      setInventoryAdjustments(nextAdj);
+      saves.push(saveBundle(companyId, 'inventoryAdjustments', nextAdj));
+    }
+
+    const latestReqs = Array.isArray(returnRequestsRef.current) ? returnRequestsRef.current : returnRequests;
+    const nextReqs = withoutSecrets(filterBundleListForCompany(
+      companyId,
+      'returnRequests',
+      latestReqs.map((r) => (String(r.id) === String(request.id) ? updatedRequest : r))
+    ));
+    returnRequestsRef.current = nextReqs;
+    setReturnRequests(nextReqs);
+    saves.push(saveBundle(companyId, 'returnRequests', nextReqs));
+
+    await Promise.all(saves);
+
+    const label = updatedRequest.type === 'disposal' ? '폐기 확정' : '실사 감모 손실 확정';
+    logOperation({
+      category: '반품',
+      subCategory: label,
+      type: '승인',
+      title: `${label} (${updatedRequest.sourceWarehouse} / ${updatedRequest.reason})`,
+      detail: `수량 ${updatedRequest.totalQty}개 | 원가손실: ${totalCostLoss.toLocaleString()}원 | 매출·미수금 비연동${updatedRequest.alreadyAppliedToInventory ? ' (실사기반영)' : ' (재고차감)'}`,
+      user: updatedRequest.approver,
+      targetId: String(updatedRequest.id),
+      date: updatedRequest.date
+    }).catch(console.warn);
+    return updatedRequest;
+  };
+
+  const handleLogReturnHandover = async (request, handoverPayload = {}) => {
+    const companyId = currentUser?.companyId || companySettings?.companyId || companySettings?.id || '';
+    const { updatedRequest, entry } = addHandoverConfirmationLog({
+      request,
+      actorUser: currentUser,
+      action: handoverPayload.action || 'collected',
+      memo: handoverPayload.memo || '',
+      signatureText: handoverPayload.signatureText || '',
+      companyId
+    });
+    const latestReqs = Array.isArray(returnRequestsRef.current) ? returnRequestsRef.current : returnRequests;
+    const nextReqs = withoutSecrets(filterBundleListForCompany(
+      companyId,
+      'returnRequests',
+      latestReqs.map((r) => (String(r.id) === String(request.id) ? updatedRequest : r))
+    ));
+    returnRequestsRef.current = nextReqs;
+    setReturnRequests(nextReqs);
+    await saveBundle(companyId, 'returnRequests', nextReqs);
+    logOperation({
+      category: '반품',
+      subCategory: '전자확인',
+      type: '등록',
+      title: `반품/손실 전자 확인 (${entry.action} / #${request.id})`,
+      detail: `${entry.actor}: ${entry.memo || '확인 완료'}`,
+      user: entry.actor,
+      targetId: String(request.id),
+      date: updatedRequest.date
+    }).catch(console.warn);
+    return updatedRequest;
+  };
+
   const handleRejectReturnRequest = async (request, rejectReason = '') => {
-    const companyId = currentUser?.companyId;
-    const { updatedRequest } = rejectReturnRequest({ request, approverUser: currentUser, rejectReason });
+    const companyId = currentUser?.companyId || companySettings?.companyId || companySettings?.id || '';
+    const { updatedRequest } = rejectReturnRequest({ request, approverUser: currentUser, rejectReason, companyId });
     const latestReqs = Array.isArray(returnRequestsRef.current) ? returnRequestsRef.current : returnRequests;
     const nextReqs = withoutSecrets(filterBundleListForCompany(
       companyId,
@@ -5448,7 +5585,9 @@ function App({ authSession }) {
                     { id: 'loading_request', name: '상차 요청서', icon: <Send size={20} />, action: openLoadingRequest },
                     { id: 'unloading_request', name: '하차 요청서', icon: <Package size={20} />, action: openUnloadingRequest },
                     { id: 'return_request', name: '반품 요청서', icon: <RotateCcw size={20} />, action: openReturnRequest },
-                    { id: 'return_invoice', name: '반품 전표', icon: <Shield size={20} />, action: openReturnInvoice },
+                    { id: 'return_intake', name: '반품·손실 통합 접수/이관', icon: <ClipboardList size={20} />, action: () => openReturnIntake() },
+                    { id: 'return_invoice', name: '반품 전표 발행', icon: <Shield size={20} />, action: openReturnInvoice },
+                    { id: 'return_analytics', name: '기간별 반품·손실 현황', icon: <BarChart2 size={20} />, action: openReturnAnalytics },
                     { id: 'account', name: '계좌 관리', icon: <CreditCard size={20} />, action: () => setIsAccountManagerOpen(true) },
                     { id: 'schedule', name: '일정 추가', icon: <CalendarIcon size={20} />, action: () => setIsScheduleRegistrationOpen(true) },
                     { id: 'purchase_invoice', name: '매입 전표', icon: <FileInput size={20} />, action: () => openPurchaseInvoice() },
@@ -6759,7 +6898,9 @@ function App({ authSession }) {
           onOpenLoadingRequest={openLoadingRequest}
           onOpenUnloadingRequest={openUnloadingRequest}
           onOpenReturnRequest={openReturnRequest}
+          onOpenReturnIntake={() => openReturnIntake()}
           onOpenReturnInvoice={openReturnInvoice}
+          onOpenReturnAnalytics={openReturnAnalytics}
           onOpenInventoryMovementManager={() => setIsInventoryMovementManagerOpen(true)}
           onOpenPartnerManager={() => setIsPartnerManagerOpen(true)}
           onOpenProductManager={() => setIsProductManagerOpen(true)}
@@ -6849,7 +6990,9 @@ function App({ authSession }) {
               loading_request:            () => openLoadingRequest(),
               unloading_request:          () => openUnloadingRequest(),
               return_request:             () => openReturnRequest(),
+              return_intake:              () => openReturnIntake(),
               return_invoice:             () => openReturnInvoice(),
+              return_analytics:           () => openReturnAnalytics(),
               inventory_transfer:         () => openInventoryTransfer(),
               loading_check:              () => openLoadingCheck(),
               inventory_movement_manager: () => setIsInventoryMovementManagerOpen(true),
@@ -7239,19 +7382,25 @@ function App({ authSession }) {
       )}
       {isReturnModalOpen && (
         <ReturnManagementModal
-          onClose={() => setIsReturnModalOpen(false)}
+          onClose={() => { setIsReturnModalOpen(false); setReturnModalPrefill(null); }}
           initialMode={returnModalMode}
+          initialPrefill={returnModalPrefill}
+          onClearPrefill={() => setReturnModalPrefill(null)}
           currentUser={currentUser}
           staffList={effectiveStaffList}
           partners={partners}
           products={products}
           warehouses={warehouses}
           vehicles={[]}
+          inventory={inventory}
+          inventoryAdjustments={inventoryAdjustments}
           salesInvoices={salesInvoices}
           salesOrders={salesOrders}
           returnRequests={returnRequests}
           onCreateReturnRequest={handleCreateReturnRequest}
           onIssueReturnInvoice={handleIssueReturnInvoice}
+          onConfirmDisposalOrLoss={handleConfirmDisposalOrLoss}
+          onLogReturnHandover={handleLogReturnHandover}
           onRejectReturnRequest={handleRejectReturnRequest}
         />
       )}
@@ -9202,6 +9351,7 @@ function App({ authSession }) {
           physicalInventory={physicalInventory}
           onUpdatePhysicalCount={handleUpdatePhysicalCount}
           historyData={inventoryTransferHistory}
+          onTransferLossToReturn={(prefill) => openReturnIntake(prefill)}
         />
       )}
       {isTaxReportOpen && (

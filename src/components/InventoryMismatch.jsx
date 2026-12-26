@@ -17,7 +17,8 @@ const InventoryMismatch = ({
   initialSearchTerm,
   physicalInventory = {},
   onUpdatePhysicalCount,
-  historyData = []
+  historyData = [],
+  onTransferLossToReturn
 }) => {
   // Filters state
   const [selectedWarehouse, setSelectedWarehouse] = useState(initialWarehouse || warehouses[0]?.name || '');
@@ -256,6 +257,44 @@ const InventoryMismatch = ({
     });
     return list;
   }, [uniqueProducts, getBookStockForDate, selectedWarehouse, endDate, editedCounts, reasons, remarks]);
+
+  const lossAdjustmentsList = useMemo(() => {
+    return adjustmentsList.filter((it) => it.type === 'loss' && Number(it.qty) > 0);
+  }, [adjustmentsList]);
+
+  const handleTransferLossToReturn = () => {
+    if (!onTransferLossToReturn || lossAdjustmentsList.length === 0) return;
+    const wh = selectedWarehouse || warehouses[0]?.name || '기본 창고';
+    const sessionId = `AUDIT-${endDate}-${wh}`;
+    const prodMap = new Map(uniqueProducts.map((p) => [p.name, p]));
+    onTransferLossToReturn({
+      type: 'stock_loss',
+      date: endDate,
+      sourceWarehouse: wh,
+      reason: '변질/파손',
+      sourceRef: {
+        kind: 'inventory_mismatch',
+        sessionId,
+        warehouse: wh,
+        auditDate: endDate
+      },
+      items: lossAdjustmentsList.map((it) => {
+        const prod = prodMap.get(it.productName);
+        return {
+          productId: it.productId || prod?.id || null,
+          name: it.productName,
+          spec: it.spec === '-' ? '' : (it.spec || ''),
+          qty: Math.abs(Number(it.qty) || 0),
+          price: 0,
+          costPriceSnapshot: Number(prod?.purchasePrice || prod?.price || 0),
+          condition: 'defective',
+          bookStock: Number(it.bookStock || 0),
+          physicalStock: Number(it.physicalStock || 0)
+        };
+      }),
+      memo: `실재고 실사 불일치 손실 이관 (${sessionId}, ${lossAdjustmentsList.length}건)`
+    });
+  };
 
   const handleSubmitAdjustments = () => {
     if (adjustmentsList.length === 0) {
@@ -681,6 +720,30 @@ const InventoryMismatch = ({
             <button type="button" className="btn-secondary-v3" onClick={onClose}>
               닫기
             </button>
+            {onTransferLossToReturn && lossAdjustmentsList.length > 0 && (
+              <button
+                type="button"
+                onClick={handleTransferLossToReturn}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '0 10px',
+                  height: '36px',
+                  borderRadius: '8px',
+                  border: '1px solid #fdba74',
+                  background: '#fff7ed',
+                  color: '#c2410c',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                <AlertTriangle size={13} />
+                <span>손실 이관 ({lossAdjustmentsList.length})</span>
+              </button>
+            )}
             <button 
               type="button" 
               className="btn-primary-v3" 

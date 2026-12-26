@@ -5,7 +5,7 @@ import { hasMenuPermission, hasMobileMenuPermission, MOBILE_CORE_MENUS } from '.
 
 const Header = ({ 
   currentUser, companyLogo, onLogout, onOpenWarehouseManager, onOpenStaffManager, 
-  onOpenInventoryTransfer, onOpenLoadingRequest, onOpenUnloadingRequest, onOpenReturnRequest, onOpenReturnInvoice, onOpenInventoryMovementManager, onOpenPartnerManager, onOpenProductManager, 
+  onOpenInventoryTransfer, onOpenLoadingRequest, onOpenUnloadingRequest, onOpenReturnRequest, onOpenReturnIntake, onOpenReturnInvoice, onOpenReturnAnalytics, onOpenInventoryMovementManager, onOpenPartnerManager, onOpenProductManager, 
   onOpenAccountManager, onOpenScheduleList,
   onOpenPurchaseInvoice, onOpenPurchaseLedger, onOpenPurchaseOrder,
   onOpenSalesInvoice, onOpenSalesInvoiceList, onOpenSalesLedger, onOpenSalesOrder, onOpenOrderList, onOpenLoadingCheck, onOpenQuotation, onOpenQuotationManagement,
@@ -54,7 +54,7 @@ const Header = ({
 
   const hasPerm = (perm) => {
     if (perm === '상차요청서' || perm === '하차요청서' || perm === '반품요청서') return Boolean(currentUser && currentUser.role !== 'partner');
-    if (perm === '재고이동' || perm === '반품전표') {
+    if (perm === '재고이동' || perm === '반품전표' || perm === '반품현황') {
       return Boolean(currentUser && (currentUser.role === 'admin' || currentUser.role === 'super_admin' || currentUser.authRole === 'tenant_admin' || currentUser.isCompanyAdmin === true || currentUser.isMasterAdmin === true));
     }
     return hasMenuPermission(currentUser, perm);
@@ -278,14 +278,28 @@ const Header = ({
       category: '반품 관리',
       action: onOpenReturnRequest,
       perm: hasPerm('반품요청서'),
-      keywords: '반품요청서 반품요청 회수 파손 오배송',
+      keywords: '반품요청서 반품요청 회수 파손 변질 오배송 기타',
     },
     {
-      title: '반품 전표',
+      title: '반품·손실 통합 접수/이관',
+      category: '반품 관리',
+      action: onOpenReturnIntake,
+      perm: hasPerm('반품·손실 통합 접수/이관'),
+      keywords: '반품손실접수 통합접수 폐기 파기 감모 실사손실 변상 귀책',
+    },
+    {
+      title: '반품 전표 발행',
       category: '반품 관리',
       action: onOpenReturnInvoice,
       perm: hasPerm('반품전표'),
-      keywords: '반품전표 반품발행 반품검수',
+      keywords: '반품전표 반품발행 반품검수 폐기확정 손실확정',
+    },
+    {
+      title: '기간별 반품·손실 현황',
+      category: '반품 관리',
+      action: onOpenReturnAnalytics,
+      perm: hasPerm('반품현황'),
+      keywords: '반품현황 반품률 폐기현황 손실현황 기간별반품 엑셀',
     },
     {
       title: '매출보고서',
@@ -423,7 +437,9 @@ const Header = ({
     '하차 요청서',
     '재고이동',
     '반품 요청서',
-    '반품 전표',
+    '반품·손실 통합 접수/이관',
+    '반품 전표 발행',
+    '기간별 반품·손실 현황',
     '일자별 재고이동',
     '최종재고',
     '매입처별 재고',
@@ -520,7 +536,9 @@ const Header = ({
     '하차 요청서': '📦',
     '재고이동': '🚚',
     '반품 요청서': '↩️',
-    '반품 전표': '🧾',
+    '반품·손실 통합 접수/이관': '🗂️',
+    '반품 전표 발행': '🧾',
+    '기간별 반품·손실 현황': '📊',
     '재고조정 (손실처리)': '🔧',
     '재고 불일치 현황': '⚠️',
     '일자별 재고현황': '🗃️',

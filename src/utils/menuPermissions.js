@@ -49,6 +49,12 @@ export const MENU_PERMISSIONS = [
     ]
   },
   {
+    category: '반품 관리',
+    items: [
+      '반품·손실 통합 접수/이관'
+    ]
+  },
+  {
     category: '입출금관리',
     items: [
       '입금전표발행',
@@ -170,7 +176,9 @@ export const MENU_ID_TO_PERM = {
   loading_request: '상차요청서',
   unloading_request: '하차요청서',
   return_request: '반품요청서',
+  return_intake: '반품·손실 통합 접수/이관',
   return_invoice: '반품전표',
+  return_analytics: '반품현황',
   inventory_transfer: '모바일_재고이동',
   inventory_movement_manager: '모바일_재고이동',
   loading_check: '모바일_상차',
@@ -255,7 +263,8 @@ export const hasMenuPermission = (currentUser, permName) => {
     permName === '직원등록' ||
     permName === '재고이동' ||
     permName === '모바일_재고이동' ||
-    permName === '반품전표'
+    permName === '반품전표' ||
+    permName === '반품현황'
   ) {
     return false;
   }
@@ -348,6 +357,9 @@ export const hasMenuPermission = (currentUser, permName) => {
     case '종합매출보고서':
     case '매출보고서':
       return Boolean(p['종합매출보고서'] ?? p['매출보고서']);
+    case '반품·손실 통합 접수/이관':
+    case '반품손실접수':
+      return Boolean(p['반품·손실 통합 접수/이관'] || p['반품손실접수']);
     case '수주보고서':
       return Boolean(p['수주보고서'] ?? (p['수주'] || p['수주 등록'] || p['수주목록']));
     case '미수금관리':
