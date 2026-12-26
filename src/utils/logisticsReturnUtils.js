@@ -7,7 +7,7 @@ import { isCompanyAdminIdentity } from './tenantAdminUtils.js';
 import { allocateUniqueNumericId } from './orderWarehouseUtils.js';
 import { convertEnToKo, matchesInitialSound } from './koreanUtils.js';
 
-export const RETURN_REASONS = ['오배송', '파손', '유통기한', '단순변심'];
+export const RETURN_REASONS = ['오배송', '변질/파손', '유통기한', '단순변심', '기타'];
 export const RETURN_RESTOCK_VIRTUAL_WAREHOUSE = '반품대기창고';
 export const DEFECTIVE_QUARANTINE_LOCATION = '불량/파손 반품 격리';
 
@@ -259,7 +259,8 @@ export function createReturnRequestRecord({
   if (!cleanPartner) {
     throw new Error('거래처를 선택해주세요.');
   }
-  const safeReason = RETURN_REASONS.includes(reason) ? reason : '단순변심';
+  const normalizedReason = reason === '파손' ? '변질/파손' : reason;
+  const safeReason = RETURN_REASONS.includes(normalizedReason) ? normalizedReason : '단순변심';
 
   const normalizedItems = (Array.isArray(items) ? items : [])
     .map((it, idx) => {

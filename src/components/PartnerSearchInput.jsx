@@ -170,6 +170,7 @@ const PartnerSearchInput = ({
                 e.preventDefault();
                 handleSelect(filteredPartners[selectedIndex]);
               } else if (filteredPartners.length === 1) {
+                e.preventDefault();
                 handleSelect(filteredPartners[0]);
               }
             } else if (e.key === 'Escape') {

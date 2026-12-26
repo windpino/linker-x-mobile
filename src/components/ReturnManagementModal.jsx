@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { RotateCcw, FileCheck2, Search, Plus, Trash2, CheckCircle2, XCircle, ShieldAlert } from 'lucide-react';
 import WindowModal from './WindowModal';
+import PartnerSearchInput from './PartnerSearchInput';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { getMainWarehouseName, resolveUserOwnWarehouse } from '../utils/orderWarehouseUtils';
 import {
@@ -96,9 +97,7 @@ const ReturnManagementModal = ({
 
   const [mode, setMode] = useState(initialMode === 'invoice' ? 'invoice' : 'request');
   const [reqDate, setReqDate] = useState(getTodayStr);
-  const [partnerQuery, setPartnerQuery] = useState('');
   const [selectedPartner, setSelectedPartner] = useState('');
-  const [showPartnerList, setShowPartnerList] = useState(false);
   const [originalInvoiceId, setOriginalInvoiceId] = useState('');
   const [originalOrderId, setOriginalOrderId] = useState('');
   const [reason, setReason] = useState(RETURN_REASONS[0]);
@@ -115,13 +114,6 @@ const ReturnManagementModal = ({
   useEffect(() => {
     setMode(initialMode === 'invoice' ? 'invoice' : 'request');
   }, [initialMode]);
-
-  const partnerSuggestions = useMemo(() => {
-    const q = partnerQuery.trim().toLowerCase();
-    const list = (partners || []).filter((p) => p && p.name && !p.isDeleted);
-    if (!q) return list.slice(0, 15);
-    return list.filter((p) => p.name.toLowerCase().includes(q) || matchesInitialSound(p.name, q)).slice(0, 15);
-  }, [partners, partnerQuery]);
 
   const productSuggestions = useMemo(() => {
     const q = itemSearch.trim().toLowerCase();
@@ -141,7 +133,7 @@ const ReturnManagementModal = ({
         qty: 1,
         price: Number(prod.salesPriceSingle || prod.salesPrice || prod.price || 0),
         taxType: prod.taxType || '과세',
-        condition: reason === '파손' ? 'defective' : 'normal'
+        condition: (reason === '변질/파손' || reason === '파손') ? 'defective' : 'normal'
       }
     ]);
     setItemSearch('');
@@ -168,7 +160,7 @@ const ReturnManagementModal = ({
   const handleSubmit = async (e) => {
     e.preventDefault();
     setFeedback(null);
-    const partnerName = (selectedPartner || partnerQuery).trim();
+    const partnerName = selectedPartner.trim();
     if (!partnerName) {
       setFeedback({ type: 'error', text: '거래처를 선택해주세요.' });
       return;
@@ -280,18 +272,21 @@ const ReturnManagementModal = ({
           )
         ) : (
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+            <form
+              onSubmit={handleSubmit}
+              onKeyDown={(e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); }}
+              style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}
+            >
               <input type="date" value={reqDate} onChange={(e) => setReqDate(e.target.value)} style={{ height: '36px', padding: '0 10px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.84rem' }} />
-              <div style={{ position: 'relative' }}>
-                <input type="text" value={partnerQuery} placeholder="거래처 검색" onChange={(e) => { setPartnerQuery(e.target.value); setSelectedPartner(e.target.value); setShowPartnerList(true); }} onFocus={() => setShowPartnerList(true)} onBlur={() => setTimeout(() => setShowPartnerList(false), 160)} style={{ width: '100%', height: '36px', padding: '0 10px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.84rem', boxSizing: 'border-box' }} />
-                {showPartnerList && partnerSuggestions.length > 0 && (
-                  <div style={{ position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 50, background: '#fff', border: '1px solid #cbd5e1', borderRadius: '8px', maxHeight: '160px', overflowY: 'auto', boxShadow: '0 8px 20px rgba(0,0,0,0.14)' }}>
-                    {partnerSuggestions.map((p) => (
-                      <div key={p.id || p.name} onMouseDown={() => { setPartnerQuery(p.name); setSelectedPartner(p.name); setShowPartnerList(false); }} style={{ padding: '8px 10px', borderBottom: '1px solid #f1f5f9', fontSize: '0.84rem' }}>{p.name}</div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <PartnerSearchInput
+                partners={partners}
+                currentUser={currentUser}
+                value={selectedPartner}
+                onChange={(val) => setSelectedPartner(val)}
+                onSelect={(partner) => setSelectedPartner(partner?.name || '')}
+                placeholder="거래처명/약칭 검색 (초성 가능)..."
+                typeFilter="매출처"
+              />
               <div style={{ display: 'flex', gap: '6px' }}>
                 <select value={reason} onChange={(e) => setReason(e.target.value)} style={{ ...SELECT_STYLE, fontWeight: 700 }}>
                   {RETURN_REASONS.map((r) => <option key={r} value={r}>사유: {r}</option>)}
