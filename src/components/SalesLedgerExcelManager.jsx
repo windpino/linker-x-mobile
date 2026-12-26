@@ -6,6 +6,8 @@ import * as XLSX from 'xlsx';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
 import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
 import { prepareMigratedSalesInvoices, estimateBundleWriteStats } from '../utils/salesMigrationUtils';
+import { callAuth } from '../auth/client';
+import { removeIdbBundle } from '../utils/idbBundleCache';
 import { withoutSecrets } from '../auth/sanitize';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 import './ExcelManager.css';
@@ -33,6 +35,15 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
   const [deleteMode, setDeleteMode] = useState('all'); // 'all' | 'period'
   const [deleteStartDate, setDeleteStartDate] = useState(firstDayOfYear);
   const [deleteEndDate, setDeleteEndDate] = useState(todayStr);
+  const [deleteConfirmModal, setDeleteConfirmModal] = useState({
+    isOpen: false,
+    isPeriod: false,
+    periodText: '',
+    targetCount: 0,
+    targetIds: [],
+    inputValue: '',
+    error: ''
+  });
 
   const isAdmin = currentUser?.role === 'admin' || 
                   currentUser?.role === 'super_admin' || 
@@ -41,7 +52,7 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
                   currentUser?.jobTitle === '관리자' ||
                   currentUser?.permissions?.ALL === true;
 
-  const handleDeleteAllSalesLedger = async () => {
+  const handleDeleteAllSalesLedger = () => {
     if (!isAdmin) {
       alert('매출처원장 데이터 삭제는 관리자 권한이 필요합니다.');
       return;
@@ -70,14 +81,24 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
     }
 
     const periodText = isPeriod ? `${deleteStartDate} ~ ${deleteEndDate}` : '전체 기간';
-    if (!window.confirm(`현재 등록된 매출처원장/매출전표 내역 중 [${periodText}] 데이터 (${targetInvoices.length}건)를 시스템 및 DB에서 영구 삭제하시겠습니까?\n\n※ 전표 삭제 시 현재 최종재고(실시간 재고)는 변동 없이 보존됩니다.\n※ 이 작업은 되돌릴 수 없습니다.`)) {
+    setDeleteConfirmModal({
+      isOpen: true,
+      isPeriod,
+      periodText,
+      targetCount: targetInvoices.length,
+      targetIds: targetInvoices.map(inv => String(inv.id || inv._docId)),
+      inputValue: '',
+      error: ''
+    });
+  };
+
+  const executeDeleteSalesLedger = async () => {
+    const { isPeriod, periodText, targetCount, targetIds, inputValue } = deleteConfirmModal;
+    if (inputValue.trim() !== '매출원장삭제') {
+      setDeleteConfirmModal(prev => ({ ...prev, error: "확인 문구 '매출원장삭제'를 정확히 입력해 주세요." }));
       return;
     }
-    const entered = window.prompt(`정말 삭제하시려면 아래에 '매출원장삭제'를 정확히 입력해 주세요.`);
-    if (entered !== '매출원장삭제') {
-      alert('입력값이 일치하지 않아 취소되었습니다.');
-      return;
-    }
+    setDeleteConfirmModal(prev => ({ ...prev, isOpen: false, error: '' }));
 
     setIsLoading(true);
     try {
@@ -85,7 +106,7 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
       if (!companyId || companyId === 'default' || companyId === 'default_company') {
         throw new Error('회사 정보를 확인할 수 없습니다.');
       }
-      const targetIdSet = new Set(targetInvoices.map(inv => String(inv.id || inv._docId)));
+      const targetIdSet = new Set(targetIds);
       const remainingInvoices = withoutSecrets(
         filterBundleListForCompany(
           companyId,
@@ -93,14 +114,42 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
           salesInvoices.filter(inv => !targetIdSet.has(String(inv.id || inv._docId)))
         )
       );
-      await saveBundle(companyId, 'salesInvoices', remainingInvoices);
-      setSalesInvoices(remainingInvoices);
-      localStorage.setItem(`salesInvoices_${companyId}`, JSON.stringify(remainingInvoices));
 
-      alert(`[${periodText}] 매출처원장 데이터 ${targetInvoices.length}건이 성공적으로 삭제되었습니다.\n(남은 데이터: ${remainingInvoices.length}건, 최종재고 유지됨)`);
+      let serverCleared = false;
+      try {
+        const clearRes = await callAuth('tenantClearCollections', {
+          companyId,
+          collections: ['salesInvoices'],
+          startDate: isPeriod ? deleteStartDate : null,
+          endDate: isPeriod ? deleteEndDate : null
+        });
+        serverCleared = Boolean(clearRes && clearRes.ok === true);
+      } catch (clearErr) {
+        console.warn('[SalesLedgerExcelManager] tenantClearCollections fallback to saveBundle:', clearErr?.message || clearErr);
+      }
+      if (!serverCleared) {
+        await saveBundle(companyId, 'salesInvoices', remainingInvoices);
+      }
+
+      setSalesInvoices(remainingInvoices);
+      onInvoicesSynced?.(remainingInvoices);
+      try {
+        if (remainingInvoices.length === 0) {
+          localStorage.removeItem(`salesInvoices_${companyId}`);
+          await removeIdbBundle(companyId, 'salesInvoices').catch(() => {});
+          localStorage.setItem(`bundle_salesInvoices_${companyId}`, JSON.stringify([]));
+          localStorage.setItem(`bundle_chunks_salesInvoices_${companyId}`, '0');
+          localStorage.removeItem(`bundle_chunk_hashes_salesInvoices_${companyId}`);
+        } else {
+          localStorage.setItem(`salesInvoices_${companyId}`, JSON.stringify(remainingInvoices));
+          await removeIdbBundle(companyId, 'salesInvoices').catch(() => {});
+        }
+      } catch {}
+
+      alert(`[${periodText}] 매출처원장 데이터 ${targetCount.toLocaleString()}건이 성공적으로 삭제되었습니다.\n(남은 데이터: ${remainingInvoices.length.toLocaleString()}건, 최종재고 유지됨)`);
     } catch (err) {
       console.error('Delete sales ledger error:', err);
-      alert('매출처원장 삭제 중 오류가 발생했습니다: ' + err.message);
+      alert('매출처원장 삭제 중 오류가 발생했습니다: ' + (err?.message || err));
     } finally {
       setIsLoading(false);
     }
@@ -738,6 +787,45 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
           <li>금액 필드(공급가액, 세액 등)가 텍스트 형식으로 되어 있는 경우, 합산이나 결산 보고서 분석에서 정상 계산이 되지 않을 수 있습니다.</li>
         </ul>
       </div>
+      {deleteConfirmModal.isOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.6)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 100000,
+            padding: '16px'
+          }}
+        >
+          <div style={{ width: '100%', maxWidth: '360px', background: '#fff', borderRadius: '14px', padding: '18px', boxShadow: '0 24px 60px rgba(0,0,0,0.3)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px', color: '#dc2626', fontWeight: 800, fontSize: '0.95rem' }}>
+              <Trash2 size={17} />
+              <span>매출처원장 영구 삭제 확인</span>
+            </div>
+            <div style={{ fontSize: '0.8rem', color: '#334155', lineHeight: 1.5, background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', padding: '9px 11px' }}>
+              <div><strong>대상:</strong> [{deleteConfirmModal.periodText}] {deleteConfirmModal.targetCount.toLocaleString()}건</div>
+              <div style={{ color: '#047857', marginTop: '3px', fontWeight: 600 }}>※ 현재 최종재고는 보존됩니다.</div>
+            </div>
+            <input
+              type="text"
+              autoFocus
+              value={deleteConfirmModal.inputValue}
+              onChange={(e) => setDeleteConfirmModal(prev => ({ ...prev, inputValue: e.target.value, error: '' }))}
+              onKeyDown={(e) => { if (e.key === 'Enter') executeDeleteSalesLedger(); }}
+              placeholder="'매출원장삭제' 입력"
+              style={{ width: '100%', height: '38px', borderRadius: '8px', border: `1.5px solid ${deleteConfirmModal.error ? '#ef4444' : '#cbd5e1'}`, padding: '0 10px', fontSize: '0.86rem', boxSizing: 'border-box' }}
+            />
+            {deleteConfirmModal.error && <div style={{ fontSize: '0.76rem', color: '#dc2626', fontWeight: 600 }}>{deleteConfirmModal.error}</div>}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button type="button" onClick={() => setDeleteConfirmModal(prev => ({ ...prev, isOpen: false, error: '' }))} style={{ height: '36px', padding: '0 14px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', fontWeight: 700, fontSize: '0.82rem' }}>취소</button>
+              <button type="button" onClick={executeDeleteSalesLedger} style={{ height: '36px', padding: '0 16px', borderRadius: '8px', border: 'none', background: '#dc2626', color: '#fff', fontWeight: 800, fontSize: '0.82rem' }}>영구 삭제</button>
+            </div>
+          </div>
+        </div>
+      )}
     </WindowModal>
   );
 };

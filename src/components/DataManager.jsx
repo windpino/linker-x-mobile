@@ -55,6 +55,16 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
   const [deleteMode, setDeleteMode] = useState('all'); // 'all' | 'period'
   const [deleteStartDate, setDeleteStartDate] = useState(firstDayOfYear);
   const [deleteEndDate, setDeleteEndDate] = useState(todayStr);
+  const [categoryDeleteModal, setCategoryDeleteModal] = useState({
+    isOpen: false,
+    catKey: '',
+    catLabel: '',
+    effectivePeriod: false,
+    periodText: '',
+    keyword: '',
+    inputValue: '',
+    error: ''
+  });
 
   // --- 서버 백업 관리 상태 ---
   const [serverBackups, setServerBackups] = useState([]);
@@ -395,7 +405,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
   }, [serverBackups, backupDateFilter, backupSearchQuery, todayStr]);
 
   // 카테고리별 개별 삭제
-  const handleDeleteCategory = async (catKey, catLabel) => {
+  const handleDeleteCategory = (catKey, catLabel) => {
     if (!isAdmin) {
       alert(`${catLabel} 삭제는 관리자 권한이 필요합니다.`);
       return;
@@ -405,24 +415,29 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
       alert('삭제할 기간(시작일과 종료일)을 올바르게 선택해 주세요.');
       return;
     }
-    if (isPeriod && (catKey === 'partner' || catKey === 'product')) {
-      if (!window.confirm(`[${catLabel}] 기본 마스터 정보는 날짜 구분이 없어 기간 지정이 아닌 '전체 삭제'로 진행됩니다.\n계속 진행하시겠습니까?`)) {
-        return;
-      }
-    }
-
     const effectivePeriod = isPeriod && catKey !== 'partner' && catKey !== 'product';
     const periodText = effectivePeriod ? `${deleteStartDate} ~ ${deleteEndDate}` : '전체 기간';
-
-    if (!window.confirm(`정말 [${catLabel}] (${periodText}) 데이터를 시스템 및 DB에서 영구 삭제하시겠습니까?\n\n※ 전표 삭제 시 현재 최종재고(실시간 재고)는 변동 없이 보존됩니다.\n※ 이 작업은 되돌릴 수 없습니다.`)) {
-      return;
-    }
     const keyword = catLabel.replace(/\s+/g, '');
-    const entered = window.prompt(`정말 삭제하시려면 '${keyword}삭제'를 정확히 입력해 주세요.`);
-    if (entered !== `${keyword}삭제`) {
-      alert('입력값이 일치하지 않아 취소되었습니다.');
+    setCategoryDeleteModal({
+      isOpen: true,
+      catKey,
+      catLabel,
+      effectivePeriod,
+      periodText,
+      keyword,
+      inputValue: '',
+      error: ''
+    });
+  };
+
+  const executeDeleteCategory = async () => {
+    const { catKey, catLabel, effectivePeriod, periodText, keyword, inputValue } = categoryDeleteModal;
+    const expected = `${keyword}삭제`;
+    if (inputValue.trim() !== expected) {
+      setCategoryDeleteModal(prev => ({ ...prev, error: `확인 문구 '${expected}'를 정확히 입력해 주세요.` }));
       return;
     }
+    setCategoryDeleteModal(prev => ({ ...prev, isOpen: false, error: '' }));
 
     setIsDeleting(true);
     setProgressState({
@@ -1533,6 +1548,58 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
               <span>
                 <strong>안내:</strong> 데이터 무결성 보호를 위해 작업이 100% 완료될 때까지 브라우저 창이나 탭을 닫지 마세요.
               </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {categoryDeleteModal.isOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.6)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 100000,
+            padding: '16px'
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '360px',
+              background: '#ffffff',
+              borderRadius: '14px',
+              padding: '18px',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.3)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px', color: '#dc2626', fontWeight: 800, fontSize: '0.95rem' }}>
+              <Trash2 size={17} />
+              <span>[{categoryDeleteModal.catLabel}] 데이터 영구 삭제</span>
+            </div>
+            <div style={{ fontSize: '0.8rem', color: '#334155', lineHeight: 1.5, background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', padding: '9px 11px' }}>
+              <div><strong>대상:</strong> {categoryDeleteModal.catLabel} ({categoryDeleteModal.periodText})</div>
+              <div style={{ color: '#047857', marginTop: '3px', fontWeight: 600 }}>※ 현재 최종재고는 보존됩니다.</div>
+            </div>
+            <input
+              type="text"
+              autoFocus
+              value={categoryDeleteModal.inputValue}
+              onChange={(e) => setCategoryDeleteModal(prev => ({ ...prev, inputValue: e.target.value, error: '' }))}
+              onKeyDown={(e) => { if (e.key === 'Enter') executeDeleteCategory(); }}
+              placeholder={`'${categoryDeleteModal.keyword}삭제' 입력`}
+              style={{ width: '100%', height: '38px', borderRadius: '8px', border: `1.5px solid ${categoryDeleteModal.error ? '#ef4444' : '#cbd5e1'}`, padding: '0 10px', fontSize: '0.86rem', boxSizing: 'border-box' }}
+            />
+            {categoryDeleteModal.error && <div style={{ fontSize: '0.76rem', color: '#dc2626', fontWeight: 600 }}>{categoryDeleteModal.error}</div>}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button type="button" onClick={() => setCategoryDeleteModal(prev => ({ ...prev, isOpen: false, error: '' }))} style={{ height: '36px', padding: '0 14px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', fontWeight: 700, fontSize: '0.82rem' }}>취소</button>
+              <button type="button" onClick={executeDeleteCategory} style={{ height: '36px', padding: '0 16px', borderRadius: '8px', border: 'none', background: '#dc2626', color: '#fff', fontWeight: 800, fontSize: '0.82rem' }}>영구 삭제</button>
             </div>
           </div>
         </div>
