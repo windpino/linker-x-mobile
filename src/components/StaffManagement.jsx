@@ -1053,11 +1053,7 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
                       <span style={{ fontSize: '0.7rem', backgroundColor: isInitialSignupRepresentative(staff, companyInfo) ? '#dbeafe' : '#f1f5f9', color: isInitialSignupRepresentative(staff, companyInfo) ? '#1d4ed8' : '#475569', padding: '2px 7px', borderRadius: '4px', fontWeight: 700 }}>
                         {staff.jobTitle || '사원'}
                       </span>
-                      {isInitialSignupRepresentative(staff, companyInfo) ? (
-                        <span style={{ fontSize: '0.66rem', fontWeight: 800, padding: '2px 6px', borderRadius: '999px', background: '#eff6ff', color: '#1d4ed8', border: '1px solid #93c5fd' }}>
-                          👑 대표 · 관리자 ID
-                        </span>
-                      ) : isCompanyAdminIdentity(staff, companyInfo) ? (
+                      {!isInitialSignupRepresentative(staff, companyInfo) && isCompanyAdminIdentity(staff, companyInfo) ? (
                         <span style={{ fontSize: '0.66rem', fontWeight: 800, padding: '2px 6px', borderRadius: '999px', background: '#f0fdf4', color: '#15803d', border: '1px solid #86efac' }}>
                           🛡️ 관리자 ID
                         </span>
