@@ -2333,6 +2333,8 @@ function App({ authSession }) {
     inventory, 
     inventoryAdjustments, 
     inventoryTransferHistory,
+    stockTransferRequests: typeof stockTransferRequests !== 'undefined' ? stockTransferRequests : [],
+    returnRequests: typeof returnRequests !== 'undefined' ? returnRequests : [],
     expenses: typeof expenses !== 'undefined' ? expenses : [],
     specialPrices,
     systemSettings,
@@ -2344,7 +2346,7 @@ function App({ authSession }) {
     staffList, schedules, scheduleTypes, products, categories, partners, accounts,
     purchaseInvoices, purchaseOrders, salesInvoices, salesOrders, quotations,
     warehouses, inventory, inventoryAdjustments,
-    inventoryTransferHistory, expenses, specialPrices, systemSettings,
+    inventoryTransferHistory, stockTransferRequests, returnRequests, expenses, specialPrices, systemSettings,
     favoriteMenus, staffZones, staffJobTitles, actionLogs
   ]);
 
@@ -8376,6 +8378,8 @@ function App({ authSession }) {
                 { name: 'vehicleLogs', label: '차량 운행일지' },
                 { name: 'inventoryAdjustments', label: '재고조정 내역' },
                 { name: 'inventoryTransferHistory', label: '재고이동 내역' },
+                { name: 'stockTransferRequests', label: '상하차 요청서' },
+                { name: 'returnRequests', label: '반품·손실 요청서' },
                 { name: 'expenses', label: '경비지출 내역' },
                 { name: 'specialPrices', label: '거래처별 특별단가' },
                 { name: 'actionLogs', label: '최근 처리현황 로그' }
@@ -8425,6 +8429,8 @@ function App({ authSession }) {
                 vehicleLogs: typeof setVehicleLogs !== 'undefined' ? setVehicleLogs : null,
                 inventoryAdjustments: typeof setInventoryAdjustments !== 'undefined' ? setInventoryAdjustments : null,
                 inventoryTransferHistory: typeof setInventoryTransferHistory !== 'undefined' ? setInventoryTransferHistory : null,
+                stockTransferRequests: typeof setStockTransferRequests !== 'undefined' ? setStockTransferRequests : null,
+                returnRequests: typeof setReturnRequests !== 'undefined' ? setReturnRequests : null,
                 expenses: setExpenses,
                 specialPrices: setSpecialPrices,
                 actionLogs: setActionLogs

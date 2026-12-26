@@ -83,6 +83,38 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
   const [backupDateFilter, setBackupDateFilter] = useState('all'); // 'all' | 'today' | 'week' | 'month'
   const [backupSearchQuery, setBackupSearchQuery] = useState('');
 
+  // 인앱 안내 배너 (네이티브 alert 대체)
+  const [statusBanner, setStatusBanner] = useState(null); // { type: 'success' | 'error' | 'info', text: string }
+  const showBanner = (type, text) => {
+    setStatusBanner({ type, text });
+  };
+
+  // 백업 명칭 입력 커스텀 모달 (window.prompt 대체)
+  const [backupTitleModal, setBackupTitleModal] = useState({
+    isOpen: false,
+    mode: 'serverSave', // 'serverSave' | 'fileUpload'
+    title: '',
+    subtitle: '',
+    defaultTitle: '',
+    inputValue: '',
+    fileName: '',
+    parsedData: null,
+    counts: null,
+    error: ''
+  });
+
+  // 백업 복원 / 삭제 확인 커스텀 모달 (window.confirm 대체)
+  const [backupConfirmModal, setBackupConfirmModal] = useState({
+    isOpen: false,
+    mode: 'restoreServer', // 'restoreServer' | 'restoreFile' | 'deleteServer'
+    title: '',
+    message: '',
+    details: [],
+    confirmLabel: '확인',
+    confirmTone: 'primary',
+    payload: null
+  });
+
   // 관리자 여부 확인
   const isAdmin = currentUser?.role === 'admin' || 
                   currentUser?.role === 'super_admin' || 
@@ -98,13 +130,14 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
     setIsLoadingBackups(true);
     try {
       const [list, settings] = await Promise.all([
-        fetchServerBackups(companyId),
+        fetchServerBackups(companyId, { throwOnError: true }),
         getBackupSettings(companyId)
       ]);
       setServerBackups(list || []);
       setBackupSettingsState(settings);
     } catch (err) {
       console.error('[DataManager] Load server backups error:', err);
+      showBanner('error', `서버 백업 목록을 불러오지 못했습니다: ${err.message}`);
     } finally {
       setIsLoadingBackups(false);
     }
@@ -118,7 +151,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
   const handleCycleChange = async (e) => {
     const newCycle = e.target.value;
     if (!isAdmin) {
-      alert('백업 주기 설정은 관리자만 변경할 수 있습니다.');
+      showBanner('error', '백업 주기 설정은 관리자만 변경할 수 있습니다.');
       return;
     }
     setIsSavingCycle(true);
@@ -132,23 +165,37 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
       setCycleSaveSuccess(true);
       setTimeout(() => setCycleSaveSuccess(false), 2500);
     } catch (err) {
-      alert('백업 주기 저장에 실패했습니다: ' + err.message);
+      showBanner('error', '백업 주기 저장에 실패했습니다: ' + err.message);
     } finally {
       setIsSavingCycle(false);
     }
   };
 
-  // 서버에 현재 데이터 백업 저장하기
-  const handleSaveToServer = async () => {
+  // 서버에 현재 데이터 백업 저장하기 (인앱 모달 오픈)
+  const handleSaveToServer = () => {
     if (!isAdmin) {
-      alert('서버 백업 저장은 관리자 권한이 필요합니다.');
+      showBanner('error', '서버 백업 저장은 관리자 권한이 필요합니다.');
       return;
     }
-
     const defaultTitle = `${todayStr} 전체 정기 백업`;
-    const userTitle = window.prompt('저장할 서버 백업 명칭(메모)을 입력해 주세요:', defaultTitle);
-    if (userTitle === null) return; // 취소
+    const counts = extractRecordCounts(fullData || {});
+    setBackupTitleModal({
+      isOpen: true,
+      mode: 'serverSave',
+      title: '서버 백업 저장',
+      subtitle: '현재 회원사의 모든 ERP 데이터를 클라우드 서버에 안전하게 저장합니다.',
+      defaultTitle,
+      inputValue: defaultTitle,
+      fileName: '',
+      parsedData: null,
+      counts,
+      error: ''
+    });
+  };
 
+  const executeSaveToServer = async (rawTitle) => {
+    const defaultTitle = backupTitleModal.defaultTitle || `${todayStr} 전체 정기 백업`;
+    const finalTitle = String(rawTitle || '').trim() || defaultTitle;
     const targetData = fullData || {};
     setIsSavingServer(true);
     setProgressState({
@@ -167,16 +214,27 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
     try {
       setProgressState(prev => ({
         ...prev,
-        percent: 45,
+        percent: 35,
         currentStep: '클라우드 저장소 업로드 중...',
-        detail: '파이어베이스 serverBackups 문서 및 청크 생성 중...'
+        detail: '서버 백업 문서 및 청크 생성 중...'
       }));
 
       const res = await saveServerBackup(companyId, targetData, {
-        title: userTitle.trim() || defaultTitle,
+        title: finalTitle,
         creator: currentUser?.name || '관리자',
         creatorId: currentUser?.userId || 'admin',
-        cycleType: 'manual'
+        cycleType: 'manual',
+        onProgress: (currentChunk, totalChunks) => {
+          const pct = 35 + Math.round((currentChunk / totalChunks) * 60);
+          setProgressState(prev => ({
+            ...prev,
+            percent: Math.min(95, pct),
+            currentStep: '클라우드 저장소 분할 업로드 중...',
+            currentCount: currentChunk,
+            totalCount: totalChunks,
+            detail: `서버 백업 청크 전송 중 (${currentChunk} / ${totalChunks} 청크)...`
+          }));
+        }
       });
 
       setProgressState(prev => ({
@@ -189,109 +247,162 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
         isComplete: true
       }));
 
-      await new Promise(r => setTimeout(r, 700));
+      await new Promise(r => setTimeout(r, 600));
       setProgressState(prev => ({ ...prev, isOpen: false }));
-      alert(`[서버 백업 완료]\n총 ${res.totalCount.toLocaleString()}건의 데이터(${res.sizeFormatted})가 서버에 안전하게 저장되었습니다.`);
+      showBanner('success', `[서버 백업 완료] '${finalTitle}' 총 ${res.totalCount.toLocaleString()}건 (${res.sizeFormatted})이 서버에 저장되었습니다.`);
       await loadBackupsAndSettings();
     } catch (err) {
       console.error('[DataManager] Save to server error:', err);
       setProgressState(prev => ({ ...prev, isOpen: false }));
-      alert('서버 백업 저장 중 오류가 발생했습니다: ' + err.message);
+      showBanner('error', '서버 백업 저장 중 오류가 발생했습니다: ' + err.message);
     } finally {
       setIsSavingServer(false);
     }
   };
 
-  // 로컬 백업 파일(.json)을 서버 보관함에 업로드 등록
+  // 로컬 백업 파일(.json)을 서버 보관함에 업로드 등록 (파일 파싱 후 인앱 모달 오픈)
   const handleUploadFileToServer = (e) => {
     const file = e.target.files[0];
     if (!file) return;
 
     if (!isAdmin) {
-      alert('서버 백업 업로드는 관리자 권한이 필요합니다.');
+      showBanner('error', '서버 백업 업로드는 관리자 권한이 필요합니다.');
+      if (serverUploadFileInputRef.current) serverUploadFileInputRef.current.value = '';
       return;
     }
 
     const reader = new FileReader();
-    reader.onload = async (event) => {
+    reader.onload = (event) => {
       try {
         const parsed = JSON.parse(event.target.result);
         if (!parsed || typeof parsed !== 'object') {
-          alert('올바른 백업 데이터 파일이 아닙니다.');
+          showBanner('error', '올바른 백업 데이터 파일이 아닙니다.');
           return;
         }
-
         const counts = extractRecordCounts(parsed);
         const fileName = file.name.replace(/\.json$/i, '');
-        const promptTitle = window.prompt(
-          `선택한 파일(${file.name}, 약 ${counts.total.toLocaleString()}건)을 서버 백업 보관함에 등록합니다.\n\n백업 명칭을 지정해 주세요:`,
-          `[파일 업로드] ${fileName}`
-        );
-        if (promptTitle === null) return;
-
-        setIsSavingServer(true);
-        setProgressState({
+        const defaultTitle = `[파일 업로드] ${fileName}`;
+        setBackupTitleModal({
           isOpen: true,
-          mode: 'backup',
-          title: '백업 파일 서버 업로드 진행 중...',
-          subtitle: `[${promptTitle}] 로컬 백업 파일을 클라우드 보관함에 안전하게 등록합니다.`,
-          percent: 25,
-          currentStep: '로컬 파일 분석 및 데이터 패키징 중...',
-          currentCount: 0,
-          totalCount: counts.total,
-          detail: '클라우드 청크 전송 준비...',
-          isComplete: false
+          mode: 'fileUpload',
+          title: '백업 파일 서버 올리기',
+          subtitle: `선택한 파일(${file.name})을 클라우드 서버 백업 보관함에 등록합니다.`,
+          defaultTitle,
+          inputValue: defaultTitle,
+          fileName: file.name,
+          parsedData: parsed,
+          counts,
+          error: ''
         });
-
-        const res = await saveServerBackup(companyId, parsed, {
-          title: promptTitle.trim() || `[파일 업로드] ${fileName}`,
-          memo: `로컬 파일(${file.name}) 업로드 백업`,
-          creator: currentUser?.name || '관리자',
-          creatorId: currentUser?.userId || 'admin',
-          cycleType: 'file_upload'
-        });
-
-        setProgressState(prev => ({
-          ...prev,
-          percent: 100,
-          currentStep: '서버 업로드 완료!',
-          currentCount: counts.total,
-          totalCount: counts.total,
-          detail: `${res.title} 백업(${res.sizeFormatted}) 보관 완료`,
-          isComplete: true
-        }));
-
-        await new Promise(r => setTimeout(r, 700));
-        setProgressState(prev => ({ ...prev, isOpen: false }));
-        alert(`[서버 업로드 완료]\n${res.title} 백업(${res.sizeFormatted})이 서버에 정상 보관되었습니다.`);
-        await loadBackupsAndSettings();
       } catch (err) {
-        console.error('[DataManager] Upload file error:', err);
-        setProgressState(prev => ({ ...prev, isOpen: false }));
-        alert('백업 파일 업로드 중 오류가 발생했습니다: ' + err.message);
+        showBanner('error', '백업 파일을 읽지 못했습니다: ' + err.message);
       } finally {
-        setIsSavingServer(false);
         if (serverUploadFileInputRef.current) serverUploadFileInputRef.current.value = '';
       }
     };
     reader.readAsText(file);
   };
 
-  // 서버 백업에서 바로 불러오기 (원클릭 복원)
-  const handleRestoreFromServer = async (backup) => {
-    if (!isAdmin) {
-      alert('데이터 복원은 관리자 권한이 필요합니다.');
+  const executeUploadFileToServer = async (rawTitle, parsed, fileName, counts) => {
+    const defaultTitle = `[파일 업로드] ${String(fileName || 'backup').replace(/\.json$/i, '')}`;
+    const finalTitle = String(rawTitle || '').trim() || defaultTitle;
+    const totalCount = counts?.total || 0;
+
+    setIsSavingServer(true);
+    setProgressState({
+      isOpen: true,
+      mode: 'backup',
+      title: '백업 파일 서버 업로드 진행 중...',
+      subtitle: `[${finalTitle}] 로컬 백업 파일을 클라우드 보관함에 안전하게 등록합니다.`,
+      percent: 25,
+      currentStep: '로컬 파일 분석 및 데이터 패키징 중...',
+      currentCount: 0,
+      totalCount,
+      detail: '클라우드 청크 전송 준비...',
+      isComplete: false
+    });
+
+    try {
+      const res = await saveServerBackup(companyId, parsed, {
+        title: finalTitle,
+        memo: `로컬 파일(${fileName}) 업로드 백업`,
+        creator: currentUser?.name || '관리자',
+        creatorId: currentUser?.userId || 'admin',
+        cycleType: 'file_upload',
+        onProgress: (currentChunk, totalChunks) => {
+          const pct = 30 + Math.round((currentChunk / totalChunks) * 65);
+          setProgressState(prev => ({
+            ...prev,
+            percent: Math.min(95, pct),
+            currentStep: '클라우드 저장소 분할 업로드 중...',
+            currentCount: currentChunk,
+            totalCount: totalChunks,
+            detail: `서버 백업 청크 전송 중 (${currentChunk} / ${totalChunks} 청크)...`
+          }));
+        }
+      });
+
+      setProgressState(prev => ({
+        ...prev,
+        percent: 100,
+        currentStep: '서버 업로드 완료!',
+        currentCount: totalCount,
+        totalCount,
+        detail: `${res.title} 백업(${res.sizeFormatted}) 보관 완료`,
+        isComplete: true
+      }));
+
+      await new Promise(r => setTimeout(r, 600));
+      setProgressState(prev => ({ ...prev, isOpen: false }));
+      showBanner('success', `[서버 업로드 완료] '${res.title}' (${res.sizeFormatted})이 서버에 보관되었습니다.`);
+      await loadBackupsAndSettings();
+    } catch (err) {
+      console.error('[DataManager] Upload file error:', err);
+      setProgressState(prev => ({ ...prev, isOpen: false }));
+      showBanner('error', '백업 파일 업로드 중 오류가 발생했습니다: ' + err.message);
+    } finally {
+      setIsSavingServer(false);
+    }
+  };
+
+  const handleConfirmBackupTitleModal = async () => {
+    const { mode, inputValue, parsedData, fileName, counts } = backupTitleModal;
+    const trimmed = String(inputValue || '').trim();
+    if (!trimmed) {
+      setBackupTitleModal(prev => ({ ...prev, error: '백업 명칭을 입력해 주세요.' }));
       return;
     }
+    setBackupTitleModal(prev => ({ ...prev, isOpen: false, error: '' }));
+    if (mode === 'serverSave') {
+      await executeSaveToServer(trimmed);
+    } else if (mode === 'fileUpload') {
+      await executeUploadFileToServer(trimmed, parsedData, fileName, counts);
+    }
+  };
 
-    const confirmMsg = `[서버 백업 복원]\n\n` +
-      `선택한 백업: "${backup.title}" (${backup.date} ${backup.time})\n` +
-      `총 데이터 건수: ${backup.totalCount?.toLocaleString()}건 (${backup.sizeFormatted})\n\n` +
-      `⚠️ 주의: 현재 시스템의 모든 데이터가 이 백업 시점의 데이터로 완전히 대체됩니다.\n` +
-      `정말 이 백업으로 복원하시겠습니까?`;
+  // 서버 백업에서 바로 불러오기 (커스텀 확인 모달 오픈)
+  const handleRestoreFromServer = (backup) => {
+    if (!isAdmin) {
+      showBanner('error', '데이터 복원은 관리자 권한이 필요합니다.');
+      return;
+    }
+    setBackupConfirmModal({
+      isOpen: true,
+      mode: 'restoreServer',
+      title: '서버 백업 복원 확인',
+      message: '현재 시스템의 모든 데이터가 선택한 서버 백업 시점의 데이터로 완전히 대체됩니다.',
+      details: [
+        `백업 명칭: ${backup.title}`,
+        `저장 일시: ${backup.date} ${backup.time}`,
+        `데이터 규모: ${(backup.totalCount || 0).toLocaleString()}건 (${backup.sizeFormatted})`
+      ],
+      confirmLabel: '복원 실행',
+      confirmTone: 'primary',
+      payload: backup
+    });
+  };
 
-    if (!window.confirm(confirmMsg)) return;
-
+  const executeRestoreFromServer = async (backup) => {
     setIsRestoringServer(true);
     setProgressState({
       isOpen: true,
@@ -307,14 +418,23 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
     });
 
     try {
-      const backupData = await loadServerBackupData(companyId, backup.id);
+      const backupData = await loadServerBackupData(companyId, backup.id, {
+        onProgress: (loaded, total) => {
+          const pct = 5 + Math.round((loaded / total) * 10);
+          setProgressState(prev => ({
+            ...prev,
+            percent: Math.min(15, pct),
+            detail: `서버 백업 청크 다운로드 중 (${loaded} / ${total} 청크)...`
+          }));
+        }
+      });
       if (!backupData || typeof backupData !== 'object') {
         throw new Error('백업 데이터 내용을 읽어올 수 없습니다.');
       }
 
       setProgressState(prev => ({
         ...prev,
-        percent: 12,
+        percent: 15,
         currentStep: '백업 데이터 무결성 검증 완료',
         detail: `총 ${backup.totalCount?.toLocaleString() || ''}건 데이터 반영 준비...`
       }));
@@ -332,7 +452,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
     } catch (err) {
       console.error('[DataManager] Restore from server error:', err);
       setProgressState(prev => ({ ...prev, isOpen: false }));
-      alert('서버 백업 복원 중 오류가 발생했습니다: ' + err.message);
+      showBanner('error', '서버 백업 복원 중 오류가 발생했습니다: ' + err.message);
       setIsRestoringServer(false);
     }
   };
@@ -348,28 +468,87 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
       a.download = `server_backup_${backup.date}_${backup.id}.json`;
       a.click();
       URL.revokeObjectURL(url);
+      showBanner('success', `'${backup.title}' 백업 파일을 PC로 내려받았습니다.`);
     } catch (err) {
-      alert('백업 다운로드 중 오류가 발생했습니다: ' + err.message);
+      showBanner('error', '백업 다운로드 중 오류가 발생했습니다: ' + err.message);
     }
   };
 
-  // 서버 백업 삭제
-  const handleDeleteServerBackup = async (backup) => {
+  // 서버 백업 삭제 (커스텀 확인 모달 오픈)
+  const handleDeleteServerBackup = (backup) => {
     if (!isAdmin) {
-      alert('서버 백업 삭제는 관리자 권한이 필요합니다.');
+      showBanner('error', '서버 백업 삭제는 관리자 권한이 필요합니다.');
       return;
     }
+    setBackupConfirmModal({
+      isOpen: true,
+      mode: 'deleteServer',
+      title: '서버 백업 영구 삭제',
+      message: '선택한 서버 백업 파일을 클라우드 보관함에서 영구 삭제합니다. 삭제 후에는 복구할 수 없습니다.',
+      details: [
+        `백업 명칭: ${backup.title}`,
+        `저장 일시: ${backup.date} ${backup.time}`,
+        `용량 / 건수: ${backup.sizeFormatted} (${(backup.totalCount || 0).toLocaleString()}건)`
+      ],
+      confirmLabel: '영구 삭제',
+      confirmTone: 'danger',
+      payload: backup
+    });
+  };
 
-    if (!window.confirm(`[${backup.title}] (${backup.date}) 서버 백업 파일을 클라우드에서 영구 삭제하시겠습니까?`)) {
-      return;
-    }
-
+  const executeDeleteServerBackup = async (backup) => {
     try {
       await deleteServerBackup(companyId, backup.id);
       setServerBackups(prev => prev.filter(b => b.id !== backup.id));
-      alert('선택한 서버 백업이 성공적으로 삭제되었습니다.');
+      showBanner('success', `'${backup.title}' 서버 백업이 삭제되었습니다.`);
     } catch (err) {
-      alert('백업 삭제 중 오류가 발생했습니다: ' + err.message);
+      showBanner('error', '백업 삭제 중 오류가 발생했습니다: ' + err.message);
+    }
+  };
+
+  const executeRestoreFromFile = async ({ data, fileName }) => {
+    setProgressState({
+      isOpen: true,
+      mode: 'restore',
+      title: 'PC 백업 데이터 불러오는 중...',
+      subtitle: `[${fileName}] 파일의 데이터를 시스템에 반영합니다.`,
+      percent: 5,
+      currentStep: '백업 파일 데이터 분석 중...',
+      currentCount: 0,
+      totalCount: 0,
+      detail: '데이터 무결성 검증 및 반영 준비...',
+      isComplete: false
+    });
+
+    try {
+      const restoreRes = await onRestoreAll(data, true, (prog) => {
+        setProgressState(prev => ({
+          ...prev,
+          isOpen: true,
+          mode: 'restore',
+          title: 'PC 백업 데이터 불러오는 중...',
+          subtitle: `[${fileName}] 데이터를 데이터베이스 및 시스템에 반영하고 있습니다.`,
+          ...prog
+        }));
+      });
+      if (restoreRes && restoreRes.success === false) {
+        setProgressState(prev => ({ ...prev, isOpen: false }));
+      }
+    } catch (err) {
+      setProgressState(prev => ({ ...prev, isOpen: false }));
+      showBanner('error', '데이터 복원 중 오류가 발생했습니다: ' + err.message);
+    }
+  };
+
+  const handleExecuteConfirmModal = async () => {
+    const { mode, payload } = backupConfirmModal;
+    setBackupConfirmModal(prev => ({ ...prev, isOpen: false }));
+    if (mode === 'restoreServer' && payload) {
+      await executeRestoreFromServer(payload);
+    } else if (mode === 'restoreFile' && payload) {
+      await executeRestoreFromFile(payload);
+    } else if (mode === 'deleteServer' && payload) {
+      await executeDeleteServerBackup(payload);
     }
   };
 
@@ -407,12 +586,12 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
   // 카테고리별 개별 삭제
   const handleDeleteCategory = (catKey, catLabel) => {
     if (!isAdmin) {
-      alert(`${catLabel} 삭제는 관리자 권한이 필요합니다.`);
+      showBanner('error', `${catLabel} 삭제는 관리자 권한이 필요합니다.`);
       return;
     }
     const isPeriod = deleteMode === 'period';
     if (isPeriod && (!deleteStartDate || !deleteEndDate)) {
-      alert('삭제할 기간(시작일과 종료일)을 올바르게 선택해 주세요.');
+      showBanner('error', '삭제할 기간(시작일과 종료일)을 올바르게 선택해 주세요.');
       return;
     }
     const effectivePeriod = isPeriod && catKey !== 'partner' && catKey !== 'product';
@@ -463,7 +642,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
         quotations: ['quotations'],
         inventoryTransfer: ['inventoryTransferHistory'],
         actionLogs: ['actionLogs'],
-        schedules: ['schedules', 'actionLogs']
+        schedules: ['schedules']
       };
       const collections = colMap[catKey] || [catKey];
 
@@ -527,7 +706,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
       window.__isResettingData = false;
       console.error(`Delete ${catLabel} error:`, err);
       setProgressState(prev => ({ ...prev, isOpen: false }));
-      alert(`${catLabel} 삭제 중 오류가 발생했습니다: ` + err.message);
+      showBanner('error', `${catLabel} 삭제 중 오류가 발생했습니다: ` + err.message);
     } finally {
       setIsDeleting(false);
     }
@@ -539,56 +718,47 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
 
   const handleFileChange = (e) => {
     const file = e.target.files[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        try {
-          const data = JSON.parse(event.target.result);
-          if (!data || typeof data !== 'object') {
-            alert('올바른 데이터 파일이 아닙니다.');
-            return;
-          }
-
-          setProgressState({
-            isOpen: true,
-            mode: 'restore',
-            title: 'PC 백업 데이터 불러오는 중...',
-            subtitle: `[${file.name}] 파일의 데이터를 시스템에 반영합니다.`,
-            percent: 5,
-            currentStep: '백업 파일 데이터 분석 중...',
-            currentCount: 0,
-            totalCount: 0,
-            detail: '데이터 무결성 검증 및 반영 준비...',
-            isComplete: false
-          });
-
-          const restoreRes = await onRestoreAll(data, false, (prog) => {
-            setProgressState(prev => ({
-              ...prev,
-              isOpen: true,
-              mode: 'restore',
-              title: 'PC 백업 데이터 불러오는 중...',
-              subtitle: `[${file.name}] 데이터를 데이터베이스 및 시스템에 반영하고 있습니다.`,
-              ...prog
-            }));
-          });
-          if (restoreRes && restoreRes.success === false) {
-            setProgressState(prev => ({ ...prev, isOpen: false }));
-          }
-        } catch (err) {
-          setProgressState(prev => ({ ...prev, isOpen: false }));
-          alert('올바른 데이터 파일이 아닙니다: ' + err.message);
-        } finally {
-          if (fileInputRef.current) fileInputRef.current.value = '';
-        }
-      };
-      reader.readAsText(file);
+    if (!file) return;
+    if (!isAdmin) {
+      showBanner('error', '데이터 복원은 관리자 권한이 필요합니다.');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
     }
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const data = JSON.parse(event.target.result);
+        if (!data || typeof data !== 'object') {
+          showBanner('error', '올바른 데이터 파일이 아닙니다.');
+          return;
+        }
+        const root = data.data || data.backupData || data.erpData || data;
+        const counts = extractRecordCounts(root);
+        setBackupConfirmModal({
+          isOpen: true,
+          mode: 'restoreFile',
+          title: 'PC 백업 파일 복원 확인',
+          message: '현재 시스템의 모든 데이터가 선택한 파일의 데이터로 덮어씌워집니다. 계속하시겠습니까?',
+          details: [
+            `파일명: ${file.name}`,
+            `감지된 데이터: 약 ${(counts.total || 0).toLocaleString()}건`
+          ],
+          confirmLabel: '복원 실행',
+          confirmTone: 'primary',
+          payload: { data, fileName: file.name }
+        });
+      } catch (err) {
+        showBanner('error', '올바른 데이터 파일이 아닙니다: ' + err.message);
+      } finally {
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      }
+    };
+    reader.readAsText(file);
   };
 
   const handleClickDelete = () => {
     if (!isAdmin) {
-      alert('전체 데이터 초기화는 관리자(Admin) 계정으로 로그인한 경우에만 진행할 수 있습니다.');
+      showBanner('error', '전체 데이터 초기화는 관리자(Admin) 계정으로 로그인한 경우에만 진행할 수 있습니다.');
       return;
     }
     setAdminPassword('');
@@ -642,7 +812,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
       console.error("Delete all error:", err);
       setIsDeleting(false);
       setProgressState(prev => ({ ...prev, isOpen: false }));
-      alert('데이터 삭제 중 오류가 발생했습니다: ' + (err.message || String(err)));
+      showBanner('error', '데이터 삭제 중 오류가 발생했습니다: ' + (err.message || String(err)));
     }
   };
 
@@ -696,6 +866,38 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
             </div>
           </div>
         </div>
+
+        {/* --- 인앱 상태 안내 배너 --- */}
+        {statusBanner && (
+          <div
+            style={{
+              margin: '0 16px 12px 16px',
+              padding: '9px 12px',
+              borderRadius: '10px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              background: statusBanner.type === 'error' ? '#fef2f2' : statusBanner.type === 'success' ? '#f0fdf4' : '#eff6ff',
+              color: statusBanner.type === 'error' ? '#b91c1c' : statusBanner.type === 'success' ? '#15803d' : '#1d4ed8',
+              border: `1px solid ${statusBanner.type === 'error' ? '#fecaca' : statusBanner.type === 'success' ? '#bbf7d0' : '#bfdbfe'}`
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0 }}>
+              {statusBanner.type === 'error' ? <AlertTriangle size={15} style={{ flexShrink: 0 }} /> : <CheckCircle2 size={15} style={{ flexShrink: 0 }} />}
+              <span style={{ wordBreak: 'break-word' }}>{statusBanner.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStatusBanner(null)}
+              style={{ border: 'none', background: 'transparent', color: 'inherit', fontWeight: 800, cursor: 'pointer', fontSize: '0.8rem', padding: '2px 5px', flexShrink: 0 }}
+            >
+              닫기
+            </button>
+          </div>
+        )}
 
         {/* --- 1. 상단 4개 주요 기능 카드 그리드 --- */}
         <div className="data-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
@@ -1548,6 +1750,139 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
               <span>
                 <strong>안내:</strong> 데이터 무결성 보호를 위해 작업이 100% 완료될 때까지 브라우저 창이나 탭을 닫지 마세요.
               </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 백업 명칭 입력 커스텀 모달 (window.prompt 대체) */}
+      {backupTitleModal.isOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.6)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 100000,
+            padding: '16px'
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '360px',
+              background: '#ffffff',
+              borderRadius: '14px',
+              padding: '18px',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.3)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px', color: '#1d4ed8', fontWeight: 800, fontSize: '0.96rem' }}>
+              <CloudUpload size={18} />
+              <span>{backupTitleModal.title}</span>
+            </div>
+            <div style={{ fontSize: '0.8rem', color: '#334155', lineHeight: 1.5, background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', padding: '9px 11px' }}>
+              <div>{backupTitleModal.subtitle}</div>
+              {backupTitleModal.counts && (
+                <div style={{ marginTop: '4px', fontWeight: 700, color: '#1e40af' }}>
+                  예상 건수: 약 {(backupTitleModal.counts.total || 0).toLocaleString()}건
+                </div>
+              )}
+            </div>
+            <input
+              type="text"
+              autoFocus
+              value={backupTitleModal.inputValue}
+              onChange={(e) => setBackupTitleModal(prev => ({ ...prev, inputValue: e.target.value, error: '' }))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleConfirmBackupTitleModal();
+                } else if (e.key === 'Escape') {
+                  setBackupTitleModal(prev => ({ ...prev, isOpen: false, error: '' }));
+                }
+              }}
+              placeholder={backupTitleModal.defaultTitle}
+              style={{
+                width: '100%',
+                height: '38px',
+                borderRadius: '8px',
+                border: `1.5px solid ${backupTitleModal.error ? '#ef4444' : '#cbd5e1'}`,
+                padding: '0 10px',
+                fontSize: '0.86rem',
+                boxSizing: 'border-box'
+              }}
+            />
+            {backupTitleModal.error && <div style={{ fontSize: '0.76rem', color: '#dc2626', fontWeight: 600 }}>{backupTitleModal.error}</div>}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button type="button" onClick={() => setBackupTitleModal(prev => ({ ...prev, isOpen: false, error: '' }))} style={{ height: '36px', padding: '0 14px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', fontWeight: 700, fontSize: '0.82rem' }}>취소</button>
+              <button type="button" onClick={handleConfirmBackupTitleModal} style={{ height: '36px', padding: '0 16px', borderRadius: '8px', border: 'none', background: '#2563eb', color: '#fff', fontWeight: 800, fontSize: '0.82rem' }}>
+                {backupTitleModal.mode === 'fileUpload' ? '서버에 등록' : '백업 저장'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 백업 복원/삭제 확인 커스텀 모달 (window.confirm 대체) */}
+      {backupConfirmModal.isOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.6)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 100000,
+            padding: '16px'
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '360px',
+              background: '#ffffff',
+              borderRadius: '14px',
+              padding: '18px',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.3)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px', color: backupConfirmModal.confirmTone === 'danger' ? '#dc2626' : '#1d4ed8', fontWeight: 800, fontSize: '0.96rem' }}>
+              {backupConfirmModal.confirmTone === 'danger' ? <Trash2 size={17} /> : <AlertTriangle size={17} />}
+              <span>{backupConfirmModal.title}</span>
+            </div>
+            <div style={{
+              fontSize: '0.8rem',
+              color: '#334155',
+              lineHeight: 1.5,
+              background: backupConfirmModal.confirmTone === 'danger' ? '#fef2f2' : '#fffbeb',
+              border: `1px solid ${backupConfirmModal.confirmTone === 'danger' ? '#fecaca' : '#fde68a'}`,
+              borderRadius: '8px',
+              padding: '9px 11px'
+            }}>
+              <div style={{ fontWeight: 600 }}>{backupConfirmModal.message}</div>
+              {Array.isArray(backupConfirmModal.details) && backupConfirmModal.details.length > 0 && (
+                <ul style={{ margin: '6px 0 0 0', paddingLeft: '16px', fontSize: '0.77rem', color: '#475569' }}>
+                  {backupConfirmModal.details.map((line, idx) => (
+                    <li key={idx} style={{ marginTop: '2px' }}>{line}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button type="button" onClick={() => setBackupConfirmModal(prev => ({ ...prev, isOpen: false }))} style={{ height: '36px', padding: '0 14px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', fontWeight: 700, fontSize: '0.82rem' }}>취소</button>
+              <button type="button" onClick={handleExecuteConfirmModal} style={{ height: '36px', padding: '0 16px', borderRadius: '8px', border: 'none', background: backupConfirmModal.confirmTone === 'danger' ? '#dc2626' : '#2563eb', color: '#fff', fontWeight: 800, fontSize: '0.82rem' }}>
+                {backupConfirmModal.confirmLabel}
+              </button>
             </div>
           </div>
         </div>

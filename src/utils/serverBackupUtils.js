@@ -1,7 +1,55 @@
-import { db } from '../firebase';
-import { 
-  collection, doc, getDoc, getDocs, setDoc, deleteDoc, writeBatch 
-} from 'firebase/firestore';
+import { auth } from '../firebase';
+
+const API_ENDPOINT = '/api/server-backup';
+const CHUNK_CHAR_LIMIT = 200000;
+const UPLOAD_BATCH_SIZE = 3;
+const DOWNLOAD_BATCH_SIZE = 4;
+
+/**
+ * Call /api/server-backup with Firebase ID token authentication.
+ * Retries once with a force-refreshed token on HTTP 401.
+ */
+async function callServerBackupApi(action, payload = {}, retryAuth = true) {
+  const user = auth?.currentUser;
+  if (!user) {
+    throw new Error('로그인이 필요합니다. 다시 로그인한 뒤 시도해 주세요.');
+  }
+
+  let token = '';
+  try {
+    token = await user.getIdToken(!retryAuth);
+  } catch (err) {
+    throw new Error('인증 토큰을 가져오지 못했습니다: ' + (err?.message || String(err)));
+  }
+
+  const res = await fetch(API_ENDPOINT, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify({ action, ...payload })
+  });
+
+  if (res.status === 401 && retryAuth) {
+    return callServerBackupApi(action, payload, false);
+  }
+
+  let data = null;
+  const text = await res.text();
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = null;
+  }
+
+  if (!res.ok || !data || data.ok === false) {
+    const serverMsg = data?.error?.message || data?.error || data?.message;
+    throw new Error(serverMsg || `서버 백업 요청에 실패했습니다. (HTTP ${res.status})`);
+  }
+
+  return data;
+}
 
 /**
  * Format bytes to readable string (e.g. 1.2 MB, 450 KB)
@@ -30,6 +78,8 @@ export const extractRecordCounts = (data) => {
     quotations: Array.isArray(data.quotations) ? data.quotations.length : 0,
     inventoryTransfers: Array.isArray(data.inventoryTransferHistory) ? data.inventoryTransferHistory.length : 0,
     inventoryAdjustments: Array.isArray(data.inventoryAdjustments) ? data.inventoryAdjustments.length : 0,
+    stockTransferRequests: Array.isArray(data.stockTransferRequests) ? data.stockTransferRequests.length : 0,
+    returnRequests: Array.isArray(data.returnRequests) ? data.returnRequests.length : 0,
     actionLogs: Array.isArray(data.actionLogs) ? data.actionLogs.length : 0,
     schedules: Array.isArray(data.schedules) ? data.schedules.length : 0,
     warehouses: Array.isArray(data.warehouses) ? data.warehouses.length : 0,
@@ -40,11 +90,11 @@ export const extractRecordCounts = (data) => {
 };
 
 /**
- * Save full ERP backup to Firestore server
- * Automatically splits into subcollection chunks if payload exceeds 700KB to prevent 1MB document limit!
+ * Save full ERP backup to server via /api/server-backup.
+ * Splits payload into 200,000-char chunks (~350-550KB UTF-8) and uploads 3 chunks per request.
  */
 export const saveServerBackup = async (companyId, backupData, options = {}) => {
-  if (!companyId || !db) throw new Error('회원사 식별자(companyId)가 누락되었습니다.');
+  if (!companyId) throw new Error('회원사 식별자(companyId)가 누락되었습니다.');
   if (!backupData || typeof backupData !== 'object') throw new Error('백업할 데이터가 올바르지 않습니다.');
 
   const now = new Date();
@@ -60,8 +110,8 @@ export const saveServerBackup = async (companyId, backupData, options = {}) => {
   const sizeBytes = new Blob([jsonStr]).size;
   const sizeFormatted = formatBytes(sizeBytes);
 
-  const CHUNK_CHAR_LIMIT = 500000; // ~500KB per chunk
-  const isChunked = jsonStr.length > 700000;
+  const isChunked = true;
+  const totalChunks = Math.max(1, Math.ceil(jsonStr.length / CHUNK_CHAR_LIMIT));
 
   const metadata = {
     id: backupId,
@@ -72,53 +122,44 @@ export const saveServerBackup = async (companyId, backupData, options = {}) => {
     time: timeStr,
     creator: options.creator || '관리자',
     creatorId: options.creatorId || 'admin',
-    cycleType: options.cycleType || 'manual', // 'manual' | 'daily' | 'weekly' | 'monthly'
+    cycleType: options.cycleType || 'manual',
     recordCounts: counts,
     totalCount: counts.total,
     sizeBytes,
     sizeFormatted,
     isChunked,
+    chunkCount: totalChunks,
     companyId
   };
 
-  const backupDocRef = doc(db, 'companies', companyId, 'serverBackups', backupId);
-
-  if (!isChunked) {
-    // Small enough to store in single document
-    await setDoc(backupDocRef, {
-      ...metadata,
-      data: backupData
-    });
-  } else {
-    // Large document: store metadata in main doc, chunks in subcollection
-    const totalChunks = Math.ceil(jsonStr.length / CHUNK_CHAR_LIMIT);
-    await setDoc(backupDocRef, {
-      ...metadata,
-      chunkCount: totalChunks,
-      data: null
-    });
-
-    const batch = writeBatch(db);
-    for (let i = 0; i < totalChunks; i++) {
-      const chunkStr = jsonStr.slice(i * CHUNK_CHAR_LIMIT, (i + 1) * CHUNK_CHAR_LIMIT);
-      const chunkRef = doc(db, 'companies', companyId, 'serverBackups', backupId, 'chunks', String(i));
-      batch.set(chunkRef, {
-        chunkIndex: i,
-        content: chunkStr
+  for (let i = 0; i < totalChunks; i += UPLOAD_BATCH_SIZE) {
+    const end = Math.min(i + UPLOAD_BATCH_SIZE, totalChunks);
+    const chunks = [];
+    for (let j = i; j < end; j++) {
+      chunks.push({
+        chunkIndex: j,
+        content: jsonStr.slice(j * CHUNK_CHAR_LIMIT, (j + 1) * CHUNK_CHAR_LIMIT)
       });
     }
-    await batch.commit();
+    await callServerBackupApi('saveChunks', {
+      companyId,
+      backupId,
+      chunks
+    });
+    if (typeof options.onProgress === 'function') {
+      try {
+        options.onProgress(end, totalChunks);
+      } catch {
+        // ignore progress callback error
+      }
+    }
   }
 
-  // Update backup settings last backup timestamp
-  try {
-    await setDoc(doc(db, 'companies', companyId, 'settings', 'backupSettings'), {
-      lastBackupDate: todayStr,
-      lastBackupTime: timeStr,
-      lastBackupId: backupId,
-      lastBackupSize: sizeFormatted
-    }, { merge: true });
-  } catch (e) {}
+  await callServerBackupApi('finalizeBackup', {
+    companyId,
+    backupId,
+    metadata
+  });
 
   return {
     ...metadata,
@@ -129,67 +170,67 @@ export const saveServerBackup = async (companyId, backupData, options = {}) => {
 /**
  * Fetch list of all server backups (metadata only for speed)
  */
-export const fetchServerBackups = async (companyId) => {
-  if (!companyId || !db) return [];
+export const fetchServerBackups = async (companyId, options = {}) => {
+  if (!companyId) return [];
   try {
-    const colRef = collection(db, 'companies', companyId, 'serverBackups');
-    const snap = await getDocs(colRef);
-    if (snap.empty) return [];
-
-    const list = snap.docs.map(docSnap => {
-      const d = docSnap.data();
-      return {
-        id: d.id || docSnap.id,
-        title: d.title || `백업 (${d.date || ''})`,
-        memo: d.memo || '',
-        createdAt: d.createdAt || '',
-        date: d.date || '',
-        time: d.time || '',
-        creator: d.creator || '관리자',
-        creatorId: d.creatorId || '',
-        cycleType: d.cycleType || 'manual',
-        recordCounts: d.recordCounts || {},
-        totalCount: d.totalCount || 0,
-        sizeBytes: d.sizeBytes || 0,
-        sizeFormatted: d.sizeFormatted || '0 B',
-        isChunked: Boolean(d.isChunked),
-        chunkCount: d.chunkCount || 0
-      };
-    });
-
-    // Sort descending by createdAt
+    const res = await callServerBackupApi('list', { companyId });
+    const list = Array.isArray(res.backups) ? res.backups : [];
     list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     return list;
   } catch (err) {
     console.error('[ServerBackup] Fetch list error:', err);
+    if (options.throwOnError) throw err;
     return [];
   }
 };
 
 /**
- * Load full backup payload from server (recombining chunks if needed)
+ * Load full backup payload from server (recombining chunks in batches)
  */
-export const loadServerBackupData = async (companyId, backupId) => {
-  if (!companyId || !backupId || !db) throw new Error('백업 식별자가 누락되었습니다.');
+export const loadServerBackupData = async (companyId, backupId, options = {}) => {
+  if (!companyId || !backupId) throw new Error('백업 식별자가 누락되었습니다.');
 
-  const backupDocRef = doc(db, 'companies', companyId, 'serverBackups', backupId);
-  const snap = await getDoc(backupDocRef);
-  if (!snap.exists()) throw new Error('해당 백업 파일을 서버에서 찾을 수 없습니다.');
-
-  const meta = snap.data();
-  if (!meta.isChunked && meta.data) {
-    return meta.data;
+  const metaRes = await callServerBackupApi('loadBackupMeta', { companyId, backupId });
+  const meta = metaRes.metadata || {};
+  if (!meta.isChunked && metaRes.data) {
+    return metaRes.data;
   }
 
-  // If chunked, fetch and reconstruct chunks
-  const chunksColRef = collection(db, 'companies', companyId, 'serverBackups', backupId, 'chunks');
-  const chunksSnap = await getDocs(chunksColRef);
-  if (chunksSnap.empty) throw new Error('백업 데이터 청크를 불러올 수 없습니다.');
+  const expectedCount = Math.max(0, Number(meta.chunkCount) || 0);
+  const collected = [];
+  let startIndex = 0;
 
-  const chunks = chunksSnap.docs.map(d => d.data());
-  chunks.sort((a, b) => Number(a.chunkIndex) - Number(b.chunkIndex));
+  while (true) {
+    const chunkRes = await callServerBackupApi('loadBackupChunks', {
+      companyId,
+      backupId,
+      startIndex,
+      count: DOWNLOAD_BATCH_SIZE
+    });
+    const batch = Array.isArray(chunkRes.chunks) ? chunkRes.chunks : [];
+    if (batch.length === 0) break;
 
-  const fullJsonStr = chunks.map(c => c.content || '').join('');
+    collected.push(...batch);
+    if (typeof options.onProgress === 'function' && expectedCount > 0) {
+      try {
+        options.onProgress(Math.min(collected.length, expectedCount), expectedCount);
+      } catch {
+        // ignore progress callback error
+      }
+    }
+
+    if (chunkRes.fallbackAll) break;
+    startIndex += DOWNLOAD_BATCH_SIZE;
+    if (expectedCount > 0 && startIndex >= expectedCount) break;
+    if (batch.length < DOWNLOAD_BATCH_SIZE && expectedCount === 0) break;
+  }
+
+  if (collected.length === 0) {
+    throw new Error('백업 데이터 청크를 불러올 수 없습니다.');
+  }
+
+  collected.sort((a, b) => Number(a.chunkIndex) - Number(b.chunkIndex));
+  const fullJsonStr = collected.map((c) => c.content || '').join('');
   return JSON.parse(fullJsonStr);
 };
 
@@ -197,25 +238,8 @@ export const loadServerBackupData = async (companyId, backupId) => {
  * Delete a server backup
  */
 export const deleteServerBackup = async (companyId, backupId) => {
-  if (!companyId || !backupId || !db) return false;
-
-  const backupDocRef = doc(db, 'companies', companyId, 'serverBackups', backupId);
-  const snap = await getDoc(backupDocRef);
-  if (!snap.exists()) return true;
-
-  const meta = snap.data();
-  if (meta.isChunked) {
-    try {
-      const chunksSnap = await getDocs(collection(db, 'companies', companyId, 'serverBackups', backupId, 'chunks'));
-      const batch = writeBatch(db);
-      chunksSnap.docs.forEach(d => batch.delete(d.ref));
-      await batch.commit();
-    } catch (e) {
-      console.warn('[ServerBackup] Delete chunks error:', e);
-    }
-  }
-
-  await deleteDoc(backupDocRef);
+  if (!companyId || !backupId) return false;
+  await callServerBackupApi('deleteBackup', { companyId, backupId });
   return true;
 };
 
@@ -224,18 +248,24 @@ export const deleteServerBackup = async (companyId, backupId) => {
  */
 export const getBackupSettings = async (companyId) => {
   const defaultSettings = {
-    autoBackupCycle: 'daily', // 'manual' | 'daily' | 'weekly' | 'monthly'
+    autoBackupCycle: 'daily',
     lastAutoBackupDate: null,
     lastAutoBackupTime: null,
     keepDays: 90
   };
 
-  if (!companyId || !db) return defaultSettings;
+  if (!companyId) return defaultSettings;
 
   try {
-    const snap = await getDoc(doc(db, 'companies', companyId, 'settings', 'backupSettings'));
-    if (snap.exists()) {
-      return { ...defaultSettings, ...snap.data() };
+    const res = await callServerBackupApi('getSettings', { companyId });
+    if (res.settings && typeof res.settings === 'object') {
+      const merged = { ...defaultSettings, ...res.settings };
+      try {
+        localStorage.setItem(`backupSettings_${companyId}`, JSON.stringify(merged));
+      } catch {
+        // ignore storage quota errors
+      }
+      return merged;
     }
   } catch (e) {
     console.warn('[ServerBackup] getBackupSettings error:', e);
@@ -244,7 +274,9 @@ export const getBackupSettings = async (companyId) => {
   try {
     const local = localStorage.getItem(`backupSettings_${companyId}`);
     if (local) return { ...defaultSettings, ...JSON.parse(local) };
-  } catch (e) {}
+  } catch {
+    // ignore parse error
+  }
 
   return defaultSettings;
 };
@@ -253,10 +285,14 @@ export const getBackupSettings = async (companyId) => {
  * Save company auto-backup settings
  */
 export const saveBackupSettings = async (companyId, settings) => {
-  if (!companyId || !db) return;
+  if (!companyId) return;
   try {
-    await setDoc(doc(db, 'companies', companyId, 'settings', 'backupSettings'), settings, { merge: true });
-    localStorage.setItem(`backupSettings_${companyId}`, JSON.stringify(settings));
+    await callServerBackupApi('saveSettings', { companyId, settings });
+    try {
+      localStorage.setItem(`backupSettings_${companyId}`, JSON.stringify(settings));
+    } catch {
+      // ignore storage quota errors
+    }
   } catch (e) {
     console.error('[ServerBackup] saveBackupSettings error:', e);
     throw e;
@@ -298,7 +334,7 @@ export const checkAndRunAutoBackup = async (companyId, fullData, currentUser) =>
     }
 
     if (isDue) {
-      console.log(`[ServerBackup] 🚀 Automatic ${cycle} backup triggered for company ${companyId}`);
+      console.log(`[ServerBackup] Automatic ${cycle} backup triggered for company ${companyId}`);
       const res = await saveServerBackup(companyId, fullData, {
         title: `[자동 정기 백업] ${todayStr} (${cycle === 'daily' ? '매일' : cycle === 'weekly' ? '매주' : '매월'})`,
         memo: '시스템 주기별 자동 백업',
