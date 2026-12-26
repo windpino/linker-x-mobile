@@ -22,7 +22,7 @@ const KOREAN_TO_CAPABILITY = {
   loading: ['상차목록', '상차', '모바일_상차'],
   delivery: ['배송', '배송순서', '차량관리'],
   invoices: ['매출전표', '매출 전표', '매출전표내역', '매출원장', '매출처 미수금현황', '매입전표', '매입전표 등록', '매입원장', '매입전표 관리', '매입처미지급현황', '입금전표발행', '출금전표발행', '계좌관리', '금전출납부', '경비출금', '특별단가관리', '거래처별 특별단가 관리', '모바일_매출전표발행'],
-  inventory: ['실재고 입력', '재고이동', '재고조정 (손실처리)', '재고 불일치 현황', '재고보고서', '일자별 재고현황', '최종 재고', '매입처별 재고현황', '창고별 기초재고 일괄설정', '모바일_재고이동'],
+  inventory: ['실재고 입력', '재고이동', '재고조정 (손실처리)', '재고 불일치 현황', '재고보고서', '일자별 재고현황', '최종 재고', '매입처별 재고현황', '창고별 기초재고 일괄설정', '모바일_재고이동', '반품·손실 통합 접수/이관', '반품손실접수'],
   catalog: ['품목등록', '품목관리', '품목등록/관리', '창고관리', '차량관리', '거래처등록', '거래처관리', '거래처등록/관리', '모바일_상품등록', '모바일_거래처등록'],
   reports: ['매출보고서', '종합매출보고서', '수주보고서', '입출금보고서', '결산보고서', '전표수정/삭제 보고서', '직원 실적 보고서', '미수금 보고서', '미수금관리', '세금신고 지원 보고서', '전표 변경 삭제 현황', '최근 처리 현황', '최근 처리 현황 보고서']
 };
@@ -583,13 +583,13 @@ export async function handleUpdateMembership(adminDb, account, decoded, data, de
     : normalizeStaffPermissions(data?.permissions || target.permissions);
   const nowIso = new Date().toISOString();
 
-  await targetMemRef.set({
+  await targetMemRef.update({
     role: nextRole,
     permissions: nextPerms,
     status: targetStatus,
     updatedBy: account.uid,
     updatedAt: nowIso
-  }, { merge: true });
+  });
 
   if (target.role !== 'partner' && target.legacyId) {
     const patch = {
@@ -599,7 +599,7 @@ export async function handleUpdateMembership(adminDb, account, decoded, data, de
       isMasterAdmin: nextRole === 'tenant_admin',
       membershipStatus: targetStatus,
       resigned: targetStatus === 'resigned',
-      ...(nextRole === 'tenant_admin' ? { permissions: { ...fullAdminPerms } } : {}),
+      permissions: nextRole === 'tenant_admin' ? { ...fullAdminPerms } : nextPerms,
       updatedAt: nowIso
     };
     const staffRef = adminDb.doc(`companies/${cid}/staffList/${target.legacyId}`);

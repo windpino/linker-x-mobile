@@ -19,7 +19,7 @@ export function canWriteCollection(m,col){
  const writeMap={products:['catalog'],categories:['catalog'],warehouses:['catalog'],vehicles:['catalog'],vehicleLogs:['loading','delivery'],salesInvoices:['invoices'],purchaseInvoices:['invoices'],accounts:['invoices'],expenses:['invoices'],specialPrices:['invoices'],actionLogs:['orders','loading','delivery','invoices','inventory']};
  return !!collectionPolicy[col]&&hasCapability(m,writeMap[col]||collectionPolicy[col].filter(k=>k!=='reports'));
 }
-const secrets=/password|passwd|^pwd$|token|credential|api.?key|secret|authUid|permissions|^role$|isPlatform|isCompanyAdmin|allowAllEditDelete|allowSpecialPriceSave/i;
+const secrets=/password|passwd|^pwd$|token|credential|api.?key|secret|authUid|^role$|isPlatform|isCompanyAdmin|allowAllEditDelete|allowSpecialPriceSave/i;
 export function publicBusiness(value){
  if(Array.isArray(value))return value.filter(v=>v!==undefined).map(publicBusiness);
  if(value && typeof value==='object'){

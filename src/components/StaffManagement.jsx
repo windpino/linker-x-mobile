@@ -486,23 +486,19 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
       }
 
       if (!isNewStaff && finalData.linkedUid && finalData.linkedUid !== currentUser?.authUid) {
-        const wasAdmin = isCompanyAdminIdentity(editingStaff, companyInfo);
         const nowAdmin = isCompanyAdminIdentity(finalData, companyInfo);
-        const permsChanged = JSON.stringify(editingStaff?.permissions || {}) !== JSON.stringify(finalData.permissions || {});
-        if (wasAdmin !== nowAdmin || permsChanged) {
-          try {
-            await callAuth('updateMembership', {
-              companyId,
-              uid: finalData.linkedUid,
-              status: 'active',
-              targetRole: nowAdmin ? 'tenant_admin' : 'tenant_staff',
-              permissions: finalData.permissions || {}
-            });
-            fetchSeatSummary();
-          } catch (memErr) {
-            console.warn('Mobile membership role sync warning:', memErr);
-            alert('직원 카드는 저장되었으나 서버 권한 동기화에 실패했습니다: ' + (memErr?.message || ''));
-          }
+        try {
+          await callAuth('updateMembership', {
+            companyId,
+            uid: finalData.linkedUid,
+            status: 'active',
+            targetRole: nowAdmin ? 'tenant_admin' : 'tenant_staff',
+            permissions: finalData.permissions || {}
+          });
+          fetchSeatSummary();
+        } catch (memErr) {
+          console.warn('Mobile membership role sync warning:', memErr);
+          alert('직원 카드는 저장되었으나 서버 권한 동기화에 실패했습니다: ' + (memErr?.message || ''));
         }
       }
 
