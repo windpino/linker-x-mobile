@@ -176,6 +176,9 @@ const ReturnManagementModal = ({
   const [mode, setMode] = useState(() => resolveSafeMode(initialMode));
   const [invoiceTab, setInvoiceTab] = useState('pending');
   const [invoiceTypeFilter, setInvoiceTypeFilter] = useState('all');
+  const [invoiceStartDate, setInvoiceStartDate] = useState('');
+  const [invoiceEndDate, setInvoiceEndDate] = useState('');
+  const [invoiceSearchQ, setInvoiceSearchQ] = useState('');
 
   const [previewPhoto, setPreviewPhoto] = useState(null);
   const [handoverTarget, setHandoverTarget] = useState(null);
@@ -459,19 +462,44 @@ const ReturnManagementModal = ({
   const pendingRequests = useMemo(() => sortedRequests.filter((r) => r.status === REQUEST_STATUS.PENDING), [sortedRequests]);
   const historyRequests = useMemo(() => sortedRequests.filter((r) => r.status !== REQUEST_STATUS.PENDING), [sortedRequests]);
   const visiblePending = useMemo(() => {
-    if (invoiceTypeFilter === 'all') return pendingRequests;
-    if (invoiceTypeFilter === 'claim_only') {
-      return pendingRequests.filter((r) => Boolean(r.isLiabilityClaim || getLiabilityTagMeta(normalizeLiabilityTag(r.liabilityTag)).isClaim));
-    }
-    return pendingRequests.filter((r) => normalizeReturnRecordType(r.type) === invoiceTypeFilter);
-  }, [pendingRequests, invoiceTypeFilter]);
+    const q = invoiceSearchQ.trim().toLowerCase();
+    return pendingRequests.filter((r) => {
+      if (invoiceTypeFilter === 'claim_only') {
+        if (!(r.isLiabilityClaim || getLiabilityTagMeta(normalizeLiabilityTag(r.liabilityTag)).isClaim)) return false;
+      } else if (invoiceTypeFilter !== 'all' && normalizeReturnRecordType(r.type) !== invoiceTypeFilter) {
+        return false;
+      }
+      const rDate = String(r.date || '').slice(0, 10);
+      if (invoiceStartDate && rDate && rDate < invoiceStartDate) return false;
+      if (invoiceEndDate && rDate && rDate > invoiceEndDate) return false;
+      if (q) {
+        const itemsText = (r.items || []).map((it) => `${it.productNameSnapshot || it.name || ''} ${it.lotNo || ''}`).join(' ');
+        const haystack = `${r.partner || ''} ${r.sourceWarehouse || ''} ${r.restockWarehouse || ''} ${r.reason || ''} ${r.originalInvoiceId || ''} ${r.sourceRef?.sessionId || ''} ${r.claimTarget || ''} ${itemsText}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [pendingRequests, invoiceTypeFilter, invoiceStartDate, invoiceEndDate, invoiceSearchQ]);
+
   const visibleHistory = useMemo(() => {
-    if (invoiceTypeFilter === 'all') return historyRequests;
-    if (invoiceTypeFilter === 'claim_only') {
-      return historyRequests.filter((r) => Boolean(r.isLiabilityClaim || getLiabilityTagMeta(normalizeLiabilityTag(r.liabilityTag)).isClaim));
-    }
-    return historyRequests.filter((r) => normalizeReturnRecordType(r.type) === invoiceTypeFilter);
-  }, [historyRequests, invoiceTypeFilter]);
+    const q = invoiceSearchQ.trim().toLowerCase();
+    return historyRequests.filter((r) => {
+      if (invoiceTypeFilter === 'claim_only') {
+        if (!(r.isLiabilityClaim || getLiabilityTagMeta(normalizeLiabilityTag(r.liabilityTag)).isClaim)) return false;
+      } else if (invoiceTypeFilter !== 'all' && normalizeReturnRecordType(r.type) !== invoiceTypeFilter) {
+        return false;
+      }
+      const rDate = String(r.date || '').slice(0, 10);
+      if (invoiceStartDate && rDate && rDate < invoiceStartDate) return false;
+      if (invoiceEndDate && rDate && rDate > invoiceEndDate) return false;
+      if (q) {
+        const itemsText = (r.items || []).map((it) => `${it.productNameSnapshot || it.name || ''} ${it.lotNo || ''}`).join(' ');
+        const haystack = `${r.partner || ''} ${r.sourceWarehouse || ''} ${r.restockWarehouse || ''} ${r.reason || ''} ${r.originalInvoiceId || ''} ${r.sourceRef?.sessionId || ''} ${r.claimTarget || ''} ${itemsText}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [historyRequests, invoiceTypeFilter, invoiceStartDate, invoiceEndDate, invoiceSearchQ]);
 
   const analyticsResult = useMemo(() => aggregateReturnsAndLosses({
     companyId,
@@ -730,8 +758,8 @@ const ReturnManagementModal = ({
         {mode === 'invoice' && isAdmin && (
           <>
             <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
-              <button type="button" onClick={() => setInvoiceTab('pending')} style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: invoiceTab === 'pending' ? '#dc2626' : '#fff', color: invoiceTab === 'pending' ? '#fff' : '#475569', fontSize: '0.76rem', fontWeight: 700, whiteSpace: 'nowrap' }}>대기 ({pendingRequests.length})</button>
-              <button type="button" onClick={() => setInvoiceTab('issued')} style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: invoiceTab === 'issued' ? '#1e293b' : '#fff', color: invoiceTab === 'issued' ? '#fff' : '#475569', fontSize: '0.76rem', fontWeight: 700, whiteSpace: 'nowrap' }}>완료·반려 ({historyRequests.length})</button>
+              <button type="button" onClick={() => setInvoiceTab('pending')} style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: invoiceTab === 'pending' ? '#dc2626' : '#fff', color: invoiceTab === 'pending' ? '#fff' : '#475569', fontSize: '0.76rem', fontWeight: 700, whiteSpace: 'nowrap' }}>대기 ({visiblePending.length})</button>
+              <button type="button" onClick={() => setInvoiceTab('issued')} style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: invoiceTab === 'issued' ? '#1e293b' : '#fff', color: invoiceTab === 'issued' ? '#fff' : '#475569', fontSize: '0.76rem', fontWeight: 700, whiteSpace: 'nowrap' }}>완료·반려 ({visibleHistory.length})</button>
               <select value={invoiceTypeFilter} onChange={(e) => setInvoiceTypeFilter(e.target.value)} style={{ ...SELECT_STYLE, height: '30px', lineHeight: '28px', width: '120px', fontSize: '0.74rem' }}>
                 <option value="all">유형: 전체</option>
                 <option value="return_request">회수 반품</option>
@@ -740,6 +768,36 @@ const ReturnManagementModal = ({
                 <option value="claim_only">변상청구</option>
               </select>
             </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', background: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '8px' }}>
+              <div style={{ display: 'flex', gap: '4px', overflowX: 'auto' }}>
+                {[
+                  { label: '전체', s: '', e: '' },
+                  { label: '오늘', s: getTodayStr(), e: getTodayStr() },
+                  { label: '7일', s: addDaysStr(getTodayStr(), -6), e: getTodayStr() },
+                  { label: '이번달', s: getMonthStartStr(), e: getTodayStr() },
+                  { label: '3개월', s: addDaysStr(getTodayStr(), -89), e: getTodayStr() }
+                ].map((p) => {
+                  const active = invoiceStartDate === p.s && invoiceEndDate === p.e;
+                  return (
+                    <button key={p.label} type="button" onClick={() => { setInvoiceStartDate(p.s); setInvoiceEndDate(p.e); }} style={{ padding: '4px 8px', borderRadius: '6px', border: `1px solid ${active ? '#dc2626' : '#cbd5e1'}`, background: active ? '#fef2f2' : '#f8fafc', color: active ? '#dc2626' : '#475569', fontSize: '0.72rem', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>{p.label}</button>
+                  );
+                })}
+              </div>
+              <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
+                <input type="date" value={invoiceStartDate} onChange={(e) => setInvoiceStartDate(e.target.value)} style={{ flex: 1, minWidth: 0, height: '30px', padding: '0 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.75rem' }} />
+                <span style={{ color: '#64748b', fontSize: '0.75rem' }}>~</span>
+                <input type="date" value={invoiceEndDate} onChange={(e) => setInvoiceEndDate(e.target.value)} style={{ flex: 1, minWidth: 0, height: '30px', padding: '0 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.75rem' }} />
+              </div>
+              <div style={{ display: 'flex', gap: '5px' }}>
+                <input type="text" value={invoiceSearchQ} onChange={(e) => setInvoiceSearchQ(e.target.value)} placeholder="거래처·창고·품목·사유 검색" style={{ flex: 1, height: '30px', padding: '0 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.76rem', boxSizing: 'border-box' }} />
+                {(invoiceStartDate || invoiceEndDate || invoiceSearchQ) && (
+                  <button type="button" onClick={() => { setInvoiceStartDate(''); setInvoiceEndDate(''); setInvoiceSearchQ(''); }} style={{ height: '30px', padding: '0 9px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', color: '#475569', fontSize: '0.72rem', fontWeight: 700, whiteSpace: 'nowrap' }}>초기화</button>
+                )}
+              </div>
+            </div>
+            {(invoiceTab === 'pending' ? visiblePending : visibleHistory).length === 0 && (
+              <div style={{ padding: '24px', textAlign: 'center', color: '#94a3b8', background: '#fff', borderRadius: '9px', border: '1px solid #e2e8f0', fontSize: '0.8rem' }}>조건에 맞는 항목이 없습니다.</div>
+            )}
             {(invoiceTab === 'pending' ? visiblePending : visibleHistory).map((req) => {
               const rType = normalizeReturnRecordType(req.type);
               const isReqReturn = rType === RETURN_RECORD_TYPES.RETURN_REQUEST;
