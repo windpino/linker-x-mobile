@@ -52,15 +52,33 @@
 .mobile-brand-wordmark strong { font-size: 1.2rem; letter-spacing: -0.04em; }
 .mobile-brand-wordmark strong b { color: #43d1fc; }
 .mobile-brand-wordmark > span { color: #c1d8f9; font-size: 0.53rem; letter-spacing: 0.15em; }
-.mobile-brand-company {
+.mobile-brand-meta {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
   min-width: 0;
   border-inline-start: 1px solid #446298;
   padding-inline-start: 8px;
+  line-height: 1.15;
+}
+.mobile-brand-company {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #c1d8f9;
-  font-size: 0.68rem;
+  color: #e8f1ff;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.mobile-brand-user {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #7dd3fc;
+  font-size: 0.64rem;
+  font-weight: 600;
 }
 .mobile-topbar-actions { flex: none; gap: 0; }
 .mobile-topbar-actions button {

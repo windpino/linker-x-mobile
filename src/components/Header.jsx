@@ -688,8 +688,21 @@ const Header = ({
           <strong>Linker <b>X</b></strong>
           <span>ERP SYSTEM</span>
         </div>
-        {companyName && companyName !== 'Link X' && (
-          <span className="mobile-brand-company" title={companyName}>{companyName}</span>
+        {((companyName && companyName !== 'Link X') || currentUser?.name) && (
+          <div className="mobile-brand-meta">
+            {companyName && companyName !== 'Link X' && (
+              <span className="mobile-brand-company" title={companyName}>{companyName}</span>
+            )}
+            {currentUser?.name && (
+              <span
+                className="mobile-brand-user"
+                title={`${currentUser.name}${currentUser.jobTitle ? ` ${currentUser.jobTitle}` : ''}`}
+              >
+                {currentUser.name}
+                {currentUser.jobTitle ? ` ${currentUser.jobTitle}` : ''}
+              </span>
+            )}
+          </div>
         )}
       </div>
       <div className="mobile-topbar-actions">
