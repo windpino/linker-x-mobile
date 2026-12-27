@@ -24,10 +24,10 @@ const PhysicalInventoryInput = ({
   const [selectedWarehouse, setSelectedWarehouse] = useState(initialWarehouse || warehouses[0]?.name || '');
   const [searchTerm, setSearchTerm] = useState(initialSearchTerm || '');
   const [categoryLarge, setCategoryLarge] = useState('전체');
-  const [statusFilter, setStatusFilter] = useState('all'); // 'all', 'entered', 'empty', 'diff'
+  const [onlyEnteredItems, setOnlyEnteredItems] = useState(true);
 
-  // Search triggered state
-  const [hasSearched, setHasSearched] = useState(Boolean(initialSearchTerm));
+  // Search triggered state (default true so entered items show immediately on open)
+  const [hasSearched, setHasSearched] = useState(true);
   const [appliedWarehouse, setAppliedWarehouse] = useState(initialWarehouse || warehouses[0]?.name || '');
   const [appliedSearchTerm, setAppliedSearchTerm] = useState(initialSearchTerm || '');
   const [appliedCategoryLarge, setAppliedCategoryLarge] = useState('전체');
@@ -84,6 +84,7 @@ const PhysicalInventoryInput = ({
     setAppliedWarehouse(selectedWarehouse);
     setAppliedSearchTerm(searchTerm.trim());
     setAppliedCategoryLarge(categoryLarge);
+    setOnlyEnteredItems(false);
   };
 
   const uniqueProducts = useMemo(() => {
@@ -193,18 +194,13 @@ const PhysicalInventoryInput = ({
         if (!matches) return false;
       }
 
-      const bookStock = getBookStock(p.name, appliedWarehouse);
       const isEntered = editedCounts[p.name] !== undefined && editedCounts[p.name] !== '';
-      const physicalStock = isEntered ? Number(editedCounts[p.name]) : bookStock;
-      const diff = physicalStock - bookStock;
 
-      if (statusFilter === 'entered' && !isEntered) return false;
-      if (statusFilter === 'empty' && isEntered) return false;
-      if (statusFilter === 'diff' && diff === 0) return false;
+      if (onlyEnteredItems && !isEntered) return false;
 
       return true;
     });
-  }, [uniqueProducts, hasSearched, appliedCategoryLarge, appliedSearchTerm, appliedWarehouse, getBookStock, editedCounts, statusFilter]);
+  }, [uniqueProducts, hasSearched, appliedCategoryLarge, appliedSearchTerm, editedCounts, onlyEnteredItems]);
 
   const handleCountChange = (productName, val) => {
     if (val === '') {
@@ -371,7 +367,11 @@ const PhysicalInventoryInput = ({
           <div className="mobile-controls-row">
             <select 
               value={selectedWarehouse} 
-              onChange={(e) => setSelectedWarehouse(e.target.value)}
+              onChange={(e) => {
+                setSelectedWarehouse(e.target.value);
+                setAppliedWarehouse(e.target.value);
+                setHasSearched(true);
+              }}
               className="mobile-wh-select"
             >
               {warehouses.map(w => (
@@ -381,7 +381,14 @@ const PhysicalInventoryInput = ({
 
             <select 
               value={categoryLarge} 
-              onChange={(e) => setCategoryLarge(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setCategoryLarge(val);
+                setAppliedCategoryLarge(val);
+                setAppliedWarehouse(selectedWarehouse);
+                setHasSearched(true);
+                if (val !== '전체') setOnlyEnteredItems(false);
+              }}
               className="mobile-cat-select"
             >
               <option value="전체">전체 카테고리</option>
@@ -547,22 +554,34 @@ const PhysicalInventoryInput = ({
             )}
           </div>
 
-          <div className="mobile-tabs-row">
-            {[
-              { id: 'all', label: `전체 (${hasSearched ? summary.totalItems : 0})` },
-              { id: 'entered', label: `입력 (${hasSearched ? summary.enteredItems : 0})` },
-              { id: 'empty', label: `미입력 (${hasSearched ? summary.unenteredItems : 0})` },
-              { id: 'diff', label: `차이 (${hasSearched ? summary.diffItemsCount : 0})` }
-            ].map(tab => (
-              <button 
-                key={tab.id}
-                type="button"
-                className={`mobile-tab-btn ${statusFilter === tab.id ? 'active' : ''} ${tab.id === 'diff' ? 'tab-diff' : ''}`}
-                onClick={() => setStatusFilter(tab.id)}
-              >
-                {tab.label}
-              </button>
-            ))}
+          <div className="mobile-tabs-row" style={{ alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '5px 10px',
+                borderRadius: '7px',
+                border: `1px solid ${onlyEnteredItems ? '#2563eb' : '#cbd5e1'}`,
+                backgroundColor: onlyEnteredItems ? '#eff6ff' : '#ffffff',
+                color: onlyEnteredItems ? '#1d4ed8' : '#334155',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                userSelect: 'none'
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={onlyEnteredItems}
+                onChange={(e) => setOnlyEnteredItems(e.target.checked)}
+                style={{ accentColor: '#2563eb', margin: 0, width: '14px', height: '14px' }}
+              />
+              <span>실재고 입력한 품목만</span>
+            </label>
+            <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600 }}>
+              표시: <strong style={{ color: '#0f172a' }}>{filteredProducts.length}개</strong>
+            </span>
           </div>
         </div>
 
