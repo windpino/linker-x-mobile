@@ -1095,8 +1095,8 @@ export const saveOrderLoadingAtomicBatch = async (companyId, { inventory, invent
     return { batched: false };
   }
 
-  const MAX_CHUNK_BYTES = 240000;
-  const MAX_ITEMS_PER_CHUNK = 250;
+  const MAX_CHUNK_BYTES = 450000;
+  const MAX_ITEMS_PER_CHUNK = 1000;
   const MAX_SINGLE_DOC_BYTES = 750000;
   const MAX_TOTAL_BATCH_BYTES = 2200000;
   const nowIso = new Date().toISOString();
@@ -1222,8 +1222,8 @@ export const saveInvoiceBundlesOptimized = async (
   if (!companyId || companyId === 'default' || companyId === 'default_company' || !db) {
     return { batched: false, fallbackCount: 0 };
   }
-  const MAX_CHUNK_BYTES = 240000;
-  const MAX_ITEMS_PER_CHUNK = 250;
+  const MAX_CHUNK_BYTES = 450000;
+  const MAX_ITEMS_PER_CHUNK = 1000;
   const MAX_SINGLE_DOC_BYTES = 750000;
   const MAX_TOTAL_BATCH_BYTES = 2000000;
   const MAX_BATCH_BUNDLE_SLOTS = 9;

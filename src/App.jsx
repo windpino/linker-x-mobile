@@ -1692,20 +1692,15 @@ function App({ authSession }) {
   const syncCompanyDataOnce = React.useCallback(async (companyId, onlyIfOutdated = false) => {
     if (!companyId || window.__isResettingData) return;
     const nowTs = Date.now();
-    if (onlyIfOutdated && nowTs - lastSyncTimeRef.current < 15000) return;
+    if (onlyIfOutdated && nowTs - lastSyncTimeRef.current < 60000) return;
     lastSyncTimeRef.current = nowTs;
     try {
-      // 0. Single batched bootstrap read (replaces multiple parallel/duplicate getDoc RPCs with 1 tenantReadBatch call)
+      // 0. Single batched bootstrap read (onlyIfOutdated reads ONLY metadata/syncState = 1 read)
       const activeUser = currentUserRef.current || currentUser;
       const candidateDocIds = activeUser ? getDashboardConfigCandidateDocIds(activeUser) : [];
       const bootstrapEntries = onlyIfOutdated
         ? [
-            { key: 'syncState', ref: doc(db, 'companies', companyId, 'metadata', 'syncState') },
-            { key: 'inventory', ref: doc(db, 'companies', companyId, 'settings', 'inventory') },
-            ...candidateDocIds.map((docId, i) => ({
-              key: `dash_${i}`,
-              ref: doc(db, 'companies', companyId, 'userDashboardConfig', String(docId))
-            }))
+            { key: 'syncState', ref: doc(db, 'companies', companyId, 'metadata', 'syncState') }
           ]
         : [
             { key: 'company', ref: doc(db, 'companies', companyId) },
@@ -1731,7 +1726,9 @@ function App({ authSession }) {
 
       const bootstrapSnapMap = new Map();
       try {
-        const bSnaps = await getDocsByRefs(bootstrapEntries.map(e => e.ref));
+        const bSnaps = onlyIfOutdated
+          ? [await getDoc(bootstrapEntries[0].ref)]
+          : await getDocsByRefs(bootstrapEntries.map(e => e.ref));
         bootstrapEntries.forEach((e, idx) => {
           if (bSnaps[idx]) bootstrapSnapMap.set(e.key, bSnaps[idx]);
         });
@@ -2012,9 +2009,9 @@ function App({ authSession }) {
         }
       }
 
-      // 3. Single docs within company sub-collection (hydrated from bootstrap batch; no duplicate systemSettings read)
+      // 3. Single docs within company sub-collection (skipped during lightweight onlyIfOutdated sync to stay at 1 read)
       const singleDocs = onlyIfOutdated
-        ? [{ name: 'inventory', setter: setInventory, defaultVal: {} }]
+        ? []
         : [
             { name: 'inventory', setter: setInventory, defaultVal: {} },
             { name: 'physicalInventory', setter: setPhysicalInventory, defaultVal: {} },
@@ -2075,8 +2072,8 @@ function App({ authSession }) {
         }
       }));
 
-      // 사용자별 대시보드 달력/위젯 최종 상태 1회 동기화 (bootstrap 배치에서 즉시 로드)
-      if (activeUser) {
+      // 사용자별 대시보드 달력/위젯 최종 상태 1회 동기화 (bootstrap 배치에서 즉시 로드; onlyIfOutdated 시 스킵)
+      if (!onlyIfOutdated && activeUser) {
         try {
           const canonicalDocId = candidateDocIds[0] || resolveDashboardUserId(activeUser) || 'user';
           let remoteRaw = null;
@@ -2681,7 +2678,7 @@ function App({ authSession }) {
       companyId
     });
 
-    const nextInvoices = withoutSecrets(filterBundleListForCompany(companyId, 'salesInvoices', [returnInvoice, ...latestInvoices]));
+    const nextInvoices = withoutSecrets(filterBundleListForCompany(companyId, 'salesInvoices', [...latestInvoices, returnInvoice]));
     salesInvoicesRef.current = nextInvoices;
     setSalesInvoices(nextInvoices);
 
