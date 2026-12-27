@@ -198,9 +198,12 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, 
               <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#64748b', marginBottom: '6px' }}>시작일</label>
               <DateInputWithArrows
                 value={startDate}
-                onChange={e => {
-                  setStartDate(e.target.value);
-                  setFilter('');
+                onChange={val => {
+                  const next = typeof val === 'string' ? val : val?.target?.value;
+                  if (next) {
+                    setStartDate(next);
+                    setFilter('');
+                  }
                 }}
                 onPrev={() => {
                   setStartDate(addDays(startDate, -1));
@@ -225,9 +228,12 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, 
               <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#64748b', marginBottom: '6px' }}>종료일</label>
               <DateInputWithArrows
                 value={endDate}
-                onChange={e => {
-                  setEndDate(e.target.value);
-                  setFilter('');
+                onChange={val => {
+                  const next = typeof val === 'string' ? val : val?.target?.value;
+                  if (next) {
+                    setEndDate(next);
+                    setFilter('');
+                  }
                 }}
                 onPrev={() => {
                   setEndDate(addDays(endDate, -1));
