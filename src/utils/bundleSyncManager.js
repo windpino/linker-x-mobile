@@ -4,7 +4,224 @@ import { withoutSecrets } from '../auth/sanitize.js';
 import { db } from '../firebase.js';
 import { doc, collection, writeBatch } from 'firebase/firestore';
 import { getIdbBundle, setIdbBundle, removeIdbBundle, clearAllIdbBundles, getIdbChunkedBundle, setIdbChunkedBundle, removeIdbChunkedBundle } from './idbBundleCache.js';
-import { clearCachedDailyFinancials } from './calendarFinancialsUtils.js';
+import {
+  clearCachedDailyFinancials,
+  CALENDAR_SUMMARY_BUNDLE_BASE,
+  CALENDAR_SUMMARY_SCHEMA,
+  normalizeMonthKey,
+  getMonthlySummaryDocId,
+  buildMonthlySummaryDocs,
+  diffAffectedMonths,
+  getCachedMonthlySummaryHash,
+  loadCachedMonthlySummary,
+  saveCachedMonthlySummary,
+  listCachedMonthlySummaryMonths
+} from './calendarFinancialsUtils.js';
+
+const FINANCIAL_SUMMARY_COLLECTIONS = new Set(['salesOrders', 'purchaseOrders', 'purchaseInvoices', 'salesInvoices']);
+const latestFinancialListsByCompany = new Map();
+const fetchedMonthlySummarySessionCache = new Map();
+
+const getOrCreateFinancialState = (companyId) => {
+  const key = String(companyId || '');
+  let state = latestFinancialListsByCompany.get(key);
+  if (!state) {
+    state = {
+      salesOrders: [],
+      purchaseOrders: [],
+      purchaseInvoices: [],
+      salesInvoices: [],
+      hydrated: new Set()
+    };
+    latestFinancialListsByCompany.set(key, state);
+  }
+  return state;
+};
+
+const clearMonthlySummarySessionCacheForCompany = (companyId) => {
+  const prefix = `${String(companyId)}:`;
+  for (const k of Array.from(fetchedMonthlySummarySessionCache.keys())) {
+    if (k.startsWith(prefix)) fetchedMonthlySummarySessionCache.delete(k);
+  }
+};
+
+const recordFinancialCollectionSnapshot = (companyId, colName, list, options = {}) => {
+  if (!companyId || companyId === 'default' || companyId === 'default_company') return;
+  if (!FINANCIAL_SUMMARY_COLLECTIONS.has(colName)) return;
+  const state = getOrCreateFinancialState(companyId);
+  const hadPrev = state.hydrated.has(colName);
+  const prevList = hadPrev ? state[colName] : [];
+  const nextList = Array.isArray(list) ? list : [];
+  state[colName] = nextList;
+  state.hydrated.add(colName);
+
+  if (options?.triggerIncrementalUpdate && hadPrev) {
+    const affectedMonths = diffAffectedMonths(prevList, nextList, colName);
+    if (affectedMonths.length > 0) {
+      void syncMonthlyCalendarSummariesForMonths(companyId, affectedMonths, state).catch((err) => {
+        console.warn('[BundleSync] Incremental monthly summary update warning:', err?.message || err);
+      });
+    }
+  }
+};
+
+const resolveFinancialCollectionsForSummary = async (companyId, overrideCollections = null) => {
+  const state = getOrCreateFinancialState(companyId);
+  const pickList = (colName) => {
+    if (overrideCollections && Array.isArray(overrideCollections[colName])) {
+      return { list: overrideCollections[colName], known: true };
+    }
+    if (state.hydrated.has(colName)) {
+      return { list: state[colName], known: true };
+    }
+    return { list: null, known: false };
+  };
+
+  let salesInvoices = pickList('salesInvoices');
+  if (!salesInvoices.known) {
+    try {
+      const idbSales = await getIdbBundle(companyId, 'salesInvoices');
+      if (Array.isArray(idbSales)) {
+        state.salesInvoices = idbSales;
+        state.hydrated.add('salesInvoices');
+        salesInvoices = { list: idbSales, known: true };
+      }
+    } catch (e) {}
+  }
+  if (!salesInvoices.known) {
+    return null;
+  }
+
+  const resolved = { salesInvoices: salesInvoices.list };
+  for (const colName of ['salesOrders', 'purchaseOrders', 'purchaseInvoices']) {
+    const picked = pickList(colName);
+    if (picked.known) {
+      resolved[colName] = picked.list;
+    } else {
+      const localList = getLocalBundle(companyId, colName);
+      resolved[colName] = Array.isArray(localList) ? localList : [];
+    }
+  }
+  return resolved;
+};
+
+/**
+ * Fetch ONE compact monthly unified calendar summary document (수주/발주/매입/매출).
+ * Uses tenant-allowlisted `bundles/returnRequests_chunk_YYYYMM` (1 Read, 0 Reads when cached in session).
+ */
+export const fetchMonthlyCalendarSummary = async (companyId, monthKey, options = {}) => {
+  const normMonth = normalizeMonthKey(monthKey);
+  if (!companyId || companyId === 'default' || companyId === 'default_company' || !normMonth || !db) return null;
+  if (!canReadBundle(companyId, CALENDAR_SUMMARY_BUNDLE_BASE)) return null;
+  const sessionKey = `${String(companyId)}:${normMonth}`;
+  if (!options?.forceRefresh && fetchedMonthlySummarySessionCache.has(sessionKey)) {
+    return fetchedMonthlySummarySessionCache.get(sessionKey);
+  }
+  const docId = getMonthlySummaryDocId(normMonth);
+  if (!docId) return null;
+  try {
+    const ref = doc(db, 'companies', companyId, 'bundles', docId);
+    const snap = await getDoc(ref);
+    if (snap && snap.exists()) {
+      const data = snap.data();
+      if (data && data.schema === CALENDAR_SUMMARY_SCHEMA && data.days && typeof data.days === 'object') {
+        const normalizedDoc = { ...data, month: normMonth, companyId: String(companyId) };
+        fetchedMonthlySummarySessionCache.set(sessionKey, normalizedDoc);
+        saveCachedMonthlySummary(companyId, normMonth, normalizedDoc);
+        return normalizedDoc;
+      }
+    }
+    fetchedMonthlySummarySessionCache.set(sessionKey, null);
+    return loadCachedMonthlySummary(companyId, normMonth);
+  } catch (err) {
+    console.warn(`[BundleSync] fetchMonthlyCalendarSummary(${normMonth}) warning:`, err?.message || err);
+    return loadCachedMonthlySummary(companyId, normMonth);
+  }
+};
+
+const writeChangedMonthlySummaryDocs = async (companyId, docsByMonth) => {
+  const changedEntries = [];
+  const skippedMonths = [];
+  for (const [monthKey, summaryDoc] of Object.entries(docsByMonth || {})) {
+    const prevHash = getCachedMonthlySummaryHash(companyId, monthKey);
+    if (prevHash && prevHash === summaryDoc.hash) {
+      skippedMonths.push(monthKey);
+      continue;
+    }
+    const docId = getMonthlySummaryDocId(monthKey);
+    if (!docId) continue;
+    changedEntries.push({
+      monthKey,
+      summaryDoc,
+      ref: doc(db, 'companies', companyId, 'bundles', docId)
+    });
+  }
+
+  if (changedEntries.length === 0) {
+    return { writtenMonths: [], skippedMonths };
+  }
+
+  const writtenMonths = [];
+  for (let i = 0; i < changedEntries.length; i += 10) {
+    const slice = changedEntries.slice(i, i + 10);
+    await writeWithRetry(() => writeDocsBatch(slice.map(({ ref, summaryDoc }) => ({ ref, data: summaryDoc }))));
+    for (const entry of slice) {
+      fetchedMonthlySummarySessionCache.set(`${String(companyId)}:${entry.monthKey}`, entry.summaryDoc);
+      saveCachedMonthlySummary(companyId, entry.monthKey, entry.summaryDoc);
+      writtenMonths.push(entry.monthKey);
+    }
+  }
+
+  return { writtenMonths, skippedMonths };
+};
+
+/**
+ * Recompute and write ONLY the specified affected month summary documents (1 Write per changed month).
+ */
+export const syncMonthlyCalendarSummariesForMonths = async (companyId, monthKeys = [], collections = null) => {
+  if (!companyId || companyId === 'default' || companyId === 'default_company' || !db) {
+    return { writtenMonths: [], skippedMonths: [] };
+  }
+  if (!canWriteBundle(companyId, CALENDAR_SUMMARY_BUNDLE_BASE)) {
+    return { writtenMonths: [], skippedMonths: [] };
+  }
+  const uniqueMonths = Array.from(new Set((Array.isArray(monthKeys) ? monthKeys : []).map(normalizeMonthKey).filter(Boolean))).sort();
+  if (uniqueMonths.length === 0) {
+    return { writtenMonths: [], skippedMonths: [] };
+  }
+  const resolved = await resolveFinancialCollectionsForSummary(companyId, collections);
+  if (!resolved) {
+    return { writtenMonths: [], skippedMonths: uniqueMonths, deferred: true };
+  }
+  const docsByMonth = buildMonthlySummaryDocs({
+    companyId,
+    ...resolved,
+    targetMonths: uniqueMonths
+  });
+  return writeChangedMonthlySummaryDocs(companyId, docsByMonth);
+};
+
+/**
+ * Backfill all historical monthly calendar summaries once after full sync.
+ * Skips any month whose deterministic hash already matches local cache (0 Writes when up to date).
+ */
+export const backfillMonthlyCalendarSummariesOnce = async (companyId, collections = null) => {
+  if (!companyId || companyId === 'default' || companyId === 'default_company' || !db) {
+    return { writtenMonths: [], skippedMonths: [] };
+  }
+  if (!canWriteBundle(companyId, CALENDAR_SUMMARY_BUNDLE_BASE)) {
+    return { writtenMonths: [], skippedMonths: [] };
+  }
+  const resolved = await resolveFinancialCollectionsForSummary(companyId, collections);
+  if (!resolved) {
+    return { writtenMonths: [], skippedMonths: [], deferred: true };
+  }
+  const docsByMonth = buildMonthlySummaryDocs({
+    companyId,
+    ...resolved
+  });
+  return writeChangedMonthlySummaryDocs(companyId, docsByMonth);
+};
 
 // Supported bundle collections
 export const BUNDLE_COLLECTIONS = [
@@ -629,6 +846,7 @@ export const fetchBundle = async (companyId, colName, prefetchedSnap = null) => 
         localStorage.setItem(`bundle_chunks_${colName}_${companyId}`, String(data.isChunked ? Number(data.chunkCount || 0) : 0));
       } catch (e) {}
       setLocalBundle(companyId, colName, list, version, { skipFilter: true });
+      recordFinancialCollectionSnapshot(companyId, colName, list, { triggerIncrementalUpdate: false });
       return list;
     }
 
@@ -660,6 +878,7 @@ export const fetchBundle = async (companyId, colName, prefetchedSnap = null) => 
       }, { merge: true }) : Promise.resolve());
 
       setLocalBundle(companyId, colName, list, 1);
+      recordFinancialCollectionSnapshot(companyId, colName, list, { triggerIncrementalUpdate: false });
       try { localStorage.setItem(`bundle_chunks_${colName}_${companyId}`, '0'); } catch (e) {}
       return list;
     }
@@ -1106,6 +1325,7 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
       preSerialized: jsonStr || undefined,
       skipIdbWrite: storeInIdb || isEmptyList
     });
+    recordFinancialCollectionSnapshot(companyId, colName, cleanList, { triggerIncrementalUpdate: true });
     if (isEmptyList) {
       await removeIdbBundle(companyId, colName);
     } else if (storeInIdb) {
@@ -1257,6 +1477,7 @@ export const saveOrderLoadingAtomicBatch = async (companyId, { inventory, invent
       preSerialized: jsonStr,
       skipIdbWrite: isEmptyList
     });
+    recordFinancialCollectionSnapshot(companyId, colName, cleanList, { triggerIncrementalUpdate: true });
     if (isEmptyList) {
       await removeIdbBundle(companyId, colName);
     }
@@ -1392,6 +1613,7 @@ export const saveInvoiceBundlesOptimized = async (
           preSerialized: jsonStr,
           skipIdbWrite: storeInIdb || isEmptyList
         });
+        recordFinancialCollectionSnapshot(companyId, colName, cleanList, { triggerIncrementalUpdate: true });
         if (isEmptyList) {
           void removeIdbBundle(companyId, colName).catch(console.warn);
         } else if (storeInIdb) {
@@ -1577,6 +1799,7 @@ export const syncBundlesOnce = async (
         const idbList = await getIdbBundle(companyId, colName);
         if (idbList && Array.isArray(idbList) && localVer >= serverVer && serverVer > 0) {
           console.log(`[BundleSync] ⚡ Loaded ${idbList.length} items from IndexedDB for [${colName}]`);
+          recordFinancialCollectionSnapshot(companyId, colName, idbList, { triggerIncrementalUpdate: false });
           if (onBundleChange) onBundleChange(colName, idbList);
           return;
         } else {
@@ -1614,11 +1837,13 @@ export const syncBundlesOnce = async (
             const updatedList = await fetchBundle(companyId, colName);
             if (onBundleChange) onBundleChange(colName, updatedList);
           } else {
+            recordFinancialCollectionSnapshot(companyId, colName, localList, { triggerIncrementalUpdate: false });
             onBundleChange(colName, localList);
           }
         } else {
           const idbList = (localVer >= serverVer && serverVer > 0) ? await getIdbBundle(companyId, colName) : null;
           if (idbList && Array.isArray(idbList)) {
+            recordFinancialCollectionSnapshot(companyId, colName, idbList, { triggerIncrementalUpdate: false });
             if (onBundleChange) onBundleChange(colName, idbList);
           } else {
             const updatedList = await fetchBundle(companyId, colName);
@@ -1678,6 +1903,13 @@ export const clearAllBundles = async (companyId, preservedStaffList = [], option
     }
 
     // 2. Delete known chunk documents through tenantDelete (explicitly allows bundles/*_chunk_\d+)
+    const cachedSummaryMonths = listCachedMonthlySummaryMonths(companyId);
+    cachedSummaryMonths.forEach((m) => {
+      const summaryDocId = getMonthlySummaryDocId(m);
+      if (summaryDocId) {
+        chunkRefsToDelete.push(doc(db, 'companies', companyId, 'bundles', summaryDocId));
+      }
+    });
     if (chunkRefsToDelete.length > 0) {
       await runWithConcurrency(chunkRefsToDelete, 6, async (ref) => {
         try {
@@ -1747,6 +1979,8 @@ export const clearAllBundles = async (companyId, preservedStaffList = [], option
       } catch (e) {}
     });
     await clearAllIdbBundles().catch(() => {});
+    latestFinancialListsByCompany.delete(String(companyId));
+    clearMonthlySummarySessionCacheForCompany(companyId);
     clearCachedDailyFinancials(companyId);
 
     console.log(`[BundleSync] 🧹 All bundles, chunks, IndexedDB, and syncState completely reset for ${companyId}`);

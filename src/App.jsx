@@ -45,6 +45,7 @@ import {
   saveBundleItem,
   saveOrderLoadingAtomicBatch,
   saveInvoiceBundlesOptimized,
+  backfillMonthlyCalendarSummariesOnce,
   filterBundleListForCompany,
   clearAllBundles,
   deduplicatePartners,
@@ -1941,6 +1942,18 @@ function App({ authSession }) {
           setSyncedCollections(prev => ({ ...prev, [colName]: true }));
         }
       }, undefined, onlyIfOutdated, bootstrapSnapMap.get('syncState') || null);
+
+      if (
+        !window.__isResettingData &&
+        (salesInvoicesServerSyncedRef.current || Object.prototype.hasOwnProperty.call(syncedBundleResults, 'salesInvoices'))
+      ) {
+        void backfillMonthlyCalendarSummariesOnce(companyId, {
+          ...(Object.prototype.hasOwnProperty.call(syncedBundleResults, 'salesOrders') ? { salesOrders: syncedBundleResults.salesOrders } : {}),
+          ...(Object.prototype.hasOwnProperty.call(syncedBundleResults, 'purchaseOrders') ? { purchaseOrders: syncedBundleResults.purchaseOrders } : {}),
+          ...(Object.prototype.hasOwnProperty.call(syncedBundleResults, 'purchaseInvoices') ? { purchaseInvoices: syncedBundleResults.purchaseInvoices } : {}),
+          ...(Object.prototype.hasOwnProperty.call(syncedBundleResults, 'salesInvoices') ? { salesInvoices: syncedBundleResults.salesInvoices } : {})
+        }).catch(() => {});
+      }
 
       // 원격 번들 동기화 이후에만 회원사 기본 창고 및 대표 계정 자동 보장 (로그아웃 후 재로그인 시 기존 서버 데이터 덮어쓰기 방지)
       const activeUserAfterSync = currentUserRef.current;
