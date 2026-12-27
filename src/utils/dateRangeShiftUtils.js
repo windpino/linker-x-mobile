@@ -51,7 +51,7 @@ export function resolveRangeStepMode(startDate, endDate, periodPreset = '') {
   if (raw === '3개월' || raw === '분기' || raw === 'quarter' || raw === '3m' || raw === '3months') {
     return 'quarter';
   }
-  if (raw === '상반기' || raw === '하반기' || raw === 'half' || raw === 'half_year' || raw === 'halfyear' || raw === '6개월' || raw === '6m' || raw === '6months') {
+  if (raw === '상반기' || raw === '하반기' || raw === '전반기' || raw === '후반기' || raw === 'half' || raw === 'half_year' || raw === 'halfyear' || raw === '6개월' || raw === '6m' || raw === '6months') {
     return 'half';
   }
   if (raw === '1년' || raw === '올해' || raw === '연간' || raw === 'year' || raw === '1y' || raw === '1year' || raw === 'yearly') {
@@ -169,8 +169,9 @@ export function shiftDateRangeByPreset(startDate, endDate, direction = 1, period
   }
 
   if (stepMode === 'half') {
-    const isExplicitFirst = rawPreset === '상반기';
-    const isExplicitSecond = rawPreset === '하반기';
+    const isFrontBackLabel = rawPreset === '전반기' || rawPreset === '후반기';
+    const isExplicitFirst = rawPreset === '상반기' || rawPreset === '전반기';
+    const isExplicitSecond = rawPreset === '하반기' || rawPreset === '후반기';
     const isFirstHalf = isExplicitFirst ? true : (isExplicitSecond ? false : s.month <= 6);
     let nextYear = s.year;
     let nextIsFirst = !isFirstHalf;
@@ -195,7 +196,9 @@ export function shiftDateRangeByPreset(startDate, endDate, direction = 1, period
       startDate: nextIsFirst ? `${nextYear}-01-01` : `${nextYear}-07-01`,
       endDate: nextIsFirst ? `${nextYear}-06-30` : `${nextYear}-12-31`,
       stepMode,
-      nextPreset: nextIsFirst ? '상반기' : '하반기'
+      nextPreset: isFrontBackLabel
+        ? (nextIsFirst ? '전반기' : '후반기')
+        : (nextIsFirst ? '상반기' : '하반기')
     };
   }
 

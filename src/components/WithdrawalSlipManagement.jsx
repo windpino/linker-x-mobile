@@ -49,7 +49,7 @@ const WithdrawalSlipManagement = ({
   })();
 
   const [dateFilter, setDateFilter] = useState({
-    preset: '당월',
+    preset: '한달',
     startDate: `${y}-${m}-01`,
     endDate: `${y}-${m}-${d}`
   });
@@ -78,12 +78,18 @@ const WithdrawalSlipManagement = ({
       wDate.setDate(curD - 7);
       start = fmt(wDate);
       end = fmt(cur);
-    } else if (preset === '당월') {
+    } else if (preset === '한달') {
       start = `${curY}-${String(curM).padStart(2, '0')}-01`;
       end = fmt(cur);
-    } else if (preset === '전체') {
-      start = '2020-01-01';
-      end = '2030-12-31';
+    } else if (preset === '전반기') {
+      start = `${curY}-01-01`;
+      end = `${curY}-06-30`;
+    } else if (preset === '후반기') {
+      start = `${curY}-07-01`;
+      end = `${curY}-12-31`;
+    } else if (preset === '1년') {
+      start = `${curY}-01-01`;
+      end = `${curY}-12-31`;
     }
 
     setDateFilter({ preset, startDate: start, endDate: end });
@@ -699,7 +705,7 @@ const WithdrawalSlipManagement = ({
         <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
           {/* Quick Date */}
           <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', paddingBottom: '4px' }}>
-            {['오늘', '1주일', '당월', '전체'].map(p => (
+            {['오늘', '1주일', '한달', '전반기', '후반기', '1년'].map(p => (
               <button
                 key={p}
                 onClick={() => handlePresetDate(p)}
