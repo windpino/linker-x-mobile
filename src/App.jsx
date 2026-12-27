@@ -57,6 +57,8 @@ import {
   saveInventorySnapshotToOperations,
   loadInventorySnapshotFromOperations
 } from './utils/bundleSyncManager';
+import { buildEditDeleteActivities, collectDeletedActivityTokens, getRetentionCutoffMs } from './utils/recentActivityUtils';
+import { convertNegativeSalesToPurchases } from './utils/dualPartnerLedgerUtils';
 import { getIdbBundle, setIdbBundle, clearAllIdbBundles } from './utils/idbBundleCache';
 import { checkAndRunAutoBackup } from './utils/serverBackupUtils';
 import WarehouseManagement from './components/WarehouseManagement';
@@ -2300,6 +2302,10 @@ function App({ authSession }) {
   }, []);
   const [specialPrices, setSpecialPrices] = useState(() => getInitialStateFromCache('specialPrices', []));
   const [actionLogs, setActionLogs] = useState(() => getInitialStateFromCache('actionLogs', []));
+  const actionLogsRef = useRef(actionLogs);
+  useEffect(() => {
+    actionLogsRef.current = actionLogs;
+  }, [actionLogs]);
   const [activityRetentionPeriod, setActivityRetentionPeriod] = useState(() => {
     const prefix = getCompanyPrefix();
     return localStorage.getItem(`activityRetentionPeriod${prefix}`) || 'none';
@@ -2312,6 +2318,10 @@ function App({ authSession }) {
       return [];
     }
   });
+  const deletedActivityIdsRef = useRef(deletedActivityIds);
+  useEffect(() => {
+    deletedActivityIdsRef.current = deletedActivityIds;
+  }, [deletedActivityIds]);
 
   const fullERPData = useMemo(() => ({
     staffList, 
@@ -4657,26 +4667,20 @@ function App({ authSession }) {
   };
 
   const cleanExpiredActivityLogs = async (period = activityRetentionPeriod) => {
-    if (!period || period === 'none') return;
+    const cutoff = getRetentionCutoffMs(period);
+    if (!cutoff) return;
     const companyId = currentUser?.companyId || 'default';
-    const now = Date.now();
-    let cutoff = null;
-    if (period === '1day') cutoff = now - 24 * 60 * 60 * 1000;
-    else if (period === '1week') cutoff = now - 7 * 24 * 60 * 60 * 1000;
-    else if (period === '1month') cutoff = now - 30 * 24 * 60 * 60 * 1000;
-    else if (period === '3months') cutoff = now - 90 * 24 * 60 * 60 * 1000;
-    else if (period === '6months') cutoff = now - 180 * 24 * 60 * 60 * 1000;
-    else if (period === '1year') cutoff = now - 365 * 24 * 60 * 60 * 1000;
-    else return;
 
-    const expiredLogs = (actionLogs || []).filter(log => {
+    const currentLogs = Array.isArray(actionLogsRef.current) ? actionLogsRef.current : (actionLogs || []);
+    const expiredLogs = currentLogs.filter(log => {
       const ts = log.timestamp ? (new Date(log.timestamp).getTime() || log.id) : (log.date ? new Date(log.date).getTime() : log.id);
       return Number(ts) > 0 && Number(ts) < cutoff;
     });
 
     if (expiredLogs.length > 0) {
       const expiredIdSet = new Set(expiredLogs.map(l => String(l.id)));
-      const next = withoutSecrets(filterBundleListForCompany(companyId, 'actionLogs', actionLogs.filter(l => !expiredIdSet.has(String(l.id)))));
+      const next = withoutSecrets(filterBundleListForCompany(companyId, 'actionLogs', currentLogs.filter(l => !expiredIdSet.has(String(l.id)))));
+      actionLogsRef.current = next;
       setActionLogs(next);
       try {
         localStorage.setItem(`actionLogs_${companyId}`, JSON.stringify(next));
@@ -4699,7 +4703,7 @@ function App({ authSession }) {
     localStorage.setItem(`activityRetentionPeriod_${companyId}`, newPeriod);
     await syncSettingDocSafe(companyId, 'recentActivity', {
       retentionPeriod: newPeriod,
-      deletedActivityIds
+      deletedActivityIds: deletedActivityIdsRef.current || deletedActivityIds
     }, true);
     await cleanExpiredActivityLogs(newPeriod);
   };
@@ -4720,22 +4724,25 @@ function App({ authSession }) {
     const id = act.rawId;
 
     try {
-      // 1. If it's a recorded actionLog, update bundle
-      if (act.id.startsWith('log-')) {
-        const nextLogs = withoutSecrets(filterBundleListForCompany(companyId, 'actionLogs', actionLogs.filter(log => String(log.id) !== String(id))));
-        await ensureCompanyBundleScope(companyId, 'actionLogs');
-        await saveBundle(companyId, 'actionLogs', nextLogs);
-        setActionLogs(nextLogs);
-      }
-
-      // 2. Mark this activity ID as deleted so fallback items or logs do not appear again in recent activity
-      const idsToAdd = [String(act.id)];
-      if (act.rawId) idsToAdd.push(String(act.rawId));
-      if (act.targetId) idsToAdd.push(String(act.targetId));
-
-      const nextDeletedIds = Array.from(new Set([...deletedActivityIds, ...idsToAdd]));
+      const idsToAdd = collectDeletedActivityTokens([act]);
+      const baseDeletedIds = Array.isArray(deletedActivityIdsRef.current) ? deletedActivityIdsRef.current : (deletedActivityIds || []);
+      const nextDeletedIds = Array.from(new Set([...baseDeletedIds, ...idsToAdd]));
+      deletedActivityIdsRef.current = nextDeletedIds;
       setDeletedActivityIds(nextDeletedIds);
       localStorage.setItem(`deletedActivityIds_${companyId}`, JSON.stringify(nextDeletedIds));
+
+      if (String(act.id || '').startsWith('log-')) {
+        const currentLogs = Array.isArray(actionLogsRef.current) ? actionLogsRef.current : (actionLogs || []);
+        const nextLogs = withoutSecrets(filterBundleListForCompany(companyId, 'actionLogs', currentLogs.filter(log => String(log.id) !== String(id))));
+        actionLogsRef.current = nextLogs;
+        setActionLogs(nextLogs);
+        try {
+          localStorage.setItem(`actionLogs_${companyId}`, JSON.stringify(nextLogs));
+        } catch (e) {}
+        await ensureCompanyBundleScope(companyId, 'actionLogs');
+        await saveBundle(companyId, 'actionLogs', nextLogs);
+      }
+
       await syncSettingDocSafe(companyId, 'recentActivity', {
         deletedActivityIds: nextDeletedIds,
         retentionPeriod: activityRetentionPeriod
@@ -4749,40 +4756,51 @@ function App({ authSession }) {
     }
   };
 
-  const handleDeleteMultipleActivities = async (acts) => {
-    if (!acts || acts.length === 0) return;
+  const handleDeleteMultipleActivities = async (acts, skipConfirm = false) => {
+    if (!acts || acts.length === 0) return false;
     if (!checkActivityDeletePermission()) {
       alert('이력 삭제 권한이 없습니다.\n(직원 관리 > 권한 설정에서 [최근 처리 이력 삭제 권한]이 필요합니다.)');
-      return;
+      return false;
     }
-    if (!window.confirm(`선택한 ${acts.length}건의 최근 처리 내역을 삭제하시겠습니까?\n(실제 등록된 전표, 주문서, 재고 등의 원본 데이터는 삭제되지 않으며 처리 내역만 삭제됩니다.)`)) {
-      return;
+    if (!skipConfirm) {
+      if (!window.confirm(`선택한 ${acts.length}건의 최근 처리 내역을 삭제하시겠습니까?\n(실제 등록된 전표, 주문서, 재고 등의 원본 데이터는 삭제되지 않으며 처리 내역만 삭제됩니다.)`)) {
+        return false;
+      }
     }
-    const actRawIds = new Set(acts.map(a => String(a.rawId)));
-    const nextLogs = withoutSecrets(filterBundleListForCompany(companyId, 'actionLogs', actionLogs.filter(log => !actRawIds.has(String(log.id)))));
-    try {
-      await ensureCompanyBundleScope(companyId, 'actionLogs');
-      await saveBundle(companyId, 'actionLogs', nextLogs);
-      setActionLogs(nextLogs);
-    } catch (e) {
-      console.error('Error in batch deleting activity in mobile:', e);
-    }
-
-    const newDeletedIds = [...deletedActivityIds];
-    for (const act of acts) {
-      newDeletedIds.push(String(act.id));
-      if (act.rawId) newDeletedIds.push(String(act.rawId));
-      if (act.targetId) newDeletedIds.push(String(act.targetId));
-    }
-
-    const uniqueDeletedIds = Array.from(new Set(newDeletedIds));
+    const companyId = currentUser?.companyId || 'default';
+    const idsToAdd = collectDeletedActivityTokens(acts);
+    const baseDeletedIds = Array.isArray(deletedActivityIdsRef.current) ? deletedActivityIdsRef.current : (deletedActivityIds || []);
+    const uniqueDeletedIds = Array.from(new Set([...baseDeletedIds, ...idsToAdd]));
+    deletedActivityIdsRef.current = uniqueDeletedIds;
     setDeletedActivityIds(uniqueDeletedIds);
     localStorage.setItem(`deletedActivityIds_${companyId}`, JSON.stringify(uniqueDeletedIds));
+
+    const actRawIds = new Set(
+      acts
+        .filter(a => String(a?.id || '').startsWith('log-'))
+        .map(a => String(a.rawId))
+    );
+    if (actRawIds.size > 0) {
+      const currentLogs = Array.isArray(actionLogsRef.current) ? actionLogsRef.current : (actionLogs || []);
+      const nextLogs = withoutSecrets(filterBundleListForCompany(companyId, 'actionLogs', currentLogs.filter(log => !actRawIds.has(String(log.id)))));
+      actionLogsRef.current = nextLogs;
+      setActionLogs(nextLogs);
+      try {
+        localStorage.setItem(`actionLogs_${companyId}`, JSON.stringify(nextLogs));
+      } catch (e) {}
+      try {
+        await ensureCompanyBundleScope(companyId, 'actionLogs');
+        await saveBundle(companyId, 'actionLogs', nextLogs);
+      } catch (e) {
+        console.error('Error in batch deleting activity in mobile:', e);
+      }
+    }
 
     await syncSettingDocSafe(companyId, 'recentActivity', {
       deletedActivityIds: uniqueDeletedIds,
       retentionPeriod: activityRetentionPeriod
     }, true);
+    return true;
   };
 
   // 2. Effects for persistence
@@ -6029,226 +6047,32 @@ function App({ authSession }) {
               );
             }
 
-            // Gather Activity Items
-            const activities = [];
-            const activeCompanyId = currentUser?.companyId;
-            const isSameCompany = (item) => {
-              if (!item) return false;
-              if (!activeCompanyId) return true;
-              if (item.companyId && item.companyId !== activeCompanyId) return false;
-              return true;
-            };
-
-            (salesInvoices || []).filter(isSameCompany).forEach(inv => {
-              activities.push({
-                id: `sales-inv-${inv.id}`,
-                rawId: inv.id,
-                targetId: inv.id,
-                category: '전표등록',
-                subCategory: '매출전표',
-                title: `매출전표 등록 (${inv.partner || '미지정'})`,
-                detail: `${(inv.totalAmount || 0).toLocaleString()}원`,
-                user: inv.creator || inv.user || inv.operator || inv.manager || '시스템',
-                date: inv.date || new Date().toISOString().split('T')[0],
-                timestamp: inv.createdAt || inv.id || new Date(inv.date || Date.now()).getTime(),
-                type: '등록',
-                badgeBg: '#eff6ff',
-                badgeColor: '#2563eb',
-                action: () => openSalesInvoice(inv)
-              });
-            });
-
-            (purchaseInvoices || []).filter(isSameCompany).forEach(inv => {
-              activities.push({
-                id: `purch-inv-${inv.id}`,
-                rawId: inv.id,
-                targetId: inv.id,
-                category: '전표등록',
-                subCategory: '매입전표',
-                title: `매입전표 등록 (${inv.partner || '미지정'})`,
-                detail: `${(inv.totalAmount || 0).toLocaleString()}원`,
-                user: inv.creator || inv.user || inv.operator || inv.manager || '시스템',
-                date: inv.date || new Date().toISOString().split('T')[0],
-                timestamp: inv.createdAt || inv.id || new Date(inv.date || Date.now()).getTime(),
-                type: '등록',
-                badgeBg: '#eff6ff',
-                badgeColor: '#2563eb',
-                action: () => openPurchaseInvoice(inv)
-              });
-            });
-
-            (salesOrders || []).filter(isSameCompany).forEach(ord => {
-              activities.push({
-                id: `order-${ord.id}`,
-                rawId: ord.id,
-                targetId: ord.id,
-                category: '전표등록',
-                subCategory: '수주',
-                title: `수주 등록 (${ord.partner || '미지정'})`,
-                detail: `${(ord.totalPrice || 0).toLocaleString()}원`,
-                user: ord.creator || ord.user || ord.operator || ord.manager || '시스템',
-                date: ord.date || new Date().toISOString().split('T')[0],
-                timestamp: ord.createdAt || ord.id || new Date(ord.date || Date.now()).getTime(),
-                type: '등록',
-                badgeBg: '#f0fdf4',
-                badgeColor: '#16a34a',
-                action: () => {
-                  if (isOrderEditLocked(ord)) {
-                    showToast('납품 완료(전표발행)된 주문서는 수정할 수 없습니다. 추가 주문은 새 수주서로 등록해주세요.', 'info');
-                    return;
-                  }
-                  setEditingOrder(ord);
-                  setOrderingPartner(null);
-                  setIsSalesOrderOpen(true);
-                }
-              });
-            });
-
-            (purchaseOrders || []).filter(isSameCompany).forEach(po => {
-              activities.push({
-                id: `po-${po.id}`,
-                rawId: po.id,
-                targetId: po.id,
-                category: '전표등록',
-                subCategory: '발주',
-                title: `발주 등록 (${po.partner || '미지정'})`,
-                detail: `${(po.totalAmount || 0).toLocaleString()}원`,
-                user: po.creator || po.user || po.operator || po.manager || '시스템',
-                date: po.date || new Date().toISOString().split('T')[0],
-                timestamp: po.createdAt || po.id || new Date(po.date || Date.now()).getTime(),
-                type: '등록',
-                badgeBg: '#f0fdf4',
-                badgeColor: '#16a34a',
-                action: () => setIsPurchaseOrderOpen(true)
-              });
-            });
-
-            (inventoryTransferHistory || []).filter(isSameCompany).forEach(mov => {
-              const isPhysicalAdjustment =
-                mov.from === '실사재고조정' ||
-                mov.to === '실사재고조정' ||
-                (typeof mov.memo === 'string' && (mov.memo.includes('실사') || mov.memo.includes('재고조정'))) ||
-                (typeof mov.description === 'string' && (mov.description.includes('실사') || mov.description.includes('재고조정')));
-              if (isPhysicalAdjustment) return;
-
-              // 매출출고 제외: 매출전표로 인한 출고는 '매출' 카테고리에서 표시되므로 재고이동 목록에서 제외
-              if (
-                mov.to === '매출출고' || 
-                mov.salesInvoiceId || 
-                (typeof mov.to === 'string' && mov.to.includes('매출')) ||
-                (typeof mov.memo === 'string' && (mov.memo.startsWith('[매출]') || mov.memo.includes('매출출고')))
-              ) {
-                return;
-              }
-
-              activities.push({
-                id: `mov-${mov.id}`,
-                rawId: mov.id,
-                targetId: mov.id,
-                category: '이동',
-                subCategory: '재고이동',
-                title: `재고이동 (${mov.from || '출발'}➔${mov.to || '도착'})`,
-                detail: `${mov.item || '품목'} (${mov.qty || 0}개)`,
-                user: mov.creator || mov.operator || mov.user || '시스템',
-                date: mov.date || new Date().toISOString().split('T')[0],
-                timestamp: mov.createdAt || mov.id || new Date(mov.date || Date.now()).getTime(),
-                type: '이동',
-                badgeBg: '#fdf4ff',
-                badgeColor: '#c026d3',
-                action: () => openInventoryTransfer(mov.date || null)
-              });
-            });
-
-            (inventoryAdjustments || []).filter(isSameCompany).forEach(adj => {
-              activities.push({
-                id: `adj-${adj.id}`,
-                rawId: adj.id,
-                targetId: adj.id,
-                category: '변경',
-                subCategory: '재고조정',
-                title: `재고조정 (${adj.productName || '품목'})`,
-                detail: `${adj.qty > 0 ? '+' + adj.qty : adj.qty}개`,
-                user: adj.creator || adj.author || adj.user || '시스템',
-                date: adj.date || new Date().toISOString().split('T')[0],
-                timestamp: adj.createdAt || adj.id || new Date(adj.date || Date.now()).getTime(),
-                type: '수정',
-                badgeBg: '#fff7ed',
-                badgeColor: '#ea580c',
-                action: () => setIsInventoryAdjustmentOpen && setIsInventoryAdjustmentOpen(true)
-              });
-            });
-
-            (actionLogs || []).filter(isSameCompany).forEach(log => {
-              const actItem = {
-                id: `log-${log.id}`,
-                rawId: log.id,
-                targetId: log.targetId,
-                category: log.category || '삭제',
-                subCategory: log.subCategory || '수주',
-                title: log.title || '처리 내역',
-                detail: log.detail || '',
-                user: log.user || log.operator || log.creator || log.manager || '시스템',
-                date: log.date || new Date().toISOString().split('T')[0],
-                timestamp: log.timestamp || log.id || Date.now(),
-                type: log.type || '삭제',
-                badgeBg: log.type === '등록' ? '#f0fdf4' : (log.type === '수정' || log.type === '변경' ? '#fff7ed' : '#fee2e2'),
-                badgeColor: log.type === '등록' ? '#16a34a' : (log.type === '수정' || log.type === '변경' ? '#ea580c' : '#dc2626')
-              };
-              actItem.action = () => handleActivityAction(actItem);
-              activities.push(actItem);
-            });
-
-            // Sort most recent first
-            const sortedActivities = activities.sort((a, b) => {
-              const dateB = String(b.date || '');
-              const dateA = String(a.date || '');
-              if (dateB !== dateA) return dateB.localeCompare(dateA);
-              
-              const getMs = (val) => {
-                if (!val) return 0;
-                if (typeof val === 'number') return val;
-                if (typeof val.seconds === 'number') return val.seconds * 1000;
-                if (typeof val.toDate === 'function') return val.toDate().getTime();
-                const d = new Date(val);
-                return isNaN(d.getTime()) ? 0 : d.getTime();
-              };
-              return getMs(b.timestamp) - getMs(a.timestamp);
+            const sortedActivities = buildEditDeleteActivities({
+              activityLogs: actionLogs,
+              inventoryAdjustments,
+              salesInvoices,
+              purchaseInvoices,
+              salesOrders,
+              purchaseOrders,
+              quotations,
+              companyId: currentUser?.companyId,
+              deletedActivityIds,
+              retentionPeriod: activityRetentionPeriod
             });
 
             const widgetStaffList = ['전체', ...Array.from(new Set(sortedActivities.map(a => a.user).filter(Boolean)))];
-
-            const deletedIdSet = new Set((deletedActivityIds || []).map(String));
-            const now = Date.now();
-            let cutoffMs = null;
-            if (activityRetentionPeriod === '1day') cutoffMs = now - 24 * 60 * 60 * 1000;
-            else if (activityRetentionPeriod === '1week') cutoffMs = now - 7 * 24 * 60 * 60 * 1000;
-            else if (activityRetentionPeriod === '1month') cutoffMs = now - 30 * 24 * 60 * 60 * 1000;
+            const activeWidgetCategory = (recentActivityWidgetCategory === '변경' || recentActivityWidgetCategory === '삭제')
+              ? recentActivityWidgetCategory
+              : '전체';
 
             const filteredInWidget = sortedActivities.filter(act => {
-              if (deletedIdSet.has(String(act.id))) return false;
-              if (act.rawId && deletedIdSet.has(String(act.rawId))) return false;
-              if (act.targetId && deletedIdSet.has(String(act.targetId))) return false;
-              if (cutoffMs) {
-                const getMs = (val) => {
-                  if (!val) return 0;
-                  if (typeof val === 'number') return val;
-                  if (typeof val.seconds === 'number') return val.seconds * 1000;
-                  if (typeof val.toDate === 'function') return val.toDate().getTime();
-                  const d = new Date(val);
-                  return isNaN(d.getTime()) ? 0 : d.getTime();
-                };
-                const ms = getMs(act.timestamp) || (act.date ? new Date(act.date).getTime() : 0);
-                if (ms > 0 && ms < cutoffMs) return false;
-              }
-              if (recentActivityWidgetCategory === '전표등록') return act.category === '전표등록' || act.type === '등록';
-              if (recentActivityWidgetCategory === '변경') return act.category === '변경' || act.type === '수정' || act.type === '변경';
-              if (recentActivityWidgetCategory === '이동') return act.category === '이동' || act.type === '이동';
-              if (recentActivityWidgetCategory === '삭제') return act.category === '삭제' || act.type === '삭제';
+              if (activeWidgetCategory === '변경' && act.category !== '변경' && act.type !== '수정' && act.type !== '변경' && act.type !== '조정') return false;
+              if (activeWidgetCategory === '삭제' && act.category !== '삭제' && act.type !== '삭제') return false;
               if (recentActivityWidgetStaff !== '전체' && act.user !== recentActivityWidgetStaff) return false;
-              return true; // '전체'
+              return true;
             }).slice(0, 5);
 
-            const widgetCategories = ['전체', '전표등록', '변경', '이동', '삭제'];
+            const widgetCategories = ['전체', '변경', '삭제'];
 
             return (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
@@ -6267,8 +6091,8 @@ function App({ authSession }) {
                           border: 'none',
                           cursor: 'pointer',
                           whiteSpace: 'nowrap',
-                          backgroundColor: recentActivityWidgetCategory === cat ? '#3b82f6' : '#f1f5f9',
-                          color: recentActivityWidgetCategory === cat ? '#ffffff' : '#64748b',
+                          backgroundColor: activeWidgetCategory === cat ? '#3b82f6' : '#f1f5f9',
+                          color: activeWidgetCategory === cat ? '#ffffff' : '#64748b',
                           transition: 'all 0.15s'
                         }}
                       >
@@ -6303,13 +6127,13 @@ function App({ authSession }) {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '155px', overflowY: 'auto' }}>
                   {filteredInWidget.length === 0 ? (
                     <div style={{ padding: '16px', textAlign: 'center', color: '#94a3b8', fontSize: '0.78rem' }}>
-                      해당 카테고리의 최근 처리 내역이 없습니다.
+                      전표 변경 또는 삭제 내역이 없습니다.
                     </div>
                   ) : (
-                    filteredInWidget.map((item, idx) => (
+                    filteredInWidget.map((item) => (
                       <div
-                        key={idx}
-                        onClick={item.action}
+                        key={item.id}
+                        onClick={() => handleActivityAction(item)}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -7690,12 +7514,45 @@ function App({ authSession }) {
         initialPartner={salesLedgerInitialPartner}
         initialDate={salesLedgerInitialDate}
         salesInvoices={salesInvoices}
+        purchaseInvoices={purchaseInvoices}
         products={products}
         partners={partners}
         staffList={effectiveStaffList}
         warehouses={warehouses}
         categories={categories}
         onOpenInvoice={(inv) => openSalesInvoice(inv)}
+        onOpenPurchaseInvoice={(inv) => openPurchaseInvoice(inv)}
+        onConvertNegativeSalesToPurchases={async (partnerName) => {
+          const companyId = currentUser?.companyId;
+          const res = convertNegativeSalesToPurchases({
+            salesInvoices: salesInvoicesRef.current || salesInvoices,
+            purchaseInvoices: purchaseInvoicesRef.current || purchaseInvoices,
+            partners,
+            targetPartnerName: partnerName,
+            companyId,
+            actorName: currentUser?.name || '관리자'
+          });
+          if (res.convertedInvoices === 0 && !res.partnersChanged) {
+            return res;
+          }
+          const safeNextSales = withoutSecrets(filterBundleListForCompany(companyId, 'salesInvoices', res.nextSalesInvoices));
+          const safeNextPurchases = withoutSecrets(filterBundleListForCompany(companyId, 'purchaseInvoices', res.nextPurchaseInvoices));
+          await ensureCompanyBundleScope(companyId, 'salesInvoices');
+          await saveBundle(companyId, 'salesInvoices', safeNextSales);
+          await ensureCompanyBundleScope(companyId, 'purchaseInvoices');
+          await saveBundle(companyId, 'purchaseInvoices', safeNextPurchases);
+          salesInvoicesRef.current = safeNextSales;
+          purchaseInvoicesRef.current = safeNextPurchases;
+          setSalesInvoices(safeNextSales);
+          setPurchaseInvoices(safeNextPurchases);
+          if (res.partnersChanged) {
+            const safeNextPartners = withoutSecrets(filterBundleListForCompany(companyId, 'partners', res.nextPartners));
+            await ensureCompanyBundleScope(companyId, 'partners');
+            await saveBundle(companyId, 'partners', safeNextPartners);
+            setPartners(safeNextPartners);
+          }
+          return res;
+        }}
         currentUser={currentUser}
         zIndex={activeSalesModal === 'ledger' ? 7000 : 4000}
         onUpdateInvoice={async (updatedInv) => {

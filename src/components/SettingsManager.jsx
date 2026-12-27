@@ -230,7 +230,7 @@ const SettingsManager = ({ onClose, currentUser, settings, onSave, companySettin
 
   const categories = [
     { id: 'general', label: '기본 정보', icon: Building2 },
-    { id: 'members', label: '구성원 관리 (직원 초대)', icon: Users },
+    { id: 'members', label: '구성원 관리', icon: Users },
     { id: 'user', label: '사용자 설정', icon: UserCircle },
     { id: 'system', label: '시스템/테마', icon: Monitor },
     { id: 'transaction', label: '거래/서식', icon: Printer },
@@ -304,7 +304,7 @@ const SettingsManager = ({ onClose, currentUser, settings, onSave, companySettin
               <div className="settings-section">
                 <h3 className="settings-section-title">연락처 및 주소</h3>
                 <div className="settings-grid">
-                  <div className="settings-field" style={{ gridColumn: 'span 2' }}>
+                  <div className="settings-field">
                     <label>본사 주소</label>
                     <input type="text" value={localSettings.company.address} onChange={e => updateCompany('address', e.target.value)} disabled={!canEditCompany} />
                   </div>

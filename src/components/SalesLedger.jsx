@@ -6,6 +6,15 @@ import { exportToExcel } from '../utils/excelUtils';
 import { addDays, DateNavButton, formatMonthDay } from '../utils/dateNavigationUtils';
 import { formatSalesLedgerItemName } from '../utils/logisticsReturnUtils';
 import {
+  buildDualPartnerNameSet,
+  isPurchaseFromDualPartner,
+  extractPurchaseInvoiceItems,
+  extractPurchaseInvoicePayments,
+  calculateDualPartnerPriorPayables,
+  listPartnersWithNegativeSales,
+  previewNegativeSalesConversion
+} from '../utils/dualPartnerLedgerUtils';
+import {
   MOBILE_SALES_LEDGER_COLUMNS,
   getDefaultVisibleColumns,
   getVisibleColumnCount,
@@ -18,8 +27,11 @@ import {
 const SalesLedger = ({ 
   onClose, 
   salesInvoices = [], 
+  purchaseInvoices = [],
   partners = [], 
   onOpenInvoice, 
+  onOpenPurchaseInvoice = null,
+  onConvertNegativeSalesToPurchases = null,
   currentUser, 
   onUpdateInvoice, 
   zIndex, 
@@ -42,6 +54,11 @@ const SalesLedger = ({
   const [selectedPartner, setSelectedPartner] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [showDailySubtotal, setShowDailySubtotal] = useState(false);
+  const [includeDualPurchases, setIncludeDualPurchases] = useState(true);
+  const [convertModalOpen, setConvertModalOpen] = useState(false);
+  const [convertTargetPartner, setConvertTargetPartner] = useState('');
+  const [isConvertingNeg, setIsConvertingNeg] = useState(false);
+  const [convertNotice, setConvertNotice] = useState(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const searchRef = useRef(null);
 
@@ -184,7 +201,77 @@ const SalesLedger = ({
     return inv.items;
   };
 
-  // 1. 전기 이월액 계산
+  const isAdmin = Boolean(
+    currentUser?.role === 'super_admin' ||
+    currentUser?.role === 'admin' ||
+    currentUser?.role === 'owner' ||
+    currentUser?.role === 'representative' ||
+    currentUser?.role === 'ceo' ||
+    currentUser?.role === 'company' ||
+    currentUser?.isCompanyAdmin === true ||
+    currentUser?.isMasterAdmin === true ||
+    currentUser?.isTenantAdmin === true ||
+    currentUser?.authRole === 'tenant_admin' ||
+    currentUser?.jobTitle === '대표' ||
+    currentUser?.jobTitle === '대표자' ||
+    currentUser?.jobTitle === '대표이사' ||
+    currentUser?.userId === 'admin' ||
+    currentUser?.allowAllEditDelete === true
+  );
+
+  const dualPartnerNameSet = useMemo(() => buildDualPartnerNameSet(partners), [partners]);
+  const negativeSalesPartners = useMemo(() => {
+    if (!onConvertNegativeSalesToPurchases) return [];
+    return listPartnersWithNegativeSales({ salesInvoices, purchaseInvoices });
+  }, [onConvertNegativeSalesToPurchases, salesInvoices, purchaseInvoices]);
+
+  const convertPreview = useMemo(() => {
+    if (!convertModalOpen || !convertTargetPartner) return null;
+    return previewNegativeSalesConversion({
+      salesInvoices,
+      purchaseInvoices,
+      targetPartnerName: convertTargetPartner
+    });
+  }, [convertModalOpen, convertTargetPartner, salesInvoices, purchaseInvoices]);
+
+  const openConvertModal = () => {
+    if (negativeSalesPartners.length === 0) return;
+    const preferred =
+      negativeSalesPartners.find((p) => p.partnerName === '낚시야부산점') ||
+      (selectedPartner ? negativeSalesPartners.find((p) => p.partnerName === selectedPartner) : null) ||
+      negativeSalesPartners[0];
+    setConvertTargetPartner(preferred?.partnerName || '');
+    setConvertModalOpen(true);
+  };
+
+  const handleConfirmConvertNegativeSales = async () => {
+    if (!onConvertNegativeSalesToPurchases || !convertTargetPartner || isConvertingNeg) return;
+    setIsConvertingNeg(true);
+    try {
+      const res = await onConvertNegativeSalesToPurchases(convertTargetPartner);
+      setConvertModalOpen(false);
+      if (res && res.convertedInvoices > 0) {
+        setConvertNotice({
+          type: 'success',
+          text: `[${convertTargetPartner}] ${res.convertedInvoices}건 (${Number(res.convertedAmount || 0).toLocaleString()}원)을 매입으로 전환·상계했습니다.`
+        });
+      } else {
+        setConvertNotice({
+          type: 'info',
+          text: `[${convertTargetPartner}] 전환할 마이너스 내역이 없습니다.`
+        });
+      }
+    } catch (err) {
+      setConvertNotice({
+        type: 'error',
+        text: `전환 오류: ${err?.message || '알 수 없는 오류'}`
+      });
+    } finally {
+      setIsConvertingNeg(false);
+    }
+  };
+
+  // 1. 전기 이월액 계산 (혼합 거래처 매입 상계 포함)
   let carriedForward = 0;
   const partnerObj = (partners || []).find(p => p.name === selectedPartner);
   const initialBase = partnerObj ? Number(partnerObj.initialReceivables || partnerObj.receivablesBase || 0) : 0;
@@ -199,7 +286,15 @@ const SalesLedger = ({
     return sum + items.reduce((s, item) => s + (item.total || 0), 0);
   }, 0);
   const priorReceived = priorInvoices.reduce((sum, inv) => sum + (Number(inv.receivedAmount || 0) + Number(inv.discount || 0)), 0);
-  carriedForward = initialBase + priorSales - priorReceived;
+  const priorDualPayables = (includeDualPurchases && dualPartnerNameSet.size > 0 && Array.isArray(purchaseInvoices))
+    ? calculateDualPartnerPriorPayables({
+        purchaseInvoices,
+        dualPartnerNameSet,
+        startDate,
+        partnerMatcher: selectedPartner ? (inv) => (inv.partner || '').trim() === selectedPartner.trim() : null
+      })
+    : 0;
+  carriedForward = initialBase + priorSales - priorDualPayables - priorReceived;
 
   // 2. 조회 기간 내 데이터 필터링 및 일자별 그룹화
   const currentInvoices = (salesInvoices || [])
@@ -215,25 +310,52 @@ const SalesLedger = ({
       return timeA - timeB;
     });
 
+  const currentDualPurchases = (includeDualPurchases && dualPartnerNameSet.size > 0 && Array.isArray(purchaseInvoices))
+    ? purchaseInvoices
+        .filter(inv => {
+          if (!inv || !inv.date || inv.date < startDate || inv.date > endDate) return false;
+          if (!isPurchaseFromDualPartner(inv, dualPartnerNameSet)) return false;
+          if (selectedPartner && (inv.partner || '').trim() !== selectedPartner.trim()) return false;
+          return true;
+        })
+        .sort((a, b) => {
+          if (a.date !== b.date) return a.date.localeCompare(b.date);
+          const timeA = a.createdAt ? new Date(a.createdAt).getTime() : (Number(a.id) || 0);
+          const timeB = b.createdAt ? new Date(b.createdAt).getTime() : (Number(b.id) || 0);
+          return timeA - timeB;
+        })
+    : [];
+
   const invoicesByDate = {};
+  const purchasesByDate = {};
+  const allDateKeys = new Set();
   currentInvoices.forEach(inv => {
+    allDateKeys.add(inv.date);
     if (!invoicesByDate[inv.date]) invoicesByDate[inv.date] = [];
     invoicesByDate[inv.date].push(inv);
+  });
+  currentDualPurchases.forEach(pinv => {
+    allDateKeys.add(pinv.date);
+    if (!purchasesByDate[pinv.date]) purchasesByDate[pinv.date] = [];
+    purchasesByDate[pinv.date].push(pinv);
   });
 
   const rows = [];
   let runningBalance = carriedForward;
   let totalSales = 0;
+  let totalPurchases = 0;
   let totalReceived = 0;
 
-  const sortedDates = Object.keys(invoicesByDate).sort();
+  const sortedDates = Array.from(allDateKeys).sort();
   sortedDates.forEach(dateStr => {
-    const dayInvoices = invoicesByDate[dateStr];
+    const dayInvoices = invoicesByDate[dateStr] || [];
+    const dayPurchases = purchasesByDate[dateStr] || [];
     const dayRows = [];
 
     let dayTotalQty = 0;
     let dayTotalAmount = 0;
     let dayTotalReceived = 0;
+    let dayTotalPurchaseOffset = 0;
 
     dayInvoices.forEach(inv => {
       const partner = (partners || []).find(p => p.name === inv.partner);
@@ -334,6 +456,86 @@ const SalesLedger = ({
       }
     });
 
+    // D. 혼합 거래처 매입 / 지급 / 매입할인 상계
+    dayPurchases.forEach(pinv => {
+      const partner = (partners || []).find(p => p.name === pinv.partner);
+      const invManager = String(pinv.manager || partner?.manager || pinv.creator || '').trim();
+      const pItems = extractPurchaseInvoiceItems(pinv);
+      pItems.forEach(item => {
+        const itemQty = Number(item.qty || 0);
+        const itemTotal = Number(item.total ?? (itemQty * (Number(item.price) || 0)));
+        const rawName = item.productNameSnapshot || item.name || '매입';
+        runningBalance -= itemTotal;
+        dayTotalPurchaseOffset += itemTotal;
+        totalPurchases += itemTotal;
+
+        dayRows.push({
+          rowType: 'purchase',
+          isPurchaseRow: true,
+          invoiceId: pinv.id,
+          invObj: pinv,
+          date: dateStr,
+          manager: invManager,
+          partner: pinv.partner,
+          name: `[매입] ${rawName}`,
+          rawName,
+          spec: item.spec || '',
+          qty: itemQty,
+          price: Number(item.price || 0),
+          total: 0,
+          received: itemTotal,
+          balance: runningBalance
+        });
+      });
+
+      extractPurchaseInvoicePayments(pinv).forEach(pm => {
+        const amt = Number(pm.amount || 0);
+        if (amt <= 0) return;
+        runningBalance += amt;
+        dayTotalPurchaseOffset -= amt;
+        totalPurchases -= amt;
+        dayRows.push({
+          rowType: 'purchasePayment',
+          isPurchaseRow: true,
+          invoiceId: pinv.id,
+          invObj: pinv,
+          date: dateStr,
+          manager: invManager,
+          partner: pinv.partner,
+          name: `[지급] ${pm.label}`,
+          rawName: pm.label,
+          qty: 0,
+          price: 0,
+          total: amt,
+          received: 0,
+          balance: runningBalance
+        });
+      });
+
+      if (Number(pinv.discount || 0) > 0) {
+        const disc = Number(pinv.discount);
+        runningBalance += disc;
+        dayTotalPurchaseOffset -= disc;
+        totalPurchases -= disc;
+        dayRows.push({
+          rowType: 'purchaseDiscount',
+          isPurchaseRow: true,
+          invoiceId: pinv.id,
+          invObj: pinv,
+          date: dateStr,
+          manager: invManager,
+          partner: pinv.partner,
+          name: '[매입할인] 할인(DC)',
+          rawName: '매입할인(DC)',
+          qty: 0,
+          price: 0,
+          total: disc,
+          received: 0,
+          balance: runningBalance
+        });
+      }
+    });
+
     if (dayRows.length > 0) {
       rows.push(...dayRows);
 
@@ -342,17 +544,17 @@ const SalesLedger = ({
         rows.push({
           rowType: 'subtotal',
           date: dateStr,
-          name: '【 일계 】',
+          name: dayTotalPurchaseOffset !== 0 ? '【 일계 (매입상계 포함) 】' : '【 일계 】',
           qty: dayTotalQty,
           total: dayTotalAmount,
-          received: dayTotalReceived,
+          received: dayTotalReceived + dayTotalPurchaseOffset,
           balance: runningBalance
         });
       }
     }
   });
 
-  const balance = carriedForward + totalSales - totalReceived;
+  const balance = carriedForward + totalSales - totalPurchases - totalReceived;
 
   // 일자 표시: YYYY-MM-DD -> MM.DD (월.일만 표기)
   const formatShortDate = (dateStr) => {
@@ -724,6 +926,26 @@ const SalesLedger = ({
               일계
             </label>
 
+            <label style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '3px',
+              cursor: 'pointer',
+              fontSize: '0.76rem',
+              fontWeight: 700,
+              color: includeDualPurchases ? '#6d28d9' : '#475569',
+              userSelect: 'none',
+              whiteSpace: 'nowrap'
+            }}>
+              <input
+                type="checkbox"
+                checked={includeDualPurchases}
+                onChange={e => setIncludeDualPurchases(e.target.checked)}
+                style={{ cursor: 'pointer', width: '14px', height: '14px', accentColor: '#7c3aed' }}
+              />
+              매입포함
+            </label>
+
             {/* 거래처 검색 입력란 */}
             <div style={{ position: 'relative', flex: 1, minWidth: 0 }} ref={searchRef}>
               <input
@@ -851,6 +1073,45 @@ const SalesLedger = ({
               )}
             </div>
           </div>
+          {isAdmin && onConvertNegativeSalesToPurchases && negativeSalesPartners.length > 0 && (
+            <button
+              type="button"
+              onClick={openConvertModal}
+              style={{
+                width: '100%',
+                padding: '6px 10px',
+                borderRadius: '6px',
+                border: '1px solid #c4b5fd',
+                backgroundColor: '#7c3aed',
+                color: '#ffffff',
+                fontSize: '0.78rem',
+                fontWeight: 800,
+                cursor: 'pointer'
+              }}
+            >
+              마이너스 매출→매입 전환 ({negativeSalesPartners.length}곳)
+            </button>
+          )}
+          {convertNotice && (
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '6px',
+              padding: '6px 10px',
+              borderRadius: '6px',
+              fontSize: '0.76rem',
+              fontWeight: 700,
+              backgroundColor: convertNotice.type === 'error' ? '#fef2f2' : (convertNotice.type === 'success' ? '#f0fdf4' : '#eff6ff'),
+              border: `1px solid ${convertNotice.type === 'error' ? '#fecaca' : (convertNotice.type === 'success' ? '#bbf7d0' : '#bfdbfe')}`,
+              color: convertNotice.type === 'error' ? '#b91c1c' : (convertNotice.type === 'success' ? '#166534' : '#1d4ed8')
+            }}>
+              <span>{convertNotice.text}</span>
+              <button type="button" onClick={() => setConvertNotice(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit' }}>
+                <X size={13} />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* 컬럼 헤더 (설정 + 창 너비 자동 여백 조정 반영) */}
@@ -901,8 +1162,18 @@ const SalesLedger = ({
           ) : (
             rows.map((r, idx) => {
               const isPayment = r.rowType === 'payment' || r.rowType === 'discount';
+              const isPurchaseRow = Boolean(r.isPurchaseRow);
+              const isPurchaseOffset = r.rowType === 'purchase';
               const isSubtotal = r.rowType === 'subtotal';
               const inv = r.invObj;
+              const openRowInvoice = () => {
+                if (!inv) return;
+                if (isPurchaseRow) {
+                  if (onOpenPurchaseInvoice) onOpenPurchaseInvoice(inv);
+                } else if (onOpenInvoice) {
+                  onOpenInvoice(inv);
+                }
+              };
 
               if (isSubtotal) {
                 return (
@@ -939,16 +1210,16 @@ const SalesLedger = ({
               return (
                 <div 
                   key={idx}
-                  onClick={() => inv && onOpenInvoice && onOpenInvoice(inv)}
+                  onClick={openRowInvoice}
                   style={{
                     padding: `3px ${colMetrics.px}px`,
                     borderBottom: '1px solid #f1f5f9',
-                    backgroundColor: isPayment ? '#f0fdf4' : '#ffffff',
-                    cursor: inv ? 'pointer' : 'default',
+                    backgroundColor: isPurchaseRow ? '#faf5ff' : (isPayment ? '#f0fdf4' : '#ffffff'),
+                    cursor: inv && (isPurchaseRow ? Boolean(onOpenPurchaseInvoice) : Boolean(onOpenInvoice)) ? 'pointer' : 'default',
                     transition: 'background-color 0.15s',
                     lineHeight: '1.2'
                   }}
-                  title={inv ? '클릭하여 해당 전표 열기' : ''}
+                  title={inv ? (isPurchaseRow ? '클릭하여 해당 매입전표 열기' : '클릭하여 해당 전표 열기') : ''}
                 >
                   {/* 1행: 일자 (MM-DD) + 담당직원/거래처명 + 상품명/규격 */}
                   {(visibleColumns.date !== false || visibleColumns.manager !== false || visibleColumns.partner !== false || visibleColumns.name !== false || visibleColumns.spec !== false) && (
@@ -1005,14 +1276,21 @@ const SalesLedger = ({
                       flex: 1,
                       minWidth: '80px',
                       fontSize: '0.86rem',
-                      fontWeight: isPayment ? 700 : 600,
-                      color: isPayment ? '#15803d' : '#1e293b',
+                      fontWeight: (isPayment || isPurchaseRow) ? 700 : 600,
+                      color: isPurchaseRow ? '#6d28d9' : (isPayment ? '#15803d' : '#1e293b'),
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap'
                     }}>
                       {visibleColumns.name !== false ? (
-                        r.isReturn ? (
+                        isPurchaseRow ? (
+                          <>
+                            <span style={{ marginRight: '4px', padding: '1px 4px', borderRadius: '4px', background: '#ede9fe', color: '#6d28d9', fontSize: '0.68rem', fontWeight: 800, whiteSpace: 'nowrap' }}>
+                              {r.rowType === 'purchase' ? '매입' : (r.rowType === 'purchasePayment' ? '지급' : '매입할인')}
+                            </span>
+                            <span>{r.rawName || r.name}</span>
+                          </>
+                        ) : r.isReturn ? (
                           <>
                             <span>{r.rawName || r.name}</span>
                             <span style={{ marginLeft: '4px', padding: '1px 4px', borderRadius: '4px', background: '#fee2e2', color: '#dc2626', fontSize: '0.68rem', fontWeight: 700, whiteSpace: 'nowrap' }}>반품</span>
@@ -1032,8 +1310,8 @@ const SalesLedger = ({
                   </div>
                   )}
 
-                  {/* 2행: 단가, 수량, 금액 (매출) 또는 입금액 (입금), 잔액 */}
-                  {!isPayment ? (
+                  {/* 2행: 단가, 수량, 금액 (매출) 또는 입금액/매입상계, 잔액 */}
+                  {!isPayment && !isPurchaseOffset ? (
                     (visibleColumns.price !== false || visibleColumns.qty !== false || visibleColumns.total !== false || visibleColumns.balance !== false) && (
                     <div style={{
                       display: 'flex',
@@ -1104,12 +1382,14 @@ const SalesLedger = ({
                     }}>
                       {visibleColumns.received !== false && (
                       <>
-                        <span style={{ fontSize: '0.74rem', color: '#16a34a', fontWeight: 600 }}>입금액</span>
+                        <span style={{ fontSize: '0.74rem', color: isPurchaseOffset ? '#7c3aed' : '#16a34a', fontWeight: 700 }}>
+                          {isPurchaseOffset ? '매입상계' : '입금액'}
+                        </span>
                         <div style={{
                           width: `${colMetrics.amountW}px`,
                           textAlign: 'right',
                           fontSize: isCompactWidth ? '0.82rem' : '0.9rem',
-                          color: '#16a34a',
+                          color: isPurchaseOffset ? '#7c3aed' : '#16a34a',
                           fontWeight: 800,
                           fontVariantNumeric: 'tabular-nums',
                           flexShrink: 0
@@ -1169,7 +1449,15 @@ const SalesLedger = ({
               </span>
             </div>
 
-            {/* 2행: 입금 / 잔액 */}
+            {/* 2행: 입금 / 잔액 (+ 매입상계) */}
+            {totalPurchases > 0 && (
+              <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px dashed #334155', paddingTop: '4px' }}>
+                <span style={{ color: '#c4b5fd', fontWeight: 700 }}>매입상계:</span>
+                <span style={{ fontWeight: 800, color: '#c4b5fd', fontVariantNumeric: 'tabular-nums' }}>
+                  -{Number(totalPurchases || 0).toLocaleString()}
+                </span>
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ color: '#34d399', fontWeight: 600 }}>입금:</span>
               <span style={{ fontWeight: 700, color: '#34d399', fontVariantNumeric: 'tabular-nums' }}>
@@ -1234,6 +1522,89 @@ const SalesLedger = ({
           }
         }
       `}</style>
+      {convertModalOpen && (
+        <div
+          style={{
+            position: 'fixed', inset: 0, zIndex: 10050,
+            backgroundColor: 'rgba(15, 23, 42, 0.5)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px'
+          }}
+          onClick={() => !isConvertingNeg && setConvertModalOpen(false)}
+        >
+          <div
+            style={{
+              width: '100%', maxWidth: '400px', backgroundColor: '#ffffff',
+              borderRadius: '14px', border: '1px solid #e2e8f0',
+              boxShadow: '0 20px 50px rgba(15, 23, 42, 0.2)', padding: '18px',
+              display: 'flex', flexDirection: 'column', gap: '12px'
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <h3 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800, color: '#4c1d95' }}>
+                마이너스 매출 → 매입 전환
+              </h3>
+              <button
+                type="button"
+                disabled={isConvertingNeg}
+                onClick={() => setConvertModalOpen(false)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+              <label style={{ fontSize: '0.8rem', fontWeight: 700, color: '#334155' }}>전환 대상 거래처</label>
+              <select
+                value={convertTargetPartner}
+                onChange={(e) => setConvertTargetPartner(e.target.value)}
+                disabled={isConvertingNeg}
+                style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.84rem', fontWeight: 700, color: '#0f172a' }}
+              >
+                {negativeSalesPartners.map((p) => (
+                  <option key={p.partnerName} value={p.partnerName}>
+                    {p.partnerName} ({p.invoiceCount}건 / {Number(p.negativeTotalAbs || 0).toLocaleString()}원)
+                  </option>
+                ))}
+              </select>
+            </div>
+            {convertPreview && (
+              <div style={{ backgroundColor: '#faf5ff', border: '1px solid #ddd6fe', borderRadius: '10px', padding: '10px 12px', fontSize: '0.8rem', color: '#3b0764', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>전표 건수</span>
+                  <strong>{convertPreview.invoiceCount}건 (순수 {convertPreview.pureNegativeCount} / 혼합 {convertPreview.mixedCount})</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>품목 수</span>
+                  <strong>{convertPreview.negativeItemCount}개</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed #c4b5fd', paddingTop: '5px' }}>
+                  <span>매입 전환 합계</span>
+                  <strong style={{ color: '#6d28d9' }}>{Number(convertPreview.negativeTotalAbs || 0).toLocaleString()}원</strong>
+                </div>
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button
+                type="button"
+                disabled={isConvertingNeg}
+                onClick={() => setConvertModalOpen(false)}
+                style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontWeight: 700, cursor: 'pointer' }}
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={isConvertingNeg || !convertPreview || convertPreview.invoiceCount === 0}
+                onClick={handleConfirmConvertNegativeSales}
+                style={{ padding: '8px 16px', borderRadius: '8px', border: 'none', backgroundColor: '#7c3aed', color: '#ffffff', fontWeight: 800, cursor: isConvertingNeg ? 'wait' : 'pointer', opacity: (!convertPreview || convertPreview.invoiceCount === 0) ? 0.5 : 1 }}
+              >
+                {isConvertingNeg ? '전환 중...' : '전환 및 상계 실행'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </WindowModal>
   );
 };

@@ -1,57 +1,10 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { History, Printer, Download, Search, Calendar, Trash2, Users, User, Filter, X, Clock, ChevronLeft, ChevronRight, Save } from 'lucide-react';
 import WindowModal from './WindowModal';
+import ConfirmDialogModal from './common/ConfirmDialogModal';
 import { exportToExcel } from '../utils/excelUtils';
 import { DateNavButton, DateInputWithArrows, addDays } from '../utils/dateNavigationUtils';
-
-const formatFastTime = (d) =>
-  `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
-
-const extractDateTime = (item) => {
-  let dateStr = item.date || '';
-  let timeStr = item.time || item.processedAt || '';
-  let ts = item.timestamp || item.createdAt || null;
-
-  if (typeof ts === 'string' && ts.includes('T')) {
-    const d = new Date(ts);
-    if (!isNaN(d.getTime())) {
-      if (!dateStr) dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      if (!timeStr) timeStr = formatFastTime(d);
-      ts = d.getTime();
-    }
-  } else if (typeof ts === 'number' && ts > 1000000000000) {
-    const d = new Date(ts);
-    if (!isNaN(d.getTime())) {
-      if (!dateStr) dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      if (!timeStr) timeStr = formatFastTime(d);
-    }
-  }
-
-  if ((!ts || !timeStr) && typeof item.id === 'number' && item.id > 1000000000000) {
-    const d = new Date(item.id);
-    if (!isNaN(d.getTime())) {
-      if (!dateStr) dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      if (!timeStr) timeStr = formatFastTime(d);
-      if (!ts) ts = item.id;
-    }
-  }
-
-  if (!dateStr) {
-    const now = new Date();
-    dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  }
-
-  if (!timeStr) {
-    timeStr = '-';
-  }
-
-  if (!ts) {
-    const parsed = Date.parse(dateStr);
-    ts = !isNaN(parsed) ? parsed : 0;
-  }
-
-  return { displayDate: dateStr, displayTime: timeStr, numericTimestamp: Number(ts) };
-};
+import { buildEditDeleteActivities } from '../utils/recentActivityUtils';
 
 const RecentActivityModal = ({ 
   onClose, 
@@ -80,6 +33,7 @@ const RecentActivityModal = ({
   const [selectedActIds, setSelectedActIds] = useState([]);
   const [localRetentionPeriod, setLocalRetentionPeriod] = useState(retentionPeriod || 'none');
   const [isFilterExpanded, setIsFilterExpanded] = useState(false);
+  const [confirmState, setConfirmState] = useState(null);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   useEffect(() => {
@@ -154,292 +108,21 @@ const RecentActivityModal = ({
     }
   };
 
-  // 1. Gather all activity logs into a unified timeline
+  // 1. Gather all activity logs into a unified timeline of MODIFICATIONS & DELETIONS (shared with dashboard widget)
   const allActivities = useMemo(() => {
-    const list = [];
-    const loggedTargetIds = new Set();
-    const activeCompanyId = currentUser?.companyId ? String(currentUser.companyId) : null;
-
-    const isSameCompany = (item) => {
-      if (!item) return false;
-      if (!activeCompanyId) return true;
-      if (item.companyId && String(item.companyId) !== activeCompanyId) return false;
-      return true;
-    };
-
-    // 1) Action / Activity Logs (Permanent Audit History)
-    (activityLogs || []).filter(isSameCompany).forEach((log, idx) => {
-      if (log.targetId) {
-        loggedTargetIds.add(`${log.targetId}_${log.type || '등록'}`);
-      }
-
-      const isDelete = log.type === '삭제' || (log.action && log.action.includes('삭제')) || log.category === '삭제';
-      const isEdit = log.type === '변경' || log.type === '수정' || (log.action && (log.action.includes('수정') || log.action.includes('변경')));
-      const isMove = log.type === '이동' || log.category === '이동' || (log.action && log.action.includes('이동'));
-      const isAdjust = log.type === '조정' || log.category === '재고조정' || (log.action && log.action.includes('조정'));
-
-      let type = '등록';
-      let badgeBg = '#eff6ff';
-      let badgeColor = '#2563eb';
-      let category = log.category || '전표등록';
-
-      if (isDelete) {
-        type = '삭제';
-        badgeBg = '#fef2f2';
-        badgeColor = '#ef4444';
-        category = '삭제';
-      } else if (isEdit) {
-        type = '수정';
-        badgeBg = '#fff7ed';
-        badgeColor = '#ea580c';
-        category = '변경';
-      } else if (isMove) {
-        type = '이동';
-        badgeBg = '#fdf4ff';
-        badgeColor = '#c026d3';
-        category = '이동';
-      } else if (isAdjust) {
-        type = '조정';
-        badgeBg = '#fef3c7';
-        badgeColor = '#d97706';
-        category = '변경';
-      }
-
-      const dt = extractDateTime(log);
-
-      list.push({
-        id: `log-${log.id || idx}`,
-        rawId: log.id || idx,
-        targetId: log.targetId || null,
-        category: log.category || category,
-        subCategory: log.subCategory || '전표',
-        title: log.title || log.action || `${type} 처리 완료`,
-        detail: log.detail || log.message || '시스템 처리 이력 기록',
-        user: log.user || log.operator || log.creator || log.manager || '시스템',
-        date: dt.displayDate,
-        time: dt.displayTime,
-        displayDate: dt.displayDate,
-        displayTime: dt.displayTime,
-        numericTimestamp: dt.numericTimestamp,
-        type: log.type || type,
-        badgeBg,
-        badgeColor
-      });
+    return buildEditDeleteActivities({
+      activityLogs,
+      inventoryAdjustments,
+      salesInvoices,
+      purchaseInvoices,
+      salesOrders,
+      purchaseOrders,
+      quotations,
+      companyId: currentUser?.companyId,
+      deletedActivityIds,
+      retentionPeriod: localRetentionPeriod
     });
-
-    // 2) Fallback for active Sales Invoices (if not already logged)
-    (salesInvoices || []).filter(isSameCompany).forEach(inv => {
-      if (loggedTargetIds.has(`${inv.id}_등록`)) return;
-      const dt = extractDateTime(inv);
-      const itemsSummary = (inv.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-';
-      list.push({
-        id: `sales-inv-${inv.id}`,
-        rawId: inv.id,
-        targetId: inv.id,
-        category: '전표등록',
-        subCategory: '매출전표',
-        title: `매출전표 등록 - ${inv.partner || '미지정 거래처'}`,
-        detail: `품목: ${itemsSummary} | 합계: ${(inv.totalAmount || 0).toLocaleString()}원 (출고: ${inv.warehouse || '본사창고'})`,
-        user: inv.creator || inv.user || inv.operator || inv.manager || '시스템',
-        date: dt.displayDate,
-        time: dt.displayTime,
-        displayDate: dt.displayDate,
-        displayTime: dt.displayTime,
-        numericTimestamp: dt.numericTimestamp,
-        type: '등록',
-        badgeBg: '#eff6ff',
-        badgeColor: '#2563eb'
-      });
-    });
-
-    // 3) Fallback for active Purchase Invoices (if not already logged)
-    (purchaseInvoices || []).filter(isSameCompany).forEach(inv => {
-      if (loggedTargetIds.has(`${inv.id}_등록`)) return;
-      const dt = extractDateTime(inv);
-      const itemsSummary = (inv.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-';
-      list.push({
-        id: `purch-inv-${inv.id}`,
-        rawId: inv.id,
-        targetId: inv.id,
-        category: '전표등록',
-        subCategory: '매입전표',
-        title: `매입전표 등록 - ${inv.partner || '미지정 거래처'}`,
-        detail: `품목: ${itemsSummary} | 합계: ${(inv.totalAmount || 0).toLocaleString()}원 (입고: ${inv.warehouse || '본사창고'})`,
-        user: inv.creator || inv.user || inv.operator || inv.manager || '시스템',
-        date: dt.displayDate,
-        time: dt.displayTime,
-        displayDate: dt.displayDate,
-        displayTime: dt.displayTime,
-        numericTimestamp: dt.numericTimestamp,
-        type: '등록',
-        badgeBg: '#eff6ff',
-        badgeColor: '#2563eb'
-      });
-    });
-
-    // 4) Fallback for active Sales Orders (if not already logged)
-    (salesOrders || []).filter(isSameCompany).forEach(ord => {
-      if (loggedTargetIds.has(`${ord.id}_등록`)) return;
-      const dt = extractDateTime(ord);
-      const itemsSummary = (ord.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-';
-      list.push({
-        id: `order-${ord.id}`,
-        rawId: ord.id,
-        targetId: ord.id,
-        category: '전표등록',
-        subCategory: '수주',
-        title: `수주서 등록 - ${ord.partner || '미지정 거래처'}`,
-        detail: `품목: ${itemsSummary} | 합계: ${(ord.totalPrice || ord.totalAmount || 0).toLocaleString()}원 (출고: ${ord.outWarehouse || '본사창고'} ➔ 배송: ${ord.inWarehouse || '차량'})`,
-        user: ord.creator || ord.user || ord.operator || ord.manager || '시스템',
-        date: dt.displayDate,
-        time: dt.displayTime,
-        displayDate: dt.displayDate,
-        displayTime: dt.displayTime,
-        numericTimestamp: dt.numericTimestamp,
-        type: '등록',
-        badgeBg: '#eff6ff',
-        badgeColor: '#2563eb'
-      });
-    });
-
-    // 5) Purchase Orders
-    (purchaseOrders || []).filter(isSameCompany).forEach(po => {
-      if (loggedTargetIds.has(`${po.id}_등록`)) return;
-      const dt = extractDateTime(po);
-      const itemsSummary = (po.items || []).map(i => `${i.name}(${i.qty}개)`).join(', ') || '-';
-      list.push({
-        id: `po-${po.id}`,
-        rawId: po.id,
-        targetId: po.id,
-        category: '전표등록',
-        subCategory: '발주',
-        title: `발주서 등록 - ${po.partner || '미지정 거래처'}`,
-        detail: `품목: ${itemsSummary} | 발주금액: ${(po.totalAmount || 0).toLocaleString()}원`,
-        user: po.creator || po.user || po.operator || po.manager || '시스템',
-        date: dt.displayDate,
-        time: dt.displayTime,
-        displayDate: dt.displayDate,
-        displayTime: dt.displayTime,
-        numericTimestamp: dt.numericTimestamp,
-        type: '등록',
-        badgeBg: '#eff6ff',
-        badgeColor: '#2563eb'
-      });
-    });
-
-    // 5-1) Fallback for active Quotations (if not already logged)
-    (quotations || []).filter(isSameCompany).forEach(q => {
-      if (loggedTargetIds.has(`${q.id}_등록`)) return;
-      const dt = extractDateTime(q);
-      const itemsSummary = q.itemsText || (q.items ? q.items.map(it => `${it.name}(${it.qty || 1}개)`).join(', ') : '-');
-      list.push({
-        id: `quotation-${q.id}`,
-        rawId: q.id,
-        targetId: q.id,
-        category: '전표등록',
-        subCategory: '견적서',
-        title: `견적서 등록 - ${q.partner || '미지정 거래처'}`,
-        detail: `품목: ${itemsSummary} | 합계: ${(q.totalPrice || q.totalAmount || 0).toLocaleString()}원`,
-        user: q.creator || q.user || q.operator || q.manager || '시스템',
-        date: dt.displayDate,
-        time: dt.displayTime,
-        displayDate: dt.displayDate,
-        displayTime: dt.displayTime,
-        numericTimestamp: dt.numericTimestamp,
-        type: '등록',
-        badgeBg: '#eff6ff',
-        badgeColor: '#2563eb'
-      });
-    });
-
-    // 6) Inventory Movements
-    (inventoryMovements || []).filter(isSameCompany).forEach(mov => {
-      if (loggedTargetIds.has(`${mov.id}_이동`) || loggedTargetIds.has(`${mov.id}_등록`)) return;
-      const isPhysicalAdjustment = 
-        mov.isPhysicalAdjustment || 
-        mov.isAdjustment || 
-        mov.adjustmentId ||
-        (typeof mov.memo === 'string' && (mov.memo.includes('실사') || mov.memo.includes('재고조정'))) ||
-        (typeof mov.from === 'string' && (mov.from.includes('실사') || mov.from.includes('재고조정'))) ||
-        (typeof mov.to === 'string' && (mov.to.includes('실사') || mov.to.includes('재고조정'))) ||
-        (typeof mov.description === 'string' && (mov.description.includes('실사') || mov.description.includes('재고조정')));
-      if (isPhysicalAdjustment) return;
-
-      // 매출출고 제외: 매출전표로 인한 출고는 '매출' 카테고리에서 표시되므로 재고이동 목록에서 제외
-      if (
-        mov.to === '매출출고' || 
-        mov.salesInvoiceId || 
-        (typeof mov.to === 'string' && mov.to.includes('매출')) ||
-        (typeof mov.memo === 'string' && (mov.memo.startsWith('[매출]') || mov.memo.includes('매출출고')))
-      ) {
-        return;
-      }
-
-      const itemDetail = mov.item ? `${mov.item} (${mov.qty}개${mov.spec ? `, 규격: ${mov.spec}` : ''})` : (mov.items?.map(i => `${i.name}(${i.qty}개)`).join(', ') || '재고 품목');
-      const dt = extractDateTime(mov);
-      list.push({
-        id: `mov-${mov.id}`,
-        rawId: mov.id,
-        targetId: mov.id,
-        category: '이동',
-        subCategory: '재고이동',
-        title: `재고이동: ${mov.from || mov.fromWarehouse || '출발'} ➔ ${mov.to || mov.toWarehouse || '도착'}`,
-        detail: `품목: ${itemDetail} | 구분: ${mov.memo || '재고이동'}`,
-        user: mov.creator || mov.operator || mov.user || '시스템',
-        date: dt.displayDate,
-        time: dt.displayTime,
-        displayDate: dt.displayDate,
-        displayTime: dt.displayTime,
-        numericTimestamp: dt.numericTimestamp,
-        type: '이동',
-        badgeBg: '#fdf4ff',
-        badgeColor: '#c026d3'
-      });
-    });
-
-    // 7) Inventory Adjustments
-    (inventoryAdjustments || []).filter(isSameCompany).forEach(adj => {
-      if (loggedTargetIds.has(`${adj.id}_조정`) || loggedTargetIds.has(`${adj.id}_등록`)) return;
-      const dt = extractDateTime(adj);
-      list.push({
-        id: `adj-${adj.id}`,
-        rawId: adj.id,
-        targetId: adj.id,
-        category: '변경',
-        subCategory: '재고조정',
-        title: `재고 손실/조정 - ${adj.productName || '품목'}`,
-        detail: `조정수량: ${adj.qty > 0 ? '+' + adj.qty : adj.qty}개 | 사유: ${adj.reason || '재고실사 차이'} (창고: ${adj.warehouse || '본사창고'})`,
-        user: adj.creator || adj.author || adj.user || '시스템',
-        date: dt.displayDate,
-        time: dt.displayTime,
-        displayDate: dt.displayDate,
-        displayTime: dt.displayTime,
-        numericTimestamp: dt.numericTimestamp,
-        type: '조정',
-        badgeBg: '#fef3c7',
-        badgeColor: '#d97706'
-      });
-    });
-
-    const deletedIdSet = new Set((deletedActivityIds || []).map(String));
-
-    const now = Date.now();
-    let cutoffMs = null;
-    if (localRetentionPeriod === '1day') cutoffMs = now - 24 * 60 * 60 * 1000;
-    else if (localRetentionPeriod === '1week') cutoffMs = now - 7 * 24 * 60 * 60 * 1000;
-    else if (localRetentionPeriod === '1month') cutoffMs = now - 30 * 24 * 60 * 60 * 1000;
-
-    const filteredList = list.filter(item => {
-      if (deletedIdSet.has(String(item.id))) return false;
-      if (item.rawId && deletedIdSet.has(String(item.rawId))) return false;
-      if (item.targetId && deletedIdSet.has(String(item.targetId))) return false;
-      if (cutoffMs && Number(item.numericTimestamp) > 0 && Number(item.numericTimestamp) < cutoffMs) return false;
-      return true;
-    });
-
-    // Sort by timestamp descending (most recent first)
-    return filteredList.sort((a, b) => Number(b.numericTimestamp) - Number(a.numericTimestamp));
-  }, [salesInvoices, purchaseInvoices, salesOrders, purchaseOrders, quotations, inventoryMovements, inventoryAdjustments, activityLogs, currentUser?.companyId, deletedActivityIds, localRetentionPeriod]);
+  }, [salesInvoices, purchaseInvoices, salesOrders, purchaseOrders, quotations, inventoryAdjustments, activityLogs, currentUser?.companyId, deletedActivityIds, localRetentionPeriod]);
 
   // Extract unique staff members from staffList and activity data
   const staffOptions = useMemo(() => {
@@ -508,19 +191,19 @@ const RecentActivityModal = ({
       '실행직원': act.user
     }));
     const staffSuffix = selectedStaff !== '전체' ? `_${selectedStaff}` : '';
-    exportToExcel(exportData, `최근처리현황보고서${staffSuffix}`);
+    exportToExcel(exportData, `전표변경삭제현황${staffSuffix}`);
   };
 
-  const categories = ['전체', '등록', '변경', '이동', '삭제'];
+  const categories = ['전체', '변경', '삭제'];
 
   return (
-    <WindowModal title="최근 처리 현황 보고서" onClose={onClose} width="1100px">
+    <WindowModal title="전표 변경 삭제 현황" onClose={onClose} width="1100px">
       {/* Header: Title & Actions on a clean responsive row */}
       <div className="report-v2-header" style={{ marginBottom: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
         <div className="report-v2-title-group" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <History size={22} color="#f59e0b" />
           <h2 className="report-v2-title" style={{ fontSize: '1.1rem', fontWeight: 800, margin: 0, color: '#1e293b' }}>
-            최근 처리 현황 보고서
+            전표 변경 삭제 현황
           </h2>
         </div>
 
@@ -626,12 +309,24 @@ const RecentActivityModal = ({
               type="button"
               onClick={() => {
                 const targets = filteredActivities.filter(a => selectedActIds.includes(a.id));
-                if (onDeleteMultipleActivities) {
-                  onDeleteMultipleActivities(targets);
-                } else {
-                  targets.forEach(a => onDeleteActivity(a));
-                }
-                setSelectedActIds([]);
+                if (targets.length === 0) return;
+                setConfirmState({
+                  title: '선택 내역 삭제',
+                  message: `선택한 ${targets.length}건의 전표 변경/삭제 이력을 삭제하시겠습니까?\n(실제 등록된 전표, 주문서, 재고 등의 원본 데이터는 삭제되지 않으며 처리 이력만 삭제됩니다.)`,
+                  confirmText: '삭제',
+                  variant: 'danger',
+                  onConfirm: async () => {
+                    setConfirmState(null);
+                    if (onDeleteMultipleActivities) {
+                      await onDeleteMultipleActivities(targets, true);
+                    } else {
+                      for (const a of targets) {
+                        await onDeleteActivity(a, true);
+                      }
+                    }
+                    setSelectedActIds([]);
+                  }
+                });
               }}
               style={{
                 display: 'inline-flex',
@@ -839,14 +534,24 @@ const RecentActivityModal = ({
                     <button
                       type="button"
                       onClick={() => {
-                        if (window.confirm(`현재 최근 처리현황에 남아있는 전체 내역(${allActivities.length}건)을 완전히 삭제하시겠습니까?\n\n※ 실제 등록된 원본 전표/주문서/재고 등은 안전하게 보존되며, 최근 처리현황 내역만 깨끗이 비워집니다.`)) {
-                          if (onDeleteMultipleActivities) {
-                            onDeleteMultipleActivities(allActivities);
-                          } else {
-                            allActivities.forEach(a => onDeleteActivity(a));
+                        const targets = [...allActivities];
+                        setConfirmState({
+                          title: '전체 내역 비우기',
+                          message: `현재 전표 변경 삭제 현황에 남아있는 전체 내역(${targets.length}건)을 완전히 삭제하시겠습니까?\n\n※ 실제 등록된 원본 전표/주문서/재고 등은 안전하게 보존되며, 전표 변경/삭제 이력 내역만 깨끗이 비워집니다.`,
+                          confirmText: '전체 비우기',
+                          variant: 'danger',
+                          onConfirm: async () => {
+                            setConfirmState(null);
+                            if (onDeleteMultipleActivities) {
+                              await onDeleteMultipleActivities(targets, true);
+                            } else {
+                              for (const a of targets) {
+                                await onDeleteActivity(a, true);
+                              }
+                            }
+                            setSelectedActIds([]);
                           }
-                          setSelectedActIds([]);
-                        }
+                        });
                       }}
                       style={{
                         display: 'inline-flex',
@@ -998,7 +703,17 @@ const RecentActivityModal = ({
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
-                                onDeleteActivity(act);
+                                setConfirmState({
+                                  title: '처리 내역 삭제',
+                                  message: '선택한 전표 변경/삭제 이력을 삭제하시겠습니까?\n(실제 등록된 전표, 주문서, 재고 등의 원본 데이터는 삭제되지 않으며 처리 이력만 삭제됩니다.)',
+                                  confirmText: '삭제',
+                                  variant: 'danger',
+                                  onConfirm: async () => {
+                                    setConfirmState(null);
+                                    await onDeleteActivity(act, true);
+                                    setSelectedActIds(prev => prev.filter(id => id !== act.id));
+                                  }
+                                });
                               }}
                               style={{
                                 background: 'none',
@@ -1049,6 +764,16 @@ const RecentActivityModal = ({
           </table>
         </div>
       </div>
+      <ConfirmDialogModal
+        open={Boolean(confirmState)}
+        title={confirmState?.title || '확인'}
+        message={confirmState?.message || ''}
+        confirmText={confirmState?.confirmText || '확인'}
+        cancelText="취소"
+        variant={confirmState?.variant || 'danger'}
+        onConfirm={() => confirmState?.onConfirm && confirmState.onConfirm()}
+        onCancel={() => setConfirmState(null)}
+      />
     </WindowModal>
   );
 };
