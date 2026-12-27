@@ -178,6 +178,7 @@ const ReturnManagementModal = ({
   };
 
   const [mode, setMode] = useState(() => resolveSafeMode(initialMode));
+  const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
   const [invoiceTab, setInvoiceTab] = useState('pending');
   const [invoiceTypeFilter, setInvoiceTypeFilter] = useState('all');
   const [invoiceStartDate, setInvoiceStartDate] = useState('');
@@ -522,7 +523,7 @@ const ReturnManagementModal = ({
     .filter((adj) => adj && adj.type !== 'return_defective' && adj.type !== 'disposal' && adj.type !== 'stock_loss' && (Number(adj.qty) < 0 || adj.type === 'loss'))
     .slice(0, 10), [inventoryAdjustments]);
 
-  const title = mode === 'intake' ? '반품·손실 통합 접수/이관' : (mode === 'invoice' ? '반품 전표/손실 확정' : (mode === 'analytics' ? '기간별 반품·손실 현황' : '반품 요청서'));
+  const title = mode === 'intake' ? '통합 접수' : (mode === 'invoice' ? '승인·확정' : (mode === 'analytics' ? '기간별 현황' : '반품 요청'));
 
   return (
     <WindowModal title={title} onClose={onClose} width="96%" contentPadding="0">
@@ -530,9 +531,9 @@ const ReturnManagementModal = ({
         {/* Tab Strip */}
         <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', paddingBottom: '2px' }}>
           {[
-            { id: 'request', label: '요청서', show: true },
-            { id: 'intake', label: '통합 접수/이관', show: canIntake },
-            { id: 'invoice', label: `확정(${pendingRequests.length})`, show: isAdmin },
+            { id: 'request', label: '반품 요청', show: true },
+            { id: 'intake', label: '통합 접수', show: canIntake },
+            { id: 'invoice', label: `승인·확정 (${pendingRequests.length})`, show: isAdmin },
             { id: 'analytics', label: '기간별 현황', show: canAnalytics }
           ].filter((t) => t.show).map((tab) => (
             <button
@@ -602,65 +603,18 @@ const ReturnManagementModal = ({
                     inputStyle={{ height: '36px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.82rem', fontWeight: 600, background: '#fff' }}
                   />
                   <select value={restockWh} onChange={(e) => setRestockWh(e.target.value)} style={SELECT_STYLE}>
-                    {restockWarehouseOptions.map((wh) => <option key={wh} value={wh}>입고 예정: {wh}</option>)}
+                    {restockWarehouseOptions.map((wh) => <option key={wh} value={wh}>입고: {wh}</option>)}
                   </select>
-                  {selectedPartner && (partnerInvoices.length > 0 || partnerOrders.length > 0) && (
-                    <div style={{ display: 'flex', gap: '6px' }}>
-                      <select value={originalInvoiceId} onChange={(e) => setOriginalInvoiceId(e.target.value)} style={{ ...SELECT_STYLE, flex: 1 }}>
-                        <option value="">원전표(선택)</option>
-                        {partnerInvoices.map((inv) => <option key={inv.id} value={inv.id}>{inv.date} #{inv.id}</option>)}
-                      </select>
-                      <select value={originalOrderId} onChange={(e) => setOriginalOrderId(e.target.value)} style={{ ...SELECT_STYLE, flex: 1 }}>
-                        <option value="">원주문(선택)</option>
-                        {partnerOrders.map((ord) => <option key={ord.id} value={ord.id}>{ord.date} #{ord.id}</option>)}
-                      </select>
-                    </div>
-                  )}
                 </>
               ) : (
-                <>
-                  <select value={sourceWarehouse} onChange={(e) => setSourceWarehouse(e.target.value)} style={SELECT_STYLE}>
-                    {warehouseOptions.map((wh) => <option key={wh} value={wh}>대상 창고/차량: {wh}</option>)}
-                  </select>
-                  <input type="text" value={auditSessionId} onChange={(e) => setAuditSessionId(e.target.value)} placeholder={effectiveType === RETURN_RECORD_TYPES.STOCK_LOSS ? '실사세션ID (자동생성)' : '폐기 관리번호 (선택)'} style={{ height: '34px', padding: '0 8px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.8rem', boxSizing: 'border-box' }} />
-                  {effectiveType === RETURN_RECORD_TYPES.STOCK_LOSS && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.75rem', fontWeight: 600, color: '#334155' }}>
-                        <input type="checkbox" checked={alreadyAppliedToInventory} onChange={(e) => setAlreadyAppliedToInventory(e.target.checked)} />
-                        실사 반영 완료건 (중복 차감 방지)
-                      </label>
-                      {recentMismatchAdjustments.length > 0 && (
-                        <select defaultValue="" onChange={(e) => {
-                          const found = recentMismatchAdjustments.find((a) => String(a.id) === e.target.value);
-                          if (found) {
-                            const prod = (products || []).find((p) => p.name === (found.item || found.productName));
-                            setItems((prev) => [...prev, { id: `adj_${found.id}`, productId: prod?.id ?? null, name: found.item || found.productName, spec: found.spec || '', qty: Math.abs(Number(found.qty) || 1), price: 0, costPriceSnapshot: Number(prod?.purchasePrice ?? 0), taxType: '과세', condition: 'defective', lotNo: '', expiryDate: '' }]);
-                            setAlreadyAppliedToInventory(true);
-                          }
-                          e.target.value = '';
-                        }} style={SELECT_STYLE}>
-                          <option value="">최근 감모 조정 불러오기...</option>
-                          {recentMismatchAdjustments.map((adj) => <option key={adj.id} value={adj.id}>{adj.date} | {adj.item || adj.productName} ({adj.qty})</option>)}
-                        </select>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-
-              <select value={liabilityTag} onChange={(e) => setLiabilityTag(e.target.value)} style={SELECT_STYLE}>
-                {LIABILITY_TAGS.map((t) => <option key={t.value} value={t.value}>귀책: {t.label}</option>)}
-              </select>
-              {liabilityMeta.isClaim && (
-                <div style={{ display: 'flex', gap: '6px' }}>
-                  <input type="text" value={claimTarget} onChange={(e) => setClaimTarget(e.target.value)} placeholder="변상 대상" style={{ flex: 1, height: '34px', padding: '0 8px', borderRadius: '6px', border: '1px solid #f59e0b', background: '#fffbeb', fontSize: '0.78rem', boxSizing: 'border-box' }} />
-                  <input type="number" value={claimAmount} onChange={(e) => setClaimAmount(e.target.value)} placeholder="청구액(원)" style={{ width: '110px', height: '34px', padding: '0 8px', borderRadius: '6px', border: '1px solid #f59e0b', background: '#fffbeb', fontSize: '0.78rem', textAlign: 'right', boxSizing: 'border-box' }} />
-                </div>
+                <select value={sourceWarehouse} onChange={(e) => setSourceWarehouse(e.target.value)} style={SELECT_STYLE}>
+                  {warehouseOptions.map((wh) => <option key={wh} value={wh}>대상: {wh}</option>)}
+                </select>
               )}
 
               <div style={{ position: 'relative' }}>
                 <Search size={14} style={{ position: 'absolute', left: '9px', top: '50%', transform: 'translateY(-50%)', color: '#64748b' }} />
-                <input type="text" value={itemSearch} onChange={(e) => { setItemSearch(e.target.value); setShowProdList(true); }} onFocus={() => setShowProdList(true)} onBlur={() => setTimeout(() => setShowProdList(false), 180)} placeholder="품목 검색 추가 (초성 가능)" style={{ width: '100%', height: '36px', padding: '0 10px 0 30px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.82rem', boxSizing: 'border-box' }} />
+                <input type="text" value={itemSearch} onChange={(e) => { setItemSearch(e.target.value); setShowProdList(true); }} onFocus={() => setShowProdList(true)} onBlur={() => setTimeout(() => setShowProdList(false), 180)} placeholder="품목 검색 추가 (초성)" style={{ width: '100%', height: '36px', padding: '0 10px 0 30px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.82rem', boxSizing: 'border-box' }} />
                 {showProdList && filteredProducts.length > 0 && (
                   <div style={{ position: 'absolute', top: '39px', left: 0, right: 0, maxHeight: '190px', overflowY: 'auto', background: '#fff', border: '1px solid #cbd5e1', borderRadius: '7px', boxShadow: '0 8px 20px rgba(0,0,0,0.14)', zIndex: 40 }}>
                     {filteredProducts.map((p) => (
@@ -687,38 +641,103 @@ const ReturnManagementModal = ({
                       <option value="defective">불량</option>
                     </select>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px' }}>
-                    <input type="text" value={it.lotNo || ''} onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, lotNo: e.target.value } : x)))} placeholder="Lot 번호 (선택)" style={{ height: '28px', padding: '0 6px', border: '1px solid #cbd5e1', borderRadius: '5px', fontSize: '0.74rem' }} />
-                    <input type="date" value={it.expiryDate || ''} onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, expiryDate: e.target.value } : x)))} style={{ height: '28px', padding: '0 4px', border: '1px solid #cbd5e1', borderRadius: '5px', fontSize: '0.73rem' }} />
-                  </div>
+                  {(showAdvancedOptions || effectiveType === RETURN_RECORD_TYPES.DISPOSAL) && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px' }}>
+                      <input type="text" value={it.lotNo || ''} onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, lotNo: e.target.value } : x)))} placeholder="Lot (선택)" style={{ height: '28px', padding: '0 6px', border: '1px solid #cbd5e1', borderRadius: '5px', fontSize: '0.74rem' }} />
+                      <input type="date" value={it.expiryDate || ''} onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, expiryDate: e.target.value } : x)))} style={{ height: '28px', padding: '0 4px', border: '1px solid #cbd5e1', borderRadius: '5px', fontSize: '0.73rem' }} />
+                    </div>
+                  )}
                 </div>
               ))}
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '5px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                  <Camera size={13} /> 사진({photos.length}/3)
-                  <input type="file" accept="image/*" multiple onChange={handlePhotoUpload} style={{ display: 'none' }} />
-                </label>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.75rem', fontWeight: 600, color: '#334155' }}>
-                  <input type="checkbox" checked={handoverChecked} onChange={(e) => setHandoverChecked(e.target.checked)} />
-                  전자 확인 기록
-                </label>
-              </div>
-              {photos.length > 0 && (
-                <div style={{ display: 'flex', gap: '6px' }}>
-                  {photos.map((ph, idx) => (
-                    <div key={ph.id} style={{ position: 'relative', width: '48px', height: '48px', borderRadius: '6px', overflow: 'hidden', border: '1px solid #cbd5e1' }}>
-                      <img src={ph.dataUrl} alt={ph.name} onClick={() => setPreviewPhoto(ph)} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                      <button type="button" onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== idx))} style={{ position: 'absolute', top: '1px', right: '1px', width: '15px', height: '15px', borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.7)', color: '#fff', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><X size={9} /></button>
+              <button
+                type="button"
+                onClick={() => setShowAdvancedOptions((v) => !v)}
+                style={{ alignSelf: 'flex-start', padding: '4px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: showAdvancedOptions ? '#eff6ff' : '#f8fafc', color: showAdvancedOptions ? '#1d4ed8' : '#475569', fontSize: '0.74rem', fontWeight: 700, cursor: 'pointer' }}
+              >
+                추가 옵션 {showAdvancedOptions ? '▴' : '▾'}
+              </button>
+
+              {showAdvancedOptions && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '8px', background: '#f8fafc', borderRadius: '7px', border: '1px solid #e2e8f0' }}>
+                  {isReturnType && selectedPartner && (partnerInvoices.length > 0 || partnerOrders.length > 0) && (
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <select value={originalInvoiceId} onChange={(e) => setOriginalInvoiceId(e.target.value)} style={{ ...SELECT_STYLE, flex: 1 }}>
+                        <option value="">원전표(선택)</option>
+                        {partnerInvoices.map((inv) => <option key={inv.id} value={inv.id}>{inv.date} #{inv.id}</option>)}
+                      </select>
+                      <select value={originalOrderId} onChange={(e) => setOriginalOrderId(e.target.value)} style={{ ...SELECT_STYLE, flex: 1 }}>
+                        <option value="">원주문(선택)</option>
+                        {partnerOrders.map((ord) => <option key={ord.id} value={ord.id}>{ord.date} #{ord.id}</option>)}
+                      </select>
                     </div>
-                  ))}
+                  )}
+
+                  {!isReturnType && (
+                    <>
+                      <input type="text" value={auditSessionId} onChange={(e) => setAuditSessionId(e.target.value)} placeholder={effectiveType === RETURN_RECORD_TYPES.STOCK_LOSS ? '실사세션ID (자동)' : '관리번호 (선택)'} style={{ height: '32px', padding: '0 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.78rem', boxSizing: 'border-box' }} />
+                      {effectiveType === RETURN_RECORD_TYPES.STOCK_LOSS && (
+                        <>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.74rem', fontWeight: 600, color: '#334155' }}>
+                            <input type="checkbox" checked={alreadyAppliedToInventory} onChange={(e) => setAlreadyAppliedToInventory(e.target.checked)} />
+                            실사 반영 완료건 (중복 차감 방지)
+                          </label>
+                          {recentMismatchAdjustments.length > 0 && (
+                            <select defaultValue="" onChange={(e) => {
+                              const found = recentMismatchAdjustments.find((a) => String(a.id) === e.target.value);
+                              if (found) {
+                                const prod = (products || []).find((p) => p.name === (found.item || found.productName));
+                                setItems((prev) => [...prev, { id: `adj_${found.id}`, productId: prod?.id ?? null, name: found.item || found.productName, spec: found.spec || '', qty: Math.abs(Number(found.qty) || 1), price: 0, costPriceSnapshot: Number(prod?.purchasePrice ?? 0), taxType: '과세', condition: 'defective', lotNo: '', expiryDate: '' }]);
+                                setAlreadyAppliedToInventory(true);
+                              }
+                              e.target.value = '';
+                            }} style={SELECT_STYLE}>
+                              <option value="">최근 감모 불러오기...</option>
+                              {recentMismatchAdjustments.map((adj) => <option key={adj.id} value={adj.id}>{adj.date} | {adj.item || adj.productName} ({adj.qty})</option>)}
+                            </select>
+                          )}
+                        </>
+                      )}
+                    </>
+                  )}
+
+                  <select value={liabilityTag} onChange={(e) => setLiabilityTag(e.target.value)} style={SELECT_STYLE}>
+                    {LIABILITY_TAGS.map((t) => <option key={t.value} value={t.value}>귀책: {t.label}</option>)}
+                  </select>
+                  {liabilityMeta.isClaim && (
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <input type="text" value={claimTarget} onChange={(e) => setClaimTarget(e.target.value)} placeholder="변상 대상" style={{ flex: 1, height: '32px', padding: '0 8px', borderRadius: '6px', border: '1px solid #f59e0b', background: '#fffbeb', fontSize: '0.78rem', boxSizing: 'border-box' }} />
+                      <input type="number" value={claimAmount} onChange={(e) => setClaimAmount(e.target.value)} placeholder="청구액" style={{ width: '100px', height: '32px', padding: '0 8px', borderRadius: '6px', border: '1px solid #f59e0b', background: '#fffbeb', fontSize: '0.78rem', textAlign: 'right', boxSizing: 'border-box' }} />
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '5px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.74rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                      <Camera size={13} /> 사진 ({photos.length}/3)
+                      <input type="file" accept="image/*" multiple onChange={handlePhotoUpload} style={{ display: 'none' }} />
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.74rem', fontWeight: 600, color: '#334155' }}>
+                      <input type="checkbox" checked={handoverChecked} onChange={(e) => setHandoverChecked(e.target.checked)} />
+                      수거 확인 기록
+                    </label>
+                  </div>
+                  {photos.length > 0 && (
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      {photos.map((ph, idx) => (
+                        <div key={ph.id} style={{ position: 'relative', width: '48px', height: '48px', borderRadius: '6px', overflow: 'hidden', border: '1px solid #cbd5e1' }}>
+                          <img src={ph.dataUrl} alt={ph.name} onClick={() => setPreviewPhoto(ph)} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                          <button type="button" onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== idx))} style={{ position: 'absolute', top: '1px', right: '1px', width: '15px', height: '15px', borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.7)', color: '#fff', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><X size={9} /></button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
-              <input type="text" value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="회수/폐기/손실 사유 메모" style={{ height: '34px', padding: '0 8px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.8rem', boxSizing: 'border-box' }} />
+              <input type="text" value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="메모 (선택)" style={{ height: '34px', padding: '0 8px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.8rem', boxSizing: 'border-box' }} />
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontWeight: 800, fontSize: '0.84rem', color: isReturnType ? '#1d4ed8' : '#b91c1c' }}>
-                  {isReturnType ? `합계: ${formTotalReturnAmount.toLocaleString()}원` : `원가손실: ${formTotalCostLoss.toLocaleString()}원`}
+                  {isReturnType ? `합계 ${formTotalReturnAmount.toLocaleString()}원` : `손실 ${formTotalCostLoss.toLocaleString()}원`}
                 </span>
                 <button
                   type="button"
@@ -726,7 +745,7 @@ const ReturnManagementModal = ({
                   onClick={handleSubmitForm}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', height: '36px', padding: '0 14px', borderRadius: '7px', border: 'none', background: '#dc2626', color: '#fff', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', whiteSpace: 'nowrap' }}
                 >
-                  <Plus size={14} /> {submitting ? '등록 중...' : (isReturnType ? '요청서 제출' : '접수/이관 등록')}
+                  <Plus size={14} /> {submitting ? '등록 중...' : (effectiveType === RETURN_RECORD_TYPES.DISPOSAL ? '폐기 등록' : (effectiveType === RETURN_RECORD_TYPES.STOCK_LOSS ? '손실 등록' : '반품 요청'))}
                 </button>
               </div>
             </div>
