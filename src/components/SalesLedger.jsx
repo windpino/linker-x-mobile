@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { Printer, Download, Search, RotateCw, Settings, X } from 'lucide-react';
+import { Printer, Download, Search, RotateCw, Settings, X, ChevronDown } from 'lucide-react';
 import WindowModal from './WindowModal';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { exportToExcel } from '../utils/excelUtils';
@@ -23,6 +23,13 @@ import {
   loadSalesLedgerVisibleColumns,
   saveSalesLedgerVisibleColumns
 } from '../utils/salesLedgerColumnsUtils';
+import {
+  PRINT_PAPER_SIZES,
+  getPaperLayoutMetrics,
+  computePaperAutoFitScale,
+  loadPrintPreferences,
+  savePrintPreferences
+} from '../utils/printPaperUtils';
 
 const SalesLedger = ({ 
   onClose, 
@@ -68,6 +75,32 @@ const SalesLedger = ({
   );
   const [isColSettingsOpen, setIsColSettingsOpen] = useState(false);
   const colSettingsRef = useRef(null);
+
+  // 인쇄 방향 / 용지 크기 / 용지 자동 맞춤 설정 (기본: A4 가로 + 자동 맞춤 ON)
+  const initialPrintPrefs = useMemo(() => loadPrintPreferences(), []);
+  const [printOrientation, setPrintOrientation] = useState(initialPrintPrefs.orientation);
+  const [printPaperSize, setPrintPaperSize] = useState(initialPrintPrefs.paperSize);
+  const [printAutoFit, setPrintAutoFit] = useState(initialPrintPrefs.autoFit);
+  const [isPrintMenuOpen, setIsPrintMenuOpen] = useState(false);
+  const printMenuRef = useRef(null);
+
+  useEffect(() => {
+    const handlePrintPrefsMessage = (e) => {
+      const data = e?.data;
+      if (!data || data.type !== 'salesLedgerPrintPrefsChanged') return;
+      if (data.orientation === 'portrait' || data.orientation === 'landscape') {
+        setPrintOrientation(data.orientation);
+      }
+      if (data.paperSize && PRINT_PAPER_SIZES.some((p) => p.key === data.paperSize)) {
+        setPrintPaperSize(data.paperSize);
+      }
+      if (typeof data.autoFit === 'boolean') {
+        setPrintAutoFit(data.autoFit);
+      }
+    };
+    window.addEventListener('message', handlePrintPrefsMessage);
+    return () => window.removeEventListener('message', handlePrintPrefsMessage);
+  }, []);
   const containerRef = useRef(null);
   const [containerWidth, setContainerWidth] = useState(0);
 
@@ -143,6 +176,9 @@ const SalesLedger = ({
       }
       if (colSettingsRef.current && !colSettingsRef.current.contains(e.target)) {
         setIsColSettingsOpen(false);
+      }
+      if (printMenuRef.current && !printMenuRef.current.contains(e.target)) {
+        setIsPrintMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClick);
@@ -580,6 +616,411 @@ const SalesLedger = ({
     exportToExcel(dataToExport, `매출원장_${selectedPartner || '전체'}_${startDate}_${endDate}`);
   };
 
+  const handlePrint = (
+    targetOrientation = printOrientation,
+    targetPaperSize = printPaperSize,
+    targetAutoFit = printAutoFit
+  ) => {
+    const safeOrientation = targetOrientation === 'portrait' ? 'portrait' : 'landscape';
+    const safePaperSize = PRINT_PAPER_SIZES.some((p) => p.key === targetPaperSize) ? targetPaperSize : 'A4';
+    const safeAutoFit = targetAutoFit !== false;
+    const isPortrait = safeOrientation === 'portrait';
+    const initialMetrics = getPaperLayoutMetrics(safePaperSize, safeOrientation);
+
+    savePrintPreferences({
+      orientation: safeOrientation,
+      paperSize: safePaperSize,
+      autoFit: safeAutoFit
+    });
+
+    const printWindow = window.open('', '_blank', 'width=1100,height=860,scrollbars=yes,resizable=yes');
+    if (!printWindow) {
+      // 모바일 팝업 차단 환경 폴백: 현재 문서에 @page 스타일 주입 후 인쇄 실행
+      let fallbackStyle = document.getElementById('mobile-ledger-dynamic-print-style');
+      if (!fallbackStyle) {
+        fallbackStyle = document.createElement('style');
+        fallbackStyle.id = 'mobile-ledger-dynamic-print-style';
+        document.head.appendChild(fallbackStyle);
+      }
+      fallbackStyle.textContent = `${initialMetrics.cssPageRule} @media print { .sales-ledger-controls { display: none !important; } }`;
+      window.print();
+      return;
+    }
+
+    const totalQty = rows.reduce((sum, r) => {
+      if (r.rowType === 'subtotal' || r.rowType === 'carriedForward' || r.rowType === 'payment' || r.rowType === 'discount') return sum;
+      return sum + (Number(r.qty) || 0);
+    }, 0);
+
+    const allPrintCols = [
+      { key: 'date', visKey: 'date', label: '거래일자', widthLand: 10, widthPort: 12 },
+      { key: 'manager', visKey: 'manager', label: '담당직원', widthLand: 9, widthPort: 11 },
+      { key: 'partner', visKey: 'partner', label: '거래처', widthLand: 15, widthPort: 16 },
+      { key: 'name', visKey: 'name', label: '구분/상품명', widthLand: 24, widthPort: 24 },
+      { key: 'spec', visKey: 'spec', label: '규격', widthLand: 9, widthPort: 9 },
+      { key: 'qty', visKey: 'qty', label: '수량', widthLand: 6, widthPort: 7 },
+      { key: 'price', visKey: 'price', label: '단가', widthLand: 8, widthPort: 9 },
+      { key: 'total', visKey: 'total', label: '금액', widthLand: 10, widthPort: 11 },
+      { key: 'received', visKey: 'received', label: '입금액', widthLand: 10, widthPort: 11 },
+      { key: 'balance', visKey: 'balance', label: '잔액', widthLand: 11, widthPort: 12 }
+    ];
+    const finalPrintCols = allPrintCols.filter((c) => visibleColumns[c.visKey] !== false);
+    const activeCols = finalPrintCols.length > 0 ? finalPrintCols : [allPrintCols[3]];
+    const totalWeight = activeCols.reduce((sum, c) => sum + (isPortrait ? c.widthPort : c.widthLand), 0) || 100;
+    const printColKeys = new Set(activeCols.map((c) => c.key));
+    const leadingSpan = ['date', 'manager', 'partner', 'name', 'spec'].filter((k) => printColKeys.has(k)).length;
+
+    const initialAutoFitFactor = computePaperAutoFitScale({
+      paperKey: safePaperSize,
+      orientation: safeOrientation,
+      visibleColCount: activeCols.length,
+      autoFit: safeAutoFit
+    });
+    const initialAutoFitPct = Math.round(initialAutoFitFactor * 100);
+    const paperSpecsJson = JSON.stringify(PRINT_PAPER_SIZES);
+    const colConfigJson = JSON.stringify(activeCols);
+    const paperSelectOptionsHtml = PRINT_PAPER_SIZES.map(
+      (spec) => `<option value="${spec.key}"${spec.key === safePaperSize ? ' selected' : ''}>${spec.label}</option>`
+    ).join('');
+
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const now = new Date();
+    const printTimeStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const partnerLabel = selectedPartner ? selectedPartner : '전체 거래처';
+
+    const colgroupHtml = activeCols.map((c) => {
+      const pct = (((isPortrait ? c.widthPort : c.widthLand) / totalWeight) * 100).toFixed(2);
+      return `<col class="col-${c.key}" style="width:${pct}%">`;
+    }).join('');
+    const theadHtml = activeCols.map((c) => `<th>${esc(c.label)}</th>`).join('');
+    const bodyRowsHtml = rows.map((r) => {
+      let rowBg = '#ffffff';
+      let extraStyle = '';
+      if (r.rowType === 'carriedForward') {
+        rowBg = '#fffbeb';
+        extraStyle = 'font-weight:700;color:#b45309;';
+      } else if (r.rowType === 'subtotal') {
+        rowBg = '#f1f5f9';
+        extraStyle = 'font-weight:800;color:#1e293b;';
+      } else if (r.rowType === 'payment') {
+        rowBg = '#eff6ff';
+      } else if (r.rowType === 'discount') {
+        rowBg = '#fef2f2';
+      } else if (r.rowType === 'purchase' || r.rowType === 'purchasePayment' || r.rowType === 'purchaseDiscount') {
+        rowBg = '#f5f3ff';
+      }
+      const cellMap = {
+        date: `<td style="text-align:center;white-space:nowrap;">${esc(r.rowType === 'carriedForward' ? '[전월이월]' : (r.date || ''))}</td>`,
+        manager: `<td style="text-align:center;white-space:nowrap;">${esc(r.manager || '')}</td>`,
+        partner: `<td style="text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(r.partner || '')}</td>`,
+        name: `<td style="text-align:left;">${esc(r.name || '')}</td>`,
+        spec: `<td style="text-align:left;">${esc(r.spec || '')}</td>`,
+        qty: `<td style="text-align:right;white-space:nowrap;">${r.qty ? Number(r.qty).toLocaleString() : ''}</td>`,
+        price: `<td style="text-align:right;white-space:nowrap;">${r.price ? Number(r.price).toLocaleString() : ''}</td>`,
+        total: `<td style="text-align:right;white-space:nowrap;font-weight:600;">${r.total ? Number(r.total).toLocaleString() : ''}</td>`,
+        received: `<td style="text-align:right;white-space:nowrap;color:${r.isPurchaseRow ? '#7c3aed' : '#1d4ed8'};font-weight:700;">${r.received ? Number(r.received).toLocaleString() : ''}</td>`,
+        balance: `<td style="text-align:right;white-space:nowrap;color:#dc2626;font-weight:700;">${r.balance !== undefined && r.balance !== '' ? Number(r.balance).toLocaleString() : ''}</td>`
+      };
+      return `<tr style="background:${rowBg};${extraStyle}">${activeCols.map((c) => cellMap[c.key]).join('')}</tr>`;
+    }).join('');
+    const footerCellsHtml = [
+      leadingSpan > 0 ? `<td colspan="${leadingSpan}" style="text-align:center;font-weight:800;">【 기간 합계 / 누계 】</td>` : '',
+      printColKeys.has('qty') ? `<td style="text-align:right;font-weight:800;">${Number(totalQty || 0).toLocaleString()}</td>` : '',
+      printColKeys.has('price') ? `<td style="text-align:center;">-</td>` : '',
+      printColKeys.has('total') ? `<td style="text-align:right;font-weight:800;">${Number(totalSales || 0).toLocaleString()}</td>` : '',
+      printColKeys.has('received') ? `<td style="text-align:right;font-weight:800;color:#1d4ed8;">${Number(totalReceived + totalPurchases || 0).toLocaleString()}</td>` : '',
+      printColKeys.has('balance') ? `<td style="text-align:right;font-weight:800;color:#dc2626;">${Number(balance || 0).toLocaleString()}</td>` : ''
+    ].join('');
+
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html lang="ko">
+      <head>
+        <meta charset="UTF-8">
+        <title>매출원장 - ${esc(partnerLabel)} (${esc(startDate)} ~ ${esc(endDate)})</title>
+        <style id="page-style">${initialMetrics.cssPageRule}</style>
+        <style id="dynamic-zoom-style"></style>
+        <style>
+          * { box-sizing: border-box; }
+          body {
+            font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif;
+            margin: 0;
+            padding: 12px;
+            background: #525659;
+            color: #0f172a;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            overflow-x: auto;
+          }
+          .toolbar {
+            position: sticky;
+            top: 8px;
+            z-index: 1000;
+            width: 100%;
+            max-width: ${Math.max(initialMetrics.widthMm, 220)}mm;
+            background: #ffffff;
+            border-radius: 8px;
+            padding: 8px 12px;
+            margin-bottom: 10px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.25);
+          }
+          .paper-info-bar {
+            width: ${initialMetrics.widthMm}mm;
+            margin-bottom: 6px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+            color: #e2e8f0;
+            font-size: 11px;
+            font-weight: 600;
+          }
+          .page {
+            width: ${initialMetrics.widthMm}mm;
+            min-height: ${initialMetrics.heightMm}mm;
+            background: #ffffff;
+            padding: ${initialMetrics.marginYMm}mm ${initialMetrics.marginXMm}mm;
+            box-shadow: 0 6px 20px rgba(0,0,0,0.32);
+            overflow: hidden;
+            transition: width 0.2s ease, min-height 0.2s ease, padding 0.2s ease;
+          }
+          .ledger-print-table {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+            word-break: break-all;
+          }
+          .ledger-print-table th {
+            background: #f1f5f9;
+            border: 1px solid #94a3b8;
+            font-weight: 700;
+            text-align: center;
+          }
+          .ledger-print-table td {
+            border: 1px solid #cbd5e1;
+          }
+          .summary-card {
+            flex: 1;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            background: #f8fafc;
+            text-align: center;
+          }
+          .summary-card .label { color: #64748b; font-weight: 700; margin-bottom: 2px; }
+          .summary-card .val { color: #0f172a; font-weight: 800; }
+          @media print {
+            body { background: #ffffff !important; padding: 0 !important; margin: 0 !important; display: block !important; overflow: visible !important; }
+            .toolbar, .paper-info-bar { display: none !important; }
+            .page { width: 100% !important; min-height: auto !important; padding: 0 !important; margin: 0 !important; box-shadow: none !important; overflow: visible !important; }
+          }
+        </style>
+      </head>
+      <body>
+        <div class="toolbar">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong style="font-size:14px;">📋 매출원장 인쇄</strong>
+            <div style="display:inline-flex;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;background:#f8fafc;">
+              <button id="btn-landscape" onclick="setOrientation('landscape')" style="padding:5px 10px;border:none;font-size:12px;font-weight:700;cursor:pointer;">📃 가로</button>
+              <button id="btn-portrait" onclick="setOrientation('portrait')" style="padding:5px 10px;border:none;font-size:12px;font-weight:700;cursor:pointer;">📄 세로</button>
+            </div>
+            <div style="display:inline-flex;align-items:center;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;background:#fff;">
+              <span style="padding:0 6px;font-size:11px;font-weight:700;color:#64748b;background:#f8fafc;border-right:1px solid #cbd5e1;line-height:26px;">용지</span>
+              <select id="paper-size-select" onchange="setPaperSize(this.value)" style="padding:4px 6px;border:none;font-size:12px;font-weight:700;outline:none;cursor:pointer;">
+                ${paperSelectOptionsHtml}
+              </select>
+            </div>
+            <button id="btn-auto-fit" onclick="toggleAutoFit()" style="padding:5px 9px;border-radius:6px;font-size:11.5px;font-weight:700;cursor:pointer;border:1px solid ${safeAutoFit ? '#2563eb' : '#cbd5e1'};background:${safeAutoFit ? '#eff6ff' : '#fff'};color:${safeAutoFit ? '#1d4ed8' : '#64748b'};">
+              <span id="btn-auto-fit-text">${safeAutoFit ? '✓ 용지 자동맞춤 ON' : '용지 자동맞춤 OFF'}</span>
+            </button>
+            <div style="display:inline-flex;align-items:center;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;background:#fff;">
+              <button onclick="changeZoom(-5)" style="padding:4px 8px;border:none;background:transparent;cursor:pointer;font-weight:800;">➖</button>
+              <span id="zoom-label" style="min-width:36px;text-align:center;font-size:11px;font-weight:700;">100%</span>
+              <button onclick="changeZoom(5)" style="padding:4px 8px;border:none;background:transparent;cursor:pointer;font-weight:800;">➕</button>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button onclick="window.print()" style="padding:6px 16px;background:#2563eb;color:#fff;border:none;border-radius:6px;font-weight:800;font-size:12.5px;cursor:pointer;">🖨️ 인쇄하기</button>
+            <button onclick="window.close()" style="padding:6px 12px;background:#64748b;color:#fff;border:none;border-radius:6px;font-weight:700;font-size:12.5px;cursor:pointer;">닫기</button>
+          </div>
+        </div>
+
+        <div class="paper-info-bar" id="paper-info-bar">
+          <span id="paper-size-badge" style="background:rgba(15,23,42,0.75);padding:3px 10px;border-radius:999px;border:1px solid rgba(255,255,255,0.2);">
+            ${initialMetrics.badgeText}${safeAutoFit ? ` · 자동맞춤 ${initialAutoFitPct}%` : ' · 원본 크기'}
+          </span>
+          <span id="paper-print-tip" style="color:#cbd5e1;font-size:10.5px;"></span>
+        </div>
+
+        <div class="page">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #1e293b;padding-bottom:8px;margin-bottom:10px;">
+            <div>
+              <h1 class="doc-title" style="margin:0;font-weight:900;letter-spacing:4px;color:#0f172a;">매 출 원 장</h1>
+              <div style="font-size:10px;color:#64748b;">SALES LEDGER BOOK</div>
+            </div>
+            <div class="doc-meta" style="text-align:right;line-height:1.45;color:#334155;">
+              <div><strong>조회기간:</strong> ${esc(startDate)} ~ ${esc(endDate)}</div>
+              <div><strong>거래처:</strong> <span style="font-weight:700;color:#2563eb;">${esc(partnerLabel)}</span></div>
+              <div style="font-size:9.5px;color:#94a3b8;">출력일시: ${esc(printTimeStr)}</div>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:6px;margin-bottom:10px;">
+            <div class="summary-card"><div class="label">전월이월</div><div class="val" style="color:#b45309;">${Number(carriedForward || 0).toLocaleString()}원</div></div>
+            <div class="summary-card"><div class="label">기간 매출액</div><div class="val">${Number(totalSales || 0).toLocaleString()}원</div></div>
+            <div class="summary-card"><div class="label">입금/매입상계</div><div class="val" style="color:#2563eb;">${Number(totalReceived + totalPurchases || 0).toLocaleString()}원</div></div>
+            <div class="summary-card" style="background:#fef2f2;border-color:#fca5a5;"><div class="label" style="color:#dc2626;">최종 잔액</div><div class="val" style="color:#dc2626;">${Number(balance || 0).toLocaleString()}원</div></div>
+          </div>
+
+          <table class="ledger-print-table">
+            <colgroup>${colgroupHtml}</colgroup>
+            <thead><tr>${theadHtml}</tr></thead>
+            <tbody>
+              ${rows.length === 0 ? `<tr><td colspan="${activeCols.length}" style="text-align:center;padding:32px 0;color:#94a3b8;">조회 기간 내 거래 내역이 없습니다.</td></tr>` : bodyRowsHtml}
+            </tbody>
+            <tfoot>
+              <tr style="background:#e2e8f0;font-weight:800;">${footerCellsHtml}</tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <script>
+          var PAPER_SPECS = ${paperSpecsJson};
+          var COLUMN_CONFIG = ${colConfigJson};
+          var currentOrientation = '${safeOrientation}';
+          var currentPaperSize = '${safePaperSize}';
+          var currentAutoFit = ${safeAutoFit ? 'true' : 'false'};
+          var currentAutoFitFactor = ${initialAutoFitFactor};
+          var zoomLevel = 100;
+
+          function getPaperMetrics(paperKey, orientation) {
+            var spec = PAPER_SPECS.find(function(p) { return p.key === paperKey; }) || PAPER_SPECS[0];
+            var isPortrait = orientation === 'portrait';
+            var widthMm = isPortrait ? spec.widthMm : spec.heightMm;
+            var heightMm = isPortrait ? spec.heightMm : spec.widthMm;
+            var marginYMm = 8;
+            var marginXMm = 8;
+            if (widthMm <= 160) {
+              marginYMm = 6; marginXMm = 5;
+            } else if (isPortrait || widthMm <= 215) {
+              marginYMm = 8; marginXMm = 6;
+            }
+            var printableWidthMm = Math.max(80, Number((widthMm - marginXMm * 2).toFixed(1)));
+            var cssPageRule = spec.isAuto
+              ? '@page { size: ' + orientation + '; margin: ' + marginYMm + 'mm ' + marginXMm + 'mm; }'
+              : (spec.cssKeyword
+                ? '@page { size: ' + spec.cssKeyword + ' ' + orientation + '; margin: ' + marginYMm + 'mm ' + marginXMm + 'mm; }'
+                : '@page { size: ' + widthMm + 'mm ' + heightMm + 'mm; margin: ' + marginYMm + 'mm ' + marginXMm + 'mm; }');
+            var sizeText = Math.round(widthMm) + '×' + Math.round(heightMm) + 'mm';
+            var orientLabel = isPortrait ? '세로' : '가로';
+            var badgeText = spec.isAuto
+              ? '프린터 설정 용지 (' + orientLabel + ' · 미리보기 A4 ' + sizeText + ')'
+              : spec.key + ' ' + orientLabel + ' (' + sizeText + ')';
+            return { spec: spec, isPortrait: isPortrait, widthMm: widthMm, heightMm: heightMm, marginYMm: marginYMm, marginXMm: marginXMm, printableWidthMm: printableWidthMm, cssPageRule: cssPageRule, badgeText: badgeText };
+          }
+
+          function computeAutoFitFactor(metrics) {
+            if (!currentAutoFit) return 1;
+            var widthRatio = metrics.printableWidthMm / 281;
+            var colPenalty = COLUMN_CONFIG.length > 8 ? Math.max(0.76, 1 - (COLUMN_CONFIG.length - 8) * 0.045) : 1;
+            var raw = Math.sqrt(widthRatio) * colPenalty;
+            return Math.min(1.08, Math.max(0.58, Number(raw.toFixed(3))));
+          }
+
+          function applyZoom(level) {
+            zoomLevel = level;
+            var labelEl = document.getElementById('zoom-label');
+            if (labelEl) labelEl.innerText = level + '%';
+            var effectiveScale = Number((currentAutoFitFactor * (level / 100)).toFixed(3));
+            var baseFont = Math.max(6.8, Math.min(13.5, 11 * effectiveScale));
+            var tdPadY = Math.max(2.0, 4.5 * effectiveScale);
+            var tdPadX = Math.max(1.5, 4.0 * effectiveScale);
+            var zoomStyle = document.getElementById('dynamic-zoom-style');
+            zoomStyle.innerHTML =
+              '.ledger-print-table { font-size:' + baseFont.toFixed(1) + 'px !important; line-height:1.3 !important; } ' +
+              '.ledger-print-table th, .ledger-print-table td { padding:' + tdPadY.toFixed(1) + 'px ' + tdPadX.toFixed(1) + 'px !important; font-size:' + baseFont.toFixed(1) + 'px !important; } ' +
+              '.summary-card { padding:' + Math.max(2.5, 5.5 * effectiveScale).toFixed(1) + 'px ' + Math.max(3, 8 * effectiveScale).toFixed(1) + 'px !important; } ' +
+              '.summary-card .label { font-size:' + Math.max(7.2, 10 * effectiveScale).toFixed(1) + 'px !important; } ' +
+              '.summary-card .val { font-size:' + Math.max(8.8, 13 * effectiveScale).toFixed(1) + 'px !important; } ' +
+              '.doc-title { font-size:' + Math.max(14, 21 * effectiveScale).toFixed(1) + 'px !important; } ' +
+              '.doc-meta { font-size:' + Math.max(7.8, 11 * effectiveScale).toFixed(1) + 'px !important; }';
+          }
+
+          function changeZoom(delta) {
+            applyZoom(Math.max(70, Math.min(130, zoomLevel + delta)));
+          }
+
+          function notifyParent() {
+            try {
+              localStorage.setItem('salesLedgerPrintOrientation', currentOrientation);
+              localStorage.setItem('salesLedgerPrintPaperSize', currentPaperSize);
+              localStorage.setItem('salesLedgerPrintAutoFit', String(currentAutoFit));
+            } catch (e) {}
+            try {
+              if (window.opener && !window.opener.closed) {
+                window.opener.postMessage({
+                  type: 'salesLedgerPrintPrefsChanged',
+                  orientation: currentOrientation,
+                  paperSize: currentPaperSize,
+                  autoFit: currentAutoFit
+                }, '*');
+              }
+            } catch (e) {}
+          }
+
+          function applyPaperLayout() {
+            var metrics = getPaperMetrics(currentPaperSize, currentOrientation);
+            var isLandscape = !metrics.isPortrait;
+            currentAutoFitFactor = computeAutoFitFactor(metrics);
+            document.getElementById('page-style').innerHTML = metrics.cssPageRule;
+            var page = document.querySelector('.page');
+            page.style.width = metrics.widthMm + 'mm';
+            page.style.minHeight = metrics.heightMm + 'mm';
+            page.style.padding = metrics.marginYMm + 'mm ' + metrics.marginXMm + 'mm';
+            document.querySelector('.toolbar').style.maxWidth = Math.max(metrics.widthMm, 220) + 'mm';
+            document.getElementById('paper-info-bar').style.width = metrics.widthMm + 'mm';
+            document.getElementById('paper-size-badge').innerText = metrics.badgeText + (currentAutoFit ? (' · 자동맞춤 ' + Math.round(currentAutoFitFactor * 100) + '%') : ' · 원본 크기');
+            document.getElementById('paper-print-tip').innerText = metrics.spec.isAuto
+              ? '기본 프린터 설정 용지 크기로 자동 출력됩니다 (표 너비 100% 맞춤)'
+              : '프린터 대화상자에서 동일 용지를 선택하거나 "프린터 기본 용지 (자동)"을 선택하세요';
+            var sel = document.getElementById('paper-size-select');
+            if (sel && sel.value !== currentPaperSize) sel.value = currentPaperSize;
+            var btnLand = document.getElementById('btn-landscape');
+            var btnPort = document.getElementById('btn-portrait');
+            btnLand.style.background = isLandscape ? '#2563eb' : 'transparent';
+            btnLand.style.color = isLandscape ? '#fff' : '#64748b';
+            btnPort.style.background = isLandscape ? 'transparent' : '#2563eb';
+            btnPort.style.color = isLandscape ? '#64748b' : '#fff';
+            var fitBtn = document.getElementById('btn-auto-fit');
+            fitBtn.style.borderColor = currentAutoFit ? '#2563eb' : '#cbd5e1';
+            fitBtn.style.background = currentAutoFit ? '#eff6ff' : '#fff';
+            fitBtn.style.color = currentAutoFit ? '#1d4ed8' : '#64748b';
+            document.getElementById('btn-auto-fit-text').innerText = currentAutoFit ? '✓ 용지 자동맞춤 ON' : '용지 자동맞춤 OFF';
+            applyZoom(zoomLevel);
+            notifyParent();
+          }
+
+          function setOrientation(mode) { currentOrientation = mode === 'portrait' ? 'portrait' : 'landscape'; applyPaperLayout(); }
+          function setPaperSize(paperKey) { currentPaperSize = PAPER_SPECS.some(function(p) { return p.key === paperKey; }) ? paperKey : 'A4'; applyPaperLayout(); }
+          function toggleAutoFit() { currentAutoFit = !currentAutoFit; applyPaperLayout(); }
+
+          applyPaperLayout();
+        </script>
+      </body>
+      </html>
+    `;
+
+    printWindow.document.open();
+    printWindow.document.write(htmlContent);
+    printWindow.document.close();
+  };
+
   return (
     <WindowModal title="매출원장" onClose={onClose} width="100%" zIndex={zIndex}>
       <div ref={containerRef} className="sales-ledger-container" style={{
@@ -659,27 +1100,187 @@ const SalesLedger = ({
             gap: '8px',
             width: '100%'
           }}>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '3px',
-                padding: '5px 8px',
-                fontSize: '0.76rem',
-                fontWeight: 700,
-                color: '#475569',
-                background: '#ffffff',
-                border: '1px solid #cbd5e1',
-                borderRadius: '6px',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap'
-              }}
-              title="인쇄"
-            >
-              <Printer size={13} /> 인쇄
-            </button>
+            <div ref={printMenuRef} style={{ position: 'relative', display: 'inline-flex' }}>
+              <div style={{ display: 'inline-flex', borderRadius: '6px', overflow: 'hidden', border: '1px solid #cbd5e1' }}>
+                <button
+                  type="button"
+                  onClick={() => handlePrint(printOrientation, printPaperSize, printAutoFit)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '3px',
+                    padding: '5px 7px 5px 8px',
+                    fontSize: '0.76rem',
+                    fontWeight: 700,
+                    color: '#475569',
+                    background: '#ffffff',
+                    border: 'none',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                  title={`인쇄 미리보기 열기 (${printPaperSize === 'auto' ? '프린터 기본 용지' : printPaperSize} · ${printOrientation === 'portrait' ? '세로' : '가로'})`}
+                >
+                  <Printer size={13} /> 인쇄 ({printOrientation === 'portrait' ? '세로' : '가로'})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsPrintMenuOpen((prev) => !prev)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: '5px 5px',
+                    border: 'none',
+                    borderLeft: '1px solid #cbd5e1',
+                    background: isPrintMenuOpen ? '#e2e8f0' : '#ffffff',
+                    color: '#334155',
+                    cursor: 'pointer'
+                  }}
+                  title="인쇄 방향·용지 크기 설정"
+                >
+                  <ChevronDown size={13} />
+                </button>
+              </div>
+
+              {isPrintMenuOpen && (
+                <div style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 6px)',
+                  left: 0,
+                  width: '240px',
+                  maxWidth: '88vw',
+                  backgroundColor: '#ffffff',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '10px',
+                  boxShadow: '0 10px 28px rgba(15, 23, 42, 0.22)',
+                  zIndex: 12000,
+                  padding: '10px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px'
+                }}>
+                  <div>
+                    <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#64748b', marginBottom: '4px' }}>인쇄 방향</div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPrintOrientation('landscape');
+                          savePrintPreferences({ orientation: 'landscape', paperSize: printPaperSize, autoFit: printAutoFit });
+                        }}
+                        style={{
+                          padding: '6px 8px',
+                          fontSize: '0.78rem',
+                          borderRadius: '6px',
+                          border: `1px solid ${printOrientation === 'landscape' ? '#2563eb' : '#cbd5e1'}`,
+                          backgroundColor: printOrientation === 'landscape' ? '#eff6ff' : '#ffffff',
+                          color: printOrientation === 'landscape' ? '#1d4ed8' : '#334155',
+                          fontWeight: printOrientation === 'landscape' ? 700 : 500,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        📃 가로 {printOrientation === 'landscape' ? '✓' : ''}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPrintOrientation('portrait');
+                          savePrintPreferences({ orientation: 'portrait', paperSize: printPaperSize, autoFit: printAutoFit });
+                        }}
+                        style={{
+                          padding: '6px 8px',
+                          fontSize: '0.78rem',
+                          borderRadius: '6px',
+                          border: `1px solid ${printOrientation === 'portrait' ? '#2563eb' : '#cbd5e1'}`,
+                          backgroundColor: printOrientation === 'portrait' ? '#eff6ff' : '#ffffff',
+                          color: printOrientation === 'portrait' ? '#1d4ed8' : '#334155',
+                          fontWeight: printOrientation === 'portrait' ? 700 : 500,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        📄 세로 {printOrientation === 'portrait' ? '✓' : ''}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#64748b', marginBottom: '4px' }}>용지 크기 (미리보기 기준)</div>
+                    <select
+                      value={printPaperSize}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPrintPaperSize(val);
+                        savePrintPreferences({ orientation: printOrientation, paperSize: val, autoFit: printAutoFit });
+                      }}
+                      style={{
+                        width: '100%',
+                        padding: '6px 8px',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '0.78rem',
+                        color: '#0f172a',
+                        backgroundColor: '#f8fafc'
+                      }}
+                    >
+                      {PRINT_PAPER_SIZES.map((spec) => (
+                        <option key={spec.key} value={spec.key}>{spec.label}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <label style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontSize: '0.78rem',
+                    color: '#334155',
+                    padding: '4px 6px',
+                    borderRadius: '6px',
+                    backgroundColor: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    cursor: 'pointer'
+                  }}>
+                    <input
+                      type="checkbox"
+                      checked={printAutoFit}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setPrintAutoFit(checked);
+                        savePrintPreferences({ orientation: printOrientation, paperSize: printPaperSize, autoFit: checked });
+                      }}
+                      style={{ accentColor: '#2563eb', margin: 0 }}
+                    />
+                    <span style={{ fontWeight: 600 }}>용지 크기에 맞게 자동 조정</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPrintMenuOpen(false);
+                      handlePrint(printOrientation, printPaperSize, printAutoFit);
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      backgroundColor: '#2563eb',
+                      color: '#ffffff',
+                      fontSize: '0.8rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '5px'
+                    }}
+                  >
+                    <Printer size={13} />
+                    <span>인쇄 미리보기 열기</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             <div ref={colSettingsRef} style={{ position: 'relative', display: 'inline-flex' }}>
               <button
