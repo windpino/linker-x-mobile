@@ -6,6 +6,10 @@ import {
 } from 'lucide-react';
 import WindowModal from './WindowModal';
 import { matchesInitialSound } from '../utils/koreanUtils';
+import {
+  buildAllowedCategoryNamesSet,
+  matchesProductCategoryHierarchy
+} from '../utils/productCategoryClassifier';
 import './PhysicalInventoryInput.css';
 
 const PhysicalInventoryInput = ({
@@ -24,6 +28,8 @@ const PhysicalInventoryInput = ({
   const [selectedWarehouse, setSelectedWarehouse] = useState(initialWarehouse || warehouses[0]?.name || '');
   const [searchTerm, setSearchTerm] = useState(initialSearchTerm || '');
   const [categoryLarge, setCategoryLarge] = useState('전체');
+  const [categoryMedium, setCategoryMedium] = useState('전체');
+  const [categorySmall, setCategorySmall] = useState('전체');
   const [onlyEnteredItems, setOnlyEnteredItems] = useState(true);
 
   // Search triggered state (default true so entered items show immediately on open)
@@ -31,6 +37,8 @@ const PhysicalInventoryInput = ({
   const [appliedWarehouse, setAppliedWarehouse] = useState(initialWarehouse || warehouses[0]?.name || '');
   const [appliedSearchTerm, setAppliedSearchTerm] = useState(initialSearchTerm || '');
   const [appliedCategoryLarge, setAppliedCategoryLarge] = useState('전체');
+  const [appliedCategoryMedium, setAppliedCategoryMedium] = useState('전체');
+  const [appliedCategorySmall, setAppliedCategorySmall] = useState('전체');
   
   const [editedCounts, setEditedCounts] = useState({});
   const [reasons, setReasons] = useState({});
@@ -84,6 +92,8 @@ const PhysicalInventoryInput = ({
     setAppliedWarehouse(selectedWarehouse);
     setAppliedSearchTerm(searchTerm.trim());
     setAppliedCategoryLarge(categoryLarge);
+    setAppliedCategoryMedium(categoryMedium);
+    setAppliedCategorySmall(categorySmall);
     setOnlyEnteredItems(false);
   };
 
@@ -181,11 +191,18 @@ const PhysicalInventoryInput = ({
     quickSearchInputRef.current?.focus();
   };
 
+  const allowedCategoryNames = useMemo(() => buildAllowedCategoryNamesSet({
+    categories,
+    categoryLarge: appliedCategoryLarge,
+    categoryMedium: appliedCategoryMedium,
+    categorySmall: appliedCategorySmall
+  }), [categories, appliedCategoryLarge, appliedCategoryMedium, appliedCategorySmall]);
+
   const filteredProducts = useMemo(() => {
     if (!hasSearched) return [];
 
     return uniqueProducts.filter(p => {
-      if (appliedCategoryLarge !== '전체' && p.categoryLarge !== appliedCategoryLarge) return false;
+      if (!matchesProductCategoryHierarchy(p, allowedCategoryNames)) return false;
 
       if (appliedSearchTerm) {
         const matches = matchesInitialSound(p.name, appliedSearchTerm) ||
@@ -200,7 +217,7 @@ const PhysicalInventoryInput = ({
 
       return true;
     });
-  }, [uniqueProducts, hasSearched, appliedCategoryLarge, appliedSearchTerm, editedCounts, onlyEnteredItems]);
+  }, [uniqueProducts, hasSearched, allowedCategoryNames, appliedSearchTerm, editedCounts, onlyEnteredItems]);
 
   const handleCountChange = (productName, val) => {
     if (val === '') {
@@ -384,15 +401,112 @@ const PhysicalInventoryInput = ({
               onChange={(e) => {
                 const val = e.target.value;
                 setCategoryLarge(val);
+                setCategoryMedium('전체');
+                setCategorySmall('전체');
                 setAppliedCategoryLarge(val);
+                setAppliedCategoryMedium('전체');
+                setAppliedCategorySmall('전체');
                 setAppliedWarehouse(selectedWarehouse);
                 setHasSearched(true);
                 if (val !== '전체') setOnlyEnteredItems(false);
               }}
               className="mobile-cat-select"
             >
-              <option value="전체">전체 카테고리</option>
+              <option value="전체">대분류: 전체</option>
               {categories.filter(c => String(c.level) === '1' || !c.parentId).map(cat => (
+                <option key={cat.id} value={cat.name}>{cat.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="mobile-controls-row">
+            <select
+              value={categoryMedium}
+              onChange={(e) => {
+                const val = e.target.value;
+                let nextLarge = categoryLarge;
+                setCategoryMedium(val);
+                setCategorySmall('전체');
+                if (val !== '전체') {
+                  const mediumCat = categories.find(c => c.name === val && String(c.level) === '2');
+                  if (mediumCat) {
+                    const parentLarge = categories.find(p => String(p.id) === String(mediumCat.parentId) && (String(p.level) === '1' || !p.parentId));
+                    if (parentLarge) {
+                      nextLarge = parentLarge.name;
+                      setCategoryLarge(parentLarge.name);
+                    }
+                  }
+                  setOnlyEnteredItems(false);
+                }
+                setAppliedCategoryLarge(nextLarge);
+                setAppliedCategoryMedium(val);
+                setAppliedCategorySmall('전체');
+                setAppliedWarehouse(selectedWarehouse);
+                setHasSearched(true);
+              }}
+              className="mobile-cat-select"
+            >
+              <option value="전체">중분류: 전체</option>
+              {categories.filter(c => {
+                if (categoryLarge !== '전체') {
+                  const large = categories.find(curr => curr.name === categoryLarge && (String(curr.level) === '1' || !curr.parentId));
+                  return large && String(c.parentId) === String(large.id) && String(c.level) === '2';
+                }
+                return String(c.level) === '2';
+              }).map(cat => {
+                const parentLarge = categoryLarge === '전체' ? categories.find(curr => String(curr.id) === String(cat.parentId)) : null;
+                return (
+                  <option key={cat.id} value={cat.name}>
+                    {cat.name}{parentLarge ? ` (${parentLarge.name})` : ''}
+                  </option>
+                );
+              })}
+            </select>
+
+            <select
+              value={categorySmall}
+              onChange={(e) => {
+                const val = e.target.value;
+                let nextLarge = categoryLarge;
+                let nextMed = categoryMedium;
+                setCategorySmall(val);
+                if (val !== '전체') {
+                  const smallCat = categories.find(c => c.name === val && String(c.level) === '3');
+                  if (smallCat) {
+                    const parentMed = categories.find(p => String(p.id) === String(smallCat.parentId) && String(p.level) === '2');
+                    const parentLarge = parentMed ? categories.find(p => String(p.id) === String(parentMed.parentId) && (String(p.level) === '1' || !p.parentId)) : null;
+                    if (parentLarge) {
+                      nextLarge = parentLarge.name;
+                      setCategoryLarge(parentLarge.name);
+                    }
+                    if (parentMed) {
+                      nextMed = parentMed.name;
+                      setCategoryMedium(parentMed.name);
+                    }
+                  }
+                  setOnlyEnteredItems(false);
+                }
+                setAppliedCategoryLarge(nextLarge);
+                setAppliedCategoryMedium(nextMed);
+                setAppliedCategorySmall(val);
+                setAppliedWarehouse(selectedWarehouse);
+                setHasSearched(true);
+              }}
+              className="mobile-cat-select"
+            >
+              <option value="전체">소분류: 전체</option>
+              {categories.filter(c => {
+                if (categoryMedium !== '전체') {
+                  const med = categories.find(curr => curr.name === categoryMedium && String(curr.level) === '2');
+                  return med && String(c.parentId) === String(med.id) && String(c.level) === '3';
+                }
+                if (categoryLarge !== '전체') {
+                  const large = categories.find(curr => curr.name === categoryLarge && (String(curr.level) === '1' || !curr.parentId));
+                  const medIds = categories.filter(m => large && String(m.parentId) === String(large.id) && String(m.level) === '2').map(m => String(m.id));
+                  return medIds.includes(String(c.parentId)) && String(c.level) === '3';
+                }
+                return String(c.level) === '3';
+              }).map(cat => (
                 <option key={cat.id} value={cat.name}>{cat.name}</option>
               ))}
             </select>

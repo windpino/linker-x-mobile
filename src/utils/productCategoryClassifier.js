@@ -440,3 +440,123 @@ export function applyCategoryProposals({
 
   return { nextProducts, updatedCount };
 }
+
+function isUnselectedCategory(val) {
+  const n = norm(val);
+  return !n || n === '전체' || n === 'all';
+}
+
+/**
+ * Build a lowercase Set of the selected category name and all of its descendant
+ * category names in the category tree. Returns null when no category is selected.
+ */
+export function buildAllowedCategoryNamesSet({
+  categories = [],
+  categoryLarge = '전체',
+  categoryMedium = '전체',
+  categorySmall = '전체'
+} = {}) {
+  const selLarge = isUnselectedCategory(categoryLarge) ? '' : String(categoryLarge).trim();
+  const selMedium = isUnselectedCategory(categoryMedium) ? '' : String(categoryMedium).trim();
+  const selSmall = isUnselectedCategory(categorySmall) ? '' : String(categorySmall).trim();
+
+  if (!selLarge && !selMedium && !selSmall) return null;
+
+  const list = (Array.isArray(categories) ? categories : []).filter(
+    (c) => c && !c.isDeleted && String(c.name || '').trim()
+  );
+  const byId = new Map();
+  list.forEach((c) => {
+    byId.set(String(c.id), c);
+  });
+
+  const targetName = selSmall || selMedium || selLarge;
+  const targetLevel = selSmall ? 3 : selMedium ? 2 : 1;
+
+  const hasParentName = (node, expectedParentName) => {
+    if (!expectedParentName) return true;
+    const expectedNorm = norm(expectedParentName);
+    let curr = node?.parentId ? byId.get(String(node.parentId)) : null;
+    const seen = new Set();
+    while (curr && !seen.has(String(curr.id))) {
+      seen.add(String(curr.id));
+      if (norm(curr.name) === expectedNorm) return true;
+      curr = curr.parentId ? byId.get(String(curr.parentId)) : null;
+    }
+    return false;
+  };
+
+  let seedNodes = list.filter((c) => {
+    if (norm(c.name) !== norm(targetName)) return false;
+    const lvl = inferLevel(c, byId);
+    if (lvl !== targetLevel) return false;
+    if (selSmall) {
+      return hasParentName(c, selMedium) && hasParentName(c, selLarge);
+    }
+    if (selMedium) {
+      return hasParentName(c, selLarge);
+    }
+    return true;
+  });
+
+  if (seedNodes.length === 0) {
+    seedNodes = list.filter(
+      (c) => norm(c.name) === norm(targetName) && inferLevel(c, byId) === targetLevel
+    );
+  }
+  if (seedNodes.length === 0) {
+    seedNodes = list.filter((c) => norm(c.name) === norm(targetName));
+  }
+
+  const allowedNames = new Set([norm(targetName)]);
+  const visited = new Set();
+
+  const collectDescendants = (parentId) => {
+    const pidStr = String(parentId);
+    if (visited.has(pidStr)) return;
+    visited.add(pidStr);
+    list.forEach((c) => {
+      if (c.parentId !== null && c.parentId !== undefined && String(c.parentId) === pidStr) {
+        allowedNames.add(norm(c.name));
+        collectDescendants(c.id);
+      }
+    });
+  };
+
+  seedNodes.forEach((node) => {
+    allowedNames.add(norm(node.name));
+    collectDescendants(node.id);
+  });
+
+  return allowedNames;
+}
+
+/**
+ * Match a product against `allowedCategoryNames` across categoryLarge,
+ * categoryMedium, categorySmall, category, and `>`-separated path segments.
+ */
+export function matchesProductCategoryHierarchy(product, allowedCategoryNames) {
+  if (!allowedCategoryNames || allowedCategoryNames.size === 0) return true;
+  if (!product || typeof product !== 'object') return false;
+
+  const fields = [
+    product.categoryLarge,
+    product.categoryMedium,
+    product.categorySmall,
+    product.category
+  ];
+
+  for (let i = 0; i < fields.length; i++) {
+    const raw = String(fields[i] || '').trim();
+    if (!raw) continue;
+    if (allowedCategoryNames.has(norm(raw))) return true;
+    if (raw.includes('>')) {
+      const parts = raw.split('>');
+      for (let j = 0; j < parts.length; j++) {
+        const partNorm = norm(parts[j]);
+        if (partNorm && allowedCategoryNames.has(partNorm)) return true;
+      }
+    }
+  }
+  return false;
+}
