@@ -322,6 +322,195 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], partners = [], warehous
           </div>
         </div>
 
+        {/* 메인 매출 집계 패널 (기본: 직원별(창고별) / 품목별 / 거래처별 / 카테고리별) */}
+        <div style={{
+          backgroundColor: '#ffffff',
+          border: '1px solid #cbd5e1',
+          borderRadius: '12px',
+          overflow: 'hidden',
+          marginBottom: '12px',
+          boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)'
+        }}>
+          <div style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+            padding: '10px 12px',
+            backgroundColor: '#f8fafc',
+            borderBottom: '1px solid #e2e8f0'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+              <span style={{ fontSize: '0.9rem', fontWeight: 800, color: '#0f172a' }}>
+                {SALES_BREAKDOWN_TABS.find(t => t.key === breakdownMode)?.label || '직원별(창고별)'} 매출내역
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#475569', background: '#e2e8f0', padding: '1px 7px', borderRadius: '999px' }}>
+                  전표 {breakdown.grandTotalCount.toLocaleString()}건
+                </span>
+                <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#0f766e', background: '#ccfbf1', padding: '1px 7px', borderRadius: '999px' }}>
+                  수량 {breakdown.grandTotalQty.toLocaleString()}
+                </span>
+                <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#1d4ed8', background: '#dbeafe', border: '1px solid #93c5fd', padding: '1px 8px', borderRadius: '999px' }}>
+                  총액 {breakdown.grandTotalSales.toLocaleString()}원
+                </span>
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '4px', background: '#e2e8f0', padding: '3px', borderRadius: '8px' }}>
+              {SALES_BREAKDOWN_TABS.map(tab => {
+                const active = breakdownMode === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setBreakdownMode(tab.key)}
+                    style={{
+                      padding: '6px 4px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      backgroundColor: active ? '#2563eb' : 'transparent',
+                      color: active ? '#ffffff' : '#334155',
+                      fontSize: '0.74rem',
+                      fontWeight: active ? 800 : 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      boxShadow: active ? '0 1px 4px rgba(37, 99, 235, 0.35)' : 'none'
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {breakdownMode === 'staff_warehouse' && breakdown.warehouseTotals.length > 0 && (
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              flexWrap: 'wrap',
+              padding: '8px 10px',
+              backgroundColor: '#f8fafc',
+              borderBottom: '1px solid #e2e8f0',
+              fontSize: '0.72rem'
+            }}>
+              <span style={{ fontWeight: 800, color: '#475569' }}>창고별 합계:</span>
+              {breakdown.warehouseTotals.map(wh => {
+                const barWidth = Math.max(0, Math.min(100, Number(wh.sharePct) || 0));
+                return (
+                  <div
+                    key={wh.warehouse}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '2px',
+                      minWidth: '120px',
+                      padding: '5px 8px',
+                      borderRadius: '8px',
+                      backgroundColor: '#eef2ff',
+                      border: '1px solid #c7d2fe'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontWeight: 800, color: '#312e81', whiteSpace: 'nowrap' }}>{wh.warehouse}</span>
+                      <span style={{ color: '#6366f1', fontWeight: 700 }}>{wh.sharePct}%</span>
+                    </div>
+                    <span style={{ color: '#1d4ed8', fontWeight: 800 }}>{wh.sales.toLocaleString()}원</span>
+                    <div style={{ width: '100%', height: '3px', backgroundColor: '#dbeafe', borderRadius: '999px', overflow: 'hidden' }}>
+                      <div style={{ width: `${barWidth}%`, height: '100%', backgroundColor: '#2563eb', borderRadius: '999px' }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div style={{ maxHeight: '55vh', overflowY: 'auto', overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+              <thead>
+                <tr style={{ position: 'sticky', top: 0, backgroundColor: '#f1f5f9', borderBottom: '1px solid #cbd5e1', zIndex: 2 }}>
+                  <th style={{ padding: '7px 6px', textAlign: 'center', color: '#475569', fontWeight: 800, width: '44px' }}>순위</th>
+                  <th style={{ padding: '7px 8px', textAlign: 'left', color: '#475569', fontWeight: 800 }}>{breakdownPrimaryHeader}</th>
+                  {breakdownSubHeader && (
+                    <th style={{ padding: '7px 8px', textAlign: 'left', color: '#475569', fontWeight: 800 }}>{breakdownSubHeader}</th>
+                  )}
+                  <th style={{ padding: '7px 6px', textAlign: 'right', color: '#475569', fontWeight: 800, whiteSpace: 'nowrap' }}>건수</th>
+                  <th style={{ padding: '7px 6px', textAlign: 'right', color: '#475569', fontWeight: 800, whiteSpace: 'nowrap' }}>수량</th>
+                  <th style={{ padding: '7px 8px', textAlign: 'right', color: '#475569', fontWeight: 800, whiteSpace: 'nowrap' }}>매출총액</th>
+                  <th style={{ padding: '7px 8px', textAlign: 'right', color: '#475569', fontWeight: 800, whiteSpace: 'nowrap' }}>비중</th>
+                </tr>
+              </thead>
+              <tbody>
+                {breakdown.rows.length > 0 ? breakdown.rows.map((row, idx) => {
+                  const rank = idx + 1;
+                  const barWidth = Math.max(0, Math.min(100, Number(row.sharePct) || 0));
+                  const rankStyle = rank === 1
+                    ? { backgroundColor: '#fef3c7', color: '#b45309', border: '1px solid #fcd34d' }
+                    : rank === 2
+                      ? { backgroundColor: '#e2e8f0', color: '#334155', border: '1px solid #cbd5e1' }
+                      : rank === 3
+                        ? { backgroundColor: '#ffedd5', color: '#c2410c', border: '1px solid #fdba74' }
+                        : { backgroundColor: '#f8fafc', color: '#64748b', border: '1px solid #e2e8f0' };
+                  return (
+                    <tr key={row.key} style={{ borderBottom: '1px solid #f1f5f9', backgroundColor: idx % 2 === 1 ? '#fafcff' : '#ffffff' }}>
+                      <td style={{ padding: '7px 6px', textAlign: 'center' }}>
+                        <span style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          minWidth: '22px',
+                          height: '20px',
+                          padding: '0 4px',
+                          borderRadius: '999px',
+                          fontSize: '0.7rem',
+                          fontWeight: 800,
+                          ...rankStyle
+                        }}>
+                          {rank}
+                        </span>
+                      </td>
+                      <td style={{ padding: '7px 8px', fontWeight: 800, color: '#0f172a' }}>{row.label}</td>
+                      {breakdownSubHeader && (
+                        <td style={{ padding: '7px 8px', color: '#64748b' }}>{row.subLabel || '-'}</td>
+                      )}
+                      <td style={{ padding: '7px 6px', textAlign: 'right', whiteSpace: 'nowrap', color: '#475569' }}>{row.count.toLocaleString()}건</td>
+                      <td style={{ padding: '7px 6px', textAlign: 'right', whiteSpace: 'nowrap', color: '#334155' }}>{row.qty.toLocaleString()}</td>
+                      <td style={{ padding: '7px 8px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 800, color: row.sales < 0 ? '#dc2626' : '#0f172a' }}>{row.sales.toLocaleString()}원</td>
+                      <td style={{ padding: '7px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                          <div style={{ width: '42px', height: '6px', backgroundColor: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}>
+                            <div style={{ width: `${barWidth}%`, height: '100%', backgroundColor: row.sales < 0 ? '#ef4444' : '#2563eb', borderRadius: '999px' }} />
+                          </div>
+                          <span style={{ color: row.sales < 0 ? '#dc2626' : '#2563eb', fontWeight: 800, minWidth: '34px' }}>{row.sharePct}%</span>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                }) : (
+                  <tr>
+                    <td colSpan={breakdownSubHeader ? 7 : 6} style={{ padding: '28px 0', textAlign: 'center', color: '#94a3b8' }}>
+                      집계할 매출 내역이 없습니다.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+              <tfoot>
+                <tr style={{ position: 'sticky', bottom: 0, backgroundColor: '#f1f5f9', borderTop: '2px solid #cbd5e1', fontWeight: 800, zIndex: 2 }}>
+                  <td colSpan={breakdownSubHeader ? 3 : 2} style={{ padding: '8px 8px', textAlign: 'left', color: '#0f172a' }}>
+                    합계 (총 {breakdown.rows.length.toLocaleString()}개 항목)
+                  </td>
+                  <td style={{ padding: '8px 6px', textAlign: 'right', whiteSpace: 'nowrap', color: '#0f172a' }}>{breakdown.grandTotalCount.toLocaleString()}건</td>
+                  <td style={{ padding: '8px 6px', textAlign: 'right', whiteSpace: 'nowrap', color: '#0f172a' }}>{breakdown.grandTotalQty.toLocaleString()}</td>
+                  <td style={{ padding: '8px 8px', textAlign: 'right', whiteSpace: 'nowrap', color: '#1d4ed8' }}>{breakdown.grandTotalSales.toLocaleString()}원</td>
+                  <td style={{ padding: '8px 8px', textAlign: 'right', whiteSpace: 'nowrap', color: '#1d4ed8' }}>100%</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+
         <div className="ledger-summary-grid" style={{ gridTemplateColumns: 'repeat(5, 1fr)' }}>
           <div className="ledger-summary-card">
             <div className="summary-card-title"><Wallet size={14} /> 현금 수금</div>
@@ -342,275 +531,6 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], partners = [], warehous
           <div className="ledger-summary-card summary-card-total">
             <div className="summary-card-title">총 미수액 (검색 필터)</div>
             <div className="summary-card-value">{totals.totalBalance.toLocaleString()}</div>
-          </div>
-        </div>
-
-        <div className="invoice-table-container" style={{ backgroundColor: 'white', borderRadius: '12px', border: '1px solid #e2e8f0', overflowX: 'auto' }}>
-          <table className="invoice-table" style={{ tableLayout: 'fixed', width: '100%' }}>
-            <thead>
-              <tr>
-                {[
-                  { key: 'date', label: '날짜', width: colWidths.date, align: 'left' },
-                  { key: 'partner', label: '거래처', width: colWidths.partner, align: 'left' },
-                  { key: 'creator', label: '발행자', width: colWidths.creator, align: 'center' },
-                  { key: 'item', label: '품목(대표)', width: colWidths.item, align: 'left' },
-                  { key: 'qty', label: '수량', width: colWidths.qty, align: 'center' },
-                  { key: 'totalSales', label: '매출액', width: colWidths.totalSales, align: 'right' },
-                  { key: 'received', label: '입금액', width: colWidths.received, align: 'right' },
-                  { key: 'discount', label: '할인액', width: colWidths.discount, align: 'right' },
-                  { key: 'balance', label: '미수잔액', width: colWidths.balance, align: 'right' }
-                ].map(col => (
-                  <th 
-                    key={col.key} 
-                    style={{ 
-                      width: col.width + 'px', 
-                      position: 'relative', 
-                      userSelect: 'none', 
-                      textAlign: col.align === 'center' ? 'center' : col.align === 'right' ? 'right' : 'left'
-                    }}
-                  >
-                    {col.label}
-                    <span
-                      onMouseDown={(e) => onResizeMouseDown(e, col.key)}
-                      style={{
-                        position: 'absolute', right: 0, top: 0, bottom: 0,
-                        width: '6px', cursor: 'col-resize',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        zIndex: 2,
-                      }}
-                      title={`${col.label} 너비 조절`}
-                    >
-                      <span style={{
-                        display: 'block', width: '0px', height: '100%',
-                        borderLeft: '1px dotted #cbd5e1',
-                      }} />
-                    </span>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {filteredInvoices?.length > 0 ? (
-                filteredInvoices.map(inv => {
-                  const isDepositOnly = !inv.items || inv.items.length === 0;
-                  const invTotal = !isDepositOnly ? inv.items.reduce((sum, i) => sum + i.total, 0) : (Number(inv.totalAmount) || 0);
-                  const invBalance = invTotal - (inv.receivedAmount || 0) - (inv.discount || 0);
-                  return (
-                    <tr 
-                      key={inv.id} 
-                      onDoubleClick={() => onOpenInvoice(inv)}
-                      style={{ cursor: 'pointer' }}
-                      title="더블클릭하여 전표 수정"
-                    >
-                      <td>{inv.date}</td>
-                      <td style={{ fontWeight: 600 }}>{inv.partner}</td>
-                      <td className="text-center" style={{ color: '#64748b', fontSize: '0.85rem' }}>{inv.creator || '시스템'}</td>
-                      <td>
-                        {inv.type === 'return' && (
-                          <span style={{ display: 'inline-block', marginRight: '4px', padding: '1px 4px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 800, background: '#fee2e2', color: '#b91c1c' }}>반품</span>
-                        )}
-                        {!isDepositOnly ? (
-                          `${inv.items[0]?.name} ${inv.items.length > 1 ? `외 ${inv.items.length - 1}건` : ''}`
-                        ) : (
-                          <span style={{ color: '#059669', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                            💰 입금전표 {inv.memo && inv.memo !== '입금전표' ? `(${inv.memo})` : ''}
-                          </span>
-                        )}
-                      </td>
-                      <td className="text-center">
-                        {!isDepositOnly ? inv.items.reduce((sum, i) => sum + i.qty, 0).toLocaleString() : '-'}
-                      </td>
-                      <td style={{ textAlign: 'right', fontWeight: 600 }}>{invTotal.toLocaleString()}</td>
-                      <td style={{ textAlign: 'right', color: '#10b981', fontWeight: 600 }}>{(inv.receivedAmount || 0).toLocaleString()}</td>
-                      <td style={{ textAlign: 'right', color: '#ef4444' }}>{(inv.discount || 0).toLocaleString()}</td>
-                      <td style={{ textAlign: 'right', fontWeight: 700, color: invBalance > 0 ? '#2563eb' : '#64748b' }}>
-                        {invBalance.toLocaleString()}
-                      </td>
-                    </tr>
-                  );
-                })
-              ) : (
-                <tr>
-                  <td colSpan="9" style={{ padding: '60px 0', color: '#94a3b8', textAlign: 'center' }}>조회된 내역이 없습니다.</td>
-                </tr>
-              )}
-            </tbody>
-            <tfoot>
-              <tr style={{
-                backgroundColor: '#f1f5f9',
-                borderTop: '2px solid #cbd5e1',
-                fontWeight: 800
-              }}>
-                <td colSpan={4} style={{ textAlign: 'center', color: '#0f172a' }}>
-                  합계 (총 {filteredInvoices.length.toLocaleString()}건)
-                </td>
-                <td className="text-center" style={{ color: '#0f172a' }}>
-                  {totals.totalQty.toLocaleString()}
-                </td>
-                <td style={{ textAlign: 'right', color: '#0f172a' }}>
-                  {totals.totalSales.toLocaleString()}
-                </td>
-                <td style={{ textAlign: 'right', color: '#10b981' }}>
-                  {totals.totalReceived.toLocaleString()}
-                </td>
-                <td style={{ textAlign: 'right', color: '#ef4444' }}>
-                  {totals.totalDiscount.toLocaleString()}
-                </td>
-                <td style={{ textAlign: 'right', color: '#2563eb' }}>
-                  {totals.totalBalance.toLocaleString()}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '8px',
-          marginTop: '10px',
-          padding: '8px 12px',
-          backgroundColor: '#eff6ff',
-          border: '1px solid #bfdbfe',
-          borderRadius: '8px',
-          fontSize: '0.8rem',
-          color: '#1e3a8a'
-        }}>
-          <span>총 <strong>{filteredInvoices.length.toLocaleString()}</strong>건</span>
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-            <span>수량 합계: <strong>{totals.totalQty.toLocaleString()}</strong></span>
-            <span>매출액 합계: <strong>{totals.totalSales.toLocaleString()}원</strong></span>
-            <span>입금액 합계: <strong style={{ color: '#059669' }}>{totals.totalReceived.toLocaleString()}원</strong></span>
-            <span>할인액 합계: <strong style={{ color: '#ef4444' }}>{totals.totalDiscount.toLocaleString()}원</strong></span>
-          </div>
-        </div>
-
-        {/* 하단 매출 집계 패널 (기본: 직원별(창고별) / 품목별 / 거래처별 / 카테고리별) */}
-        <div style={{
-          marginTop: '12px',
-          backgroundColor: '#ffffff',
-          border: '1px solid #cbd5e1',
-          borderRadius: '10px',
-          overflow: 'hidden'
-        }}>
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '8px',
-            padding: '8px 10px',
-            backgroundColor: '#f1f5f9',
-            borderBottom: '1px solid #e2e8f0'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>
-                {SALES_BREAKDOWN_TABS.find(t => t.key === breakdownMode)?.label || '직원별(창고별)'} 매출내역
-              </span>
-              <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#2563eb', background: '#eff6ff', border: '1px solid #bfdbfe', padding: '1px 7px', borderRadius: '999px' }}>
-                총액 {breakdown.grandTotalSales.toLocaleString()}원
-              </span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-              {SALES_BREAKDOWN_TABS.map(tab => {
-                const active = breakdownMode === tab.key;
-                return (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    onClick={() => setBreakdownMode(tab.key)}
-                    style={{
-                      padding: '4px 9px',
-                      borderRadius: '6px',
-                      border: '1px solid',
-                      borderColor: active ? '#2563eb' : '#cbd5e1',
-                      backgroundColor: active ? '#2563eb' : '#ffffff',
-                      color: active ? '#ffffff' : '#475569',
-                      fontSize: '0.75rem',
-                      fontWeight: active ? 800 : 600,
-                      cursor: 'pointer',
-                      whiteSpace: 'nowrap'
-                    }}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {breakdownMode === 'staff_warehouse' && breakdown.warehouseTotals.length > 0 && (
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-              flexWrap: 'wrap',
-              padding: '6px 10px',
-              backgroundColor: '#f8fafc',
-              borderBottom: '1px solid #e2e8f0',
-              fontSize: '0.73rem'
-            }}>
-              <span style={{ fontWeight: 800, color: '#475569' }}>창고별 합계:</span>
-              {breakdown.warehouseTotals.map(wh => (
-                <span
-                  key={wh.warehouse}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    padding: '2px 7px',
-                    borderRadius: '999px',
-                    backgroundColor: '#eef2ff',
-                    border: '1px solid #c7d2fe',
-                    color: '#312e81',
-                    fontWeight: 700,
-                    whiteSpace: 'nowrap'
-                  }}
-                >
-                  <span>{wh.warehouse}</span>
-                  <span style={{ color: '#1d4ed8' }}>{wh.sales.toLocaleString()}원</span>
-                  <span style={{ color: '#64748b', fontWeight: 600 }}>({wh.sharePct}%)</span>
-                </span>
-              ))}
-            </div>
-          )}
-
-          <div style={{ maxHeight: '220px', overflowY: 'auto', overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
-              <thead>
-                <tr style={{ position: 'sticky', top: 0, backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                  <th style={{ padding: '6px 8px', textAlign: 'left', color: '#475569', fontWeight: 700 }}>{breakdownPrimaryHeader}</th>
-                  {breakdownSubHeader && (
-                    <th style={{ padding: '6px 8px', textAlign: 'left', color: '#475569', fontWeight: 700 }}>{breakdownSubHeader}</th>
-                  )}
-                  <th style={{ padding: '6px 8px', textAlign: 'right', color: '#475569', fontWeight: 700, whiteSpace: 'nowrap' }}>건수</th>
-                  <th style={{ padding: '6px 8px', textAlign: 'right', color: '#475569', fontWeight: 700, whiteSpace: 'nowrap' }}>수량</th>
-                  <th style={{ padding: '6px 8px', textAlign: 'right', color: '#475569', fontWeight: 700, whiteSpace: 'nowrap' }}>매출총액</th>
-                  <th style={{ padding: '6px 8px', textAlign: 'right', color: '#475569', fontWeight: 700, whiteSpace: 'nowrap' }}>비중</th>
-                </tr>
-              </thead>
-              <tbody>
-                {breakdown.rows.length > 0 ? breakdown.rows.map(row => (
-                  <tr key={row.key} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                    <td style={{ padding: '5px 8px', fontWeight: 700, color: '#1e293b' }}>{row.label}</td>
-                    {breakdownSubHeader && (
-                      <td style={{ padding: '5px 8px', color: '#64748b' }}>{row.subLabel || '-'}</td>
-                    )}
-                    <td style={{ padding: '5px 8px', textAlign: 'right', whiteSpace: 'nowrap', color: '#475569' }}>{row.count.toLocaleString()}건</td>
-                    <td style={{ padding: '5px 8px', textAlign: 'right', whiteSpace: 'nowrap', color: '#334155' }}>{row.qty.toLocaleString()}</td>
-                    <td style={{ padding: '5px 8px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 800, color: row.sales < 0 ? '#dc2626' : '#0f172a' }}>{row.sales.toLocaleString()}원</td>
-                    <td style={{ padding: '5px 8px', textAlign: 'right', whiteSpace: 'nowrap', color: '#2563eb', fontWeight: 700 }}>{row.sharePct}%</td>
-                  </tr>
-                )) : (
-                  <tr>
-                    <td colSpan={breakdownSubHeader ? 6 : 5} style={{ padding: '16px 0', textAlign: 'center', color: '#94a3b8' }}>
-                      집계할 매출 내역이 없습니다.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
           </div>
         </div>
       </div>
