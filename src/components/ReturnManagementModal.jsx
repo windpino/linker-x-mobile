@@ -80,10 +80,10 @@ const SELECT_STYLE = {
   appearance: 'none',
   WebkitAppearance: 'none',
   MozAppearance: 'none',
-  display: 'block',
+  display: 'inline-block',
   width: '100%',
   height: '36px',
-  lineHeight: '34px',
+  lineHeight: 'normal',
   padding: '0 26px 0 10px',
   borderRadius: '7px',
   border: '1px solid #cbd5e1',
@@ -93,6 +93,9 @@ const SELECT_STYLE = {
   backgroundColor: '#ffffff',
   color: '#0f172a',
   boxSizing: 'border-box',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
   backgroundImage: SELECT_CHEVRON_BG,
   backgroundRepeat: 'no-repeat',
   backgroundPosition: 'right 8px center',
@@ -679,7 +682,7 @@ const ReturnManagementModal = ({
                   <div style={{ display: 'grid', gridTemplateColumns: '64px 1fr 78px', gap: '5px' }}>
                     <input type="number" min="1" value={it.qty} onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, qty: Math.max(1, Number(e.target.value) || 1) } : x)))} style={{ height: '30px', textAlign: 'center', border: '1px solid #cbd5e1', borderRadius: '5px', fontSize: '0.78rem' }} />
                     <input type="number" min="0" value={isReturnType ? it.price : it.costPriceSnapshot} onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? (isReturnType ? { ...x, price: Math.max(0, Number(e.target.value) || 0) } : { ...x, costPriceSnapshot: Math.max(0, Number(e.target.value) || 0) }) : x)))} placeholder={isReturnType ? '단가' : '원가'} style={{ height: '30px', textAlign: 'right', padding: '0 6px', border: '1px solid #cbd5e1', borderRadius: '5px', fontSize: '0.78rem' }} />
-                    <select value={it.condition} onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, condition: e.target.value } : x)))} style={{ ...SELECT_STYLE, height: '30px', lineHeight: '28px', fontSize: '0.75rem' }}>
+                    <select value={it.condition} onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, condition: e.target.value } : x)))} style={{ ...SELECT_STYLE, height: '30px', fontSize: '0.75rem' }}>
                       <option value="normal">정상</option>
                       <option value="defective">불량</option>
                     </select>
@@ -761,7 +764,7 @@ const ReturnManagementModal = ({
             <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
               <button type="button" onClick={() => setInvoiceTab('pending')} style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: invoiceTab === 'pending' ? '#dc2626' : '#fff', color: invoiceTab === 'pending' ? '#fff' : '#475569', fontSize: '0.76rem', fontWeight: 700, whiteSpace: 'nowrap' }}>대기 ({visiblePending.length})</button>
               <button type="button" onClick={() => setInvoiceTab('issued')} style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: invoiceTab === 'issued' ? '#1e293b' : '#fff', color: invoiceTab === 'issued' ? '#fff' : '#475569', fontSize: '0.76rem', fontWeight: 700, whiteSpace: 'nowrap' }}>완료·반려 ({visibleHistory.length})</button>
-              <select value={invoiceTypeFilter} onChange={(e) => setInvoiceTypeFilter(e.target.value)} style={{ ...SELECT_STYLE, height: '30px', lineHeight: '28px', width: '120px', fontSize: '0.74rem' }}>
+              <select value={invoiceTypeFilter} onChange={(e) => setInvoiceTypeFilter(e.target.value)} style={{ ...SELECT_STYLE, height: '30px', width: '120px', fontSize: '0.74rem' }}>
                 <option value="all">유형: 전체</option>
                 <option value="return_request">회수 반품</option>
                 <option value="disposal">폐기</option>
