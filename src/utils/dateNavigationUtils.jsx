@@ -157,6 +157,12 @@ export const DateInputWithArrows = ({
           min={min}
           max={max}
           disabled={disabled}
+          title="클릭하여 달력에서 날짜 선택"
+          onClick={(e) => {
+            if (!disabled) {
+              try { e.currentTarget.showPicker?.(); } catch { /* ignore */ }
+            }
+          }}
           onChange={(e) => onChange && onChange(e.target.value)}
           className={className}
           style={{
