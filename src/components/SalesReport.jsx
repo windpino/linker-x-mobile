@@ -24,7 +24,7 @@ import {
 import WindowModal from './WindowModal';
 import { exportToExcel } from '../utils/excelUtils';
 import { getProductWarehouseInitialStock, getProductTotalInitialStock } from '../utils/productStockUtils';
-import { DateInputWithArrows } from '../utils/dateNavigationUtils';
+import { DateInputWithArrows, DateRangeWithArrows } from '../utils/dateNavigationUtils';
 import './SalesReport.css';
 
 const CHART_COLORS = [
@@ -906,22 +906,24 @@ const SalesReport = ({
               <div className="csr-date-picker-box">
                 <CalendarIcon size={15} color="#64748b" style={{ flexShrink: 0 }} />
                 <span className="csr-date-label">기간</span>
-                <DateInputWithArrows
-                  value={dateRange.startDate}
-                  onChange={(val) => {
+                <DateRangeWithArrows
+                  startDate={dateRange.startDate}
+                  endDate={dateRange.endDate}
+                  periodPreset={activeQuickPreset}
+                  onPresetChange={setActiveQuickPreset}
+                  onStartDateChange={(val) => {
                     setDateRange(prev => ({ ...prev, startDate: val }));
                     setActiveQuickPreset('');
                   }}
-                  inputStyle={{ width: '112px', fontSize: '0.78rem', padding: '3px 5px', fontWeight: 600 }}
-                />
-                <span style={{ color: '#94a3b8', fontWeight: 700 }}>~</span>
-                <DateInputWithArrows
-                  value={dateRange.endDate}
-                  onChange={(val) => {
+                  onEndDateChange={(val) => {
                     setDateRange(prev => ({ ...prev, endDate: val }));
                     setActiveQuickPreset('');
                   }}
-                  inputStyle={{ width: '112px', fontSize: '0.78rem', padding: '3px 5px', fontWeight: 600 }}
+                  onRangeChange={({ startDate: s, endDate: e }) => {
+                    setDateRange({ startDate: s, endDate: e });
+                  }}
+                  style={{ flex: 1, minWidth: 0 }}
+                  compact={false}
                 />
               </div>
 

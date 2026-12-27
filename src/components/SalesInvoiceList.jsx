@@ -3,7 +3,7 @@ import { BookOpen, Printer, Download, Search, Wallet, CreditCard, Landmark, File
 import WindowModal from './WindowModal';
 import { exportToExcel } from '../utils/excelUtils';
 import { matchesInitialSound } from '../utils/koreanUtils';
-import { addDays, DateInputWithArrows } from '../utils/dateNavigationUtils';
+import { addDays, DateInputWithArrows, DateRangeWithArrows } from '../utils/dateNavigationUtils';
 import './PurchaseInvoice.css';
 import './SalesManagementCommon.css';
 
@@ -194,63 +194,31 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, 
       <div className="purchase-modal-body">
         <div className="sales-ledger-filter" style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px', marginBottom: '20px' }}>
           <div className="filter-row" style={{ display: 'flex', gap: '16px', alignItems: 'flex-end', marginBottom: '16px', flexWrap: 'wrap' }}>
-            <div className="form-group" style={{ marginBottom: 0 }}>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#64748b', marginBottom: '6px' }}>시작일</label>
-              <DateInputWithArrows
-                value={startDate}
-                onChange={val => {
-                  const next = typeof val === 'string' ? val : val?.target?.value;
+            <div className="form-group" style={{ marginBottom: 0, flex: '1 1 260px' }}>
+              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#64748b', marginBottom: '6px' }}>조회 기간</label>
+              <DateRangeWithArrows
+                startDate={startDate}
+                endDate={endDate}
+                periodPreset={filter}
+                onPresetChange={setFilter}
+                onStartDateChange={(next) => {
                   if (next) {
                     setStartDate(next);
                     setFilter('');
                   }
                 }}
-                onPrev={() => {
-                  setStartDate(addDays(startDate, -1));
-                  setFilter('');
-                }}
-                onNext={() => {
-                  setStartDate(addDays(startDate, 1));
-                  setFilter('');
-                }}
-                style={{
-                  padding: '8px 12px',
-                  borderRadius: '6px',
-                  border: '1px solid #cbd5e1',
-                  fontSize: '0.9rem',
-                  outline: 'none',
-                  color: '#334155'
-                }}
-              />
-            </div>
-            <span style={{ marginBottom: '10px', color: '#64748b', fontWeight: 600 }}>~</span>
-            <div className="form-group" style={{ marginBottom: 0 }}>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#64748b', marginBottom: '6px' }}>종료일</label>
-              <DateInputWithArrows
-                value={endDate}
-                onChange={val => {
-                  const next = typeof val === 'string' ? val : val?.target?.value;
+                onEndDateChange={(next) => {
                   if (next) {
                     setEndDate(next);
                     setFilter('');
                   }
                 }}
-                onPrev={() => {
-                  setEndDate(addDays(endDate, -1));
-                  setFilter('');
+                onRangeChange={({ startDate: s, endDate: e }) => {
+                  if (s) setStartDate(s);
+                  if (e) setEndDate(e);
                 }}
-                onNext={() => {
-                  setEndDate(addDays(endDate, 1));
-                  setFilter('');
-                }}
-                style={{
-                  padding: '8px 12px',
-                  borderRadius: '6px',
-                  border: '1px solid #cbd5e1',
-                  fontSize: '0.9rem',
-                  outline: 'none',
-                  color: '#334155'
-                }}
+                style={{ width: '100%' }}
+                compact={false}
               />
             </div>
 

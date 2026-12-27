@@ -3,7 +3,7 @@ import { Printer, Download, Search, RotateCw, Settings, X } from 'lucide-react';
 import WindowModal from './WindowModal';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { exportToExcel } from '../utils/excelUtils';
-import { addDays, DateNavButton, formatMonthDay } from '../utils/dateNavigationUtils';
+import { addDays, DateNavButton, DateRangeWithArrows, formatMonthDay } from '../utils/dateNavigationUtils';
 import { formatSalesLedgerItemName } from '../utils/logisticsReturnUtils';
 import {
   buildDualPartnerNameSet,
@@ -616,101 +616,17 @@ const SalesLedger = ({
               기간:
             </span>
 
-            {/* 시작일 + 화살표 */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1px', flex: 1, minWidth: 0 }}>
-              <DateNavButton
-                direction="prev"
-                onClick={() => setStartDate(prev => addDays(prev, -1))}
-                size={11}
-                style={{ width: '18px', height: '28px', padding: 0 }}
-              />
-              <div style={{
-                position: 'relative',
-                flex: 1,
-                minWidth: 0,
-                height: '28px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: '0 4px',
-                border: '1px solid #cbd5e1',
-                borderRadius: '5px',
-                backgroundColor: '#ffffff'
-              }}>
-                <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', pointerEvents: 'none', userSelect: 'none' }}>
-                  {formatMonthDay(startDate)}
-                </span>
-                <input 
-                  type="date"
-                  value={startDate}
-                  onChange={e => e.target.value && setStartDate(e.target.value)}
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    width: '100%',
-                    height: '100%',
-                    opacity: 0,
-                    cursor: 'pointer'
-                  }}
-                />
-              </div>
-              <DateNavButton
-                direction="next"
-                onClick={() => setStartDate(prev => addDays(prev, 1))}
-                size={11}
-                style={{ width: '18px', height: '28px', padding: 0 }}
-              />
-            </div>
-
-            <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 700 }}>~</span>
-
-            {/* 종료일 + 화살표 */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1px', flex: 1, minWidth: 0 }}>
-              <DateNavButton
-                direction="prev"
-                onClick={() => setEndDate(prev => addDays(prev, -1))}
-                size={11}
-                style={{ width: '18px', height: '28px', padding: 0 }}
-              />
-              <div style={{
-                position: 'relative',
-                flex: 1,
-                minWidth: 0,
-                height: '28px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: '0 4px',
-                border: '1px solid #cbd5e1',
-                borderRadius: '5px',
-                backgroundColor: '#ffffff'
-              }}>
-                <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', pointerEvents: 'none', userSelect: 'none' }}>
-                  {formatMonthDay(endDate)}
-                </span>
-                <input 
-                  type="date"
-                  value={endDate}
-                  onChange={e => e.target.value && setEndDate(e.target.value)}
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    width: '100%',
-                    height: '100%',
-                    opacity: 0,
-                    cursor: 'pointer'
-                  }}
-                />
-              </div>
-              <DateNavButton
-                direction="next"
-                onClick={() => setEndDate(prev => addDays(prev, 1))}
-                size={11}
-                style={{ width: '18px', height: '28px', padding: 0 }}
-              />
-            </div>
+            <DateRangeWithArrows
+              startDate={startDate}
+              endDate={endDate}
+              onStartDateChange={(val) => val && setStartDate(val)}
+              onEndDateChange={(val) => val && setEndDate(val)}
+              onRangeChange={({ startDate: s, endDate: e }) => {
+                if (s) setStartDate(s);
+                if (e) setEndDate(e);
+              }}
+              style={{ flex: 1, minWidth: 0 }}
+            />
 
             <button
               type="button"

@@ -7,7 +7,7 @@ import {
 import WindowModal from './WindowModal';
 import { exportToExcel } from '../utils/excelUtils';
 import { matchesInitialSound } from '../utils/koreanUtils';
-import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
+import { addDays, DateNavButton, DateRangeWithArrows } from '../utils/dateNavigationUtils';
 import PartnerSearchInput from './PartnerSearchInput';
 import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 
@@ -725,48 +725,16 @@ const WithdrawalSlipManagement = ({
             ))}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-              <DateNavButton
-                direction="prev"
-                onClick={() => setDateFilter(prev => ({ ...prev, preset: '직접', startDate: addDays(prev.startDate, -1) }))}
-                size={11}
-                style={{ width: '18px', height: '18px' }}
-              />
-              <input
-                type="date"
-                value={dateFilter.startDate}
-                onChange={(e) => setDateFilter(prev => ({ ...prev, preset: '직접', startDate: e.target.value }))}
-                style={{ flex: 1, minWidth: 0, padding: '6px 4px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.78rem', fontWeight: 600 }}
-              />
-              <DateNavButton
-                direction="next"
-                onClick={() => setDateFilter(prev => ({ ...prev, preset: '직접', startDate: addDays(prev.startDate, 1) }))}
-                size={11}
-                style={{ width: '18px', height: '18px' }}
-              />
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-              <DateNavButton
-                direction="prev"
-                onClick={() => setDateFilter(prev => ({ ...prev, preset: '직접', endDate: addDays(prev.endDate, -1) }))}
-                size={11}
-                style={{ width: '18px', height: '18px' }}
-              />
-              <input
-                type="date"
-                value={dateFilter.endDate}
-                onChange={(e) => setDateFilter(prev => ({ ...prev, preset: '직접', endDate: e.target.value }))}
-                style={{ flex: 1, minWidth: 0, padding: '6px 4px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.78rem', fontWeight: 600 }}
-              />
-              <DateNavButton
-                direction="next"
-                onClick={() => setDateFilter(prev => ({ ...prev, preset: '직접', endDate: addDays(prev.endDate, 1) }))}
-                size={11}
-                style={{ width: '18px', height: '18px' }}
-              />
-            </div>
-          </div>
+          <DateRangeWithArrows
+            startDate={dateFilter.startDate}
+            endDate={dateFilter.endDate}
+            periodPreset={dateFilter.preset}
+            onStartDateChange={(val) => setDateFilter(prev => ({ ...prev, preset: '직접', startDate: val }))}
+            onEndDateChange={(val) => setDateFilter(prev => ({ ...prev, preset: '직접', endDate: val }))}
+            onRangeChange={({ startDate, endDate }) => setDateFilter(prev => ({ ...prev, startDate, endDate }))}
+            style={{ width: '100%' }}
+            compact={false}
+          />
 
           <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '6px', alignItems: 'center' }}>
             <PartnerSearchInput

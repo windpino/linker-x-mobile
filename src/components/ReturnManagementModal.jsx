@@ -8,6 +8,7 @@ import PartnerSearchInput from './PartnerSearchInput';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { getMainWarehouseName, resolveUserOwnWarehouse } from '../utils/orderWarehouseUtils';
 import { exportToExcel } from '../utils/excelUtils';
+import { DateRangeWithArrows } from '../utils/dateNavigationUtils';
 import {
   RETURN_REASONS,
   RETURN_RECORD_TYPES,
@@ -783,11 +784,14 @@ const ReturnManagementModal = ({
                   );
                 })}
               </div>
-              <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
-                <input type="date" value={invoiceStartDate} onChange={(e) => setInvoiceStartDate(e.target.value)} style={{ flex: 1, minWidth: 0, height: '30px', padding: '0 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.75rem' }} />
-                <span style={{ color: '#64748b', fontSize: '0.75rem' }}>~</span>
-                <input type="date" value={invoiceEndDate} onChange={(e) => setInvoiceEndDate(e.target.value)} style={{ flex: 1, minWidth: 0, height: '30px', padding: '0 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.75rem' }} />
-              </div>
+              <DateRangeWithArrows
+                startDate={invoiceStartDate}
+                endDate={invoiceEndDate}
+                onStartDateChange={setInvoiceStartDate}
+                onEndDateChange={setInvoiceEndDate}
+                style={{ width: '100%' }}
+                compact={false}
+              />
               <div style={{ display: 'flex', gap: '5px' }}>
                 <input type="text" value={invoiceSearchQ} onChange={(e) => setInvoiceSearchQ(e.target.value)} placeholder="거래처·창고·품목·사유 검색" style={{ flex: 1, height: '30px', padding: '0 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.76rem', boxSizing: 'border-box' }} />
                 {(invoiceStartDate || invoiceEndDate || invoiceSearchQ) && (
@@ -844,8 +848,14 @@ const ReturnManagementModal = ({
               </button>
             </div>
             <div style={{ display: 'flex', gap: '6px' }}>
-              <input type="date" value={analyticsStart} onChange={(e) => setAnalyticsStart(e.target.value)} style={{ flex: 1, height: '32px', padding: '0 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.76rem' }} />
-              <input type="date" value={analyticsEnd} onChange={(e) => setAnalyticsEnd(e.target.value)} style={{ flex: 1, height: '32px', padding: '0 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.76rem' }} />
+              <DateRangeWithArrows
+                startDate={analyticsStart}
+                endDate={analyticsEnd}
+                onStartDateChange={setAnalyticsStart}
+                onEndDateChange={setAnalyticsEnd}
+                style={{ width: '100%' }}
+                compact={false}
+              />
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
               <select value={analyticsTypeFilter} onChange={(e) => setAnalyticsTypeFilter(e.target.value)} style={SELECT_STYLE}>

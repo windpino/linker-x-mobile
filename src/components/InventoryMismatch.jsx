@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { Package, Search, AlertTriangle, CheckCircle2, RefreshCw, X, ChevronRight, Info, Layers, ClipboardCheck, ArrowUpDown, Filter } from 'lucide-react';
 import WindowModal from './WindowModal';
 import { matchesInitialSound } from '../utils/koreanUtils';
-import { DateNavButton, addDays } from '../utils/dateNavigationUtils';
+import { DateNavButton, DateRangeWithArrows, addDays } from '../utils/dateNavigationUtils';
 import './InventoryMismatch.css';
 
 const InventoryMismatch = ({
@@ -407,41 +407,18 @@ const InventoryMismatch = ({
           {/* Date Range Row */}
           <div className="filter-group date-group">
             <label>조회 기간</label>
-            <div className="date-range-box">
-              <DateNavButton
-                direction="prev"
-                title="하루 전"
-                onClick={() => {
-                  const prevStart = addDays(startDate, -1);
-                  const prevEnd = (startDate === endDate) ? prevStart : addDays(endDate, -1);
-                  setStartDate(prevStart);
-                  setEndDate(prevEnd);
-                }}
-              />
-              <input 
-                type="date" 
-                value={startDate} 
-                onChange={e => setStartDate(e.target.value)} 
-                className="mismatch-date-input"
-              />
-              <span className="date-sep">~</span>
-              <input 
-                type="date" 
-                value={endDate} 
-                onChange={e => setEndDate(e.target.value)} 
-                className="mismatch-date-input"
-              />
-              <DateNavButton
-                direction="next"
-                title="하루 뒤"
-                onClick={() => {
-                  const nextStart = addDays(startDate, 1);
-                  const nextEnd = (startDate === endDate) ? nextStart : addDays(endDate, 1);
-                  setStartDate(nextStart);
-                  setEndDate(nextEnd);
-                }}
-              />
-            </div>
+            <DateRangeWithArrows
+              startDate={startDate}
+              endDate={endDate}
+              onStartDateChange={setStartDate}
+              onEndDateChange={setEndDate}
+              onRangeChange={({ startDate: s, endDate: e }) => {
+                setStartDate(s);
+                setEndDate(e);
+              }}
+              style={{ width: '100%' }}
+              compact={false}
+            />
           </div>
 
           {/* Category Toggle & Movement Checkbox Row */}

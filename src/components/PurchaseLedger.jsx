@@ -5,7 +5,7 @@ import { matchesInitialSound } from '../utils/koreanUtils';
 import { exportToExcel } from '../utils/excelUtils';
 import './PurchaseInvoice.css';
 import './PurchaseManagementCommon.css';
-import { addDays, DateInputWithArrows } from '../utils/dateNavigationUtils';
+import { addDays, DateInputWithArrows, DateRangeWithArrows } from '../utils/dateNavigationUtils';
 
 const PurchaseLedger = ({ onClose, purchaseInvoices = [], partners = [], onOpenInvoice, currentUser, onUpdateInvoice, zIndex, initialPartner = '', initialDate = '' }) => {
   const [colWidths, setColWidths] = useState({
@@ -495,65 +495,22 @@ const PurchaseLedger = ({ onClose, purchaseInvoices = [], partners = [], onOpenI
       <div className="purchase-modal-body" style={{ padding: '10px' }}>
         <div className="sales-ledger-filter" style={{ padding: '12px', borderRadius: '12px', background: '#fff', border: '1px solid #e2e8f0', marginBottom: '12px' }}>
           
-          {/* 1. 날짜 범위 선택 */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: '4px', alignItems: 'center', marginBottom: '10px' }}>
-            <div className="form-group" style={{ marginBottom: 0, minWidth: 0 }}>
-              <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', marginBottom: '4px', display: 'block' }}>시작일</label>
-              <DateInputWithArrows
-                value={startDate}
-                onChange={val => setStartDate(val)}
-                onPrev={() => {
-                  const prev = addDays(startDate, -1);
-                  if (startDate === endDate) {
-                    setStartDate(prev);
-                    setEndDate(prev);
-                  } else {
-                    setStartDate(prev);
-                  }
-                }}
-                onNext={() => {
-                  const next = addDays(startDate, 1);
-                  if (startDate === endDate) {
-                    setStartDate(next);
-                    setEndDate(next);
-                  } else {
-                    setStartDate(next);
-                  }
-                }}
-                style={{ width: '100%', display: 'flex' }}
-                inputStyle={{ flex: 1, width: '100%', padding: '5px 4px', fontSize: '0.76rem', fontWeight: 600 }}
-                buttonSize={11}
-              />
-            </div>
-            <span style={{ fontSize: '0.85rem', color: '#94a3b8', fontWeight: 700, marginTop: '18px' }}>~</span>
-            <div className="form-group" style={{ marginBottom: 0, minWidth: 0 }}>
-              <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', marginBottom: '4px', display: 'block' }}>종료일</label>
-              <DateInputWithArrows
-                value={endDate}
-                onChange={val => setEndDate(val)}
-                onPrev={() => {
-                  const prev = addDays(endDate, -1);
-                  if (startDate === endDate) {
-                    setStartDate(prev);
-                    setEndDate(prev);
-                  } else {
-                    setEndDate(prev);
-                  }
-                }}
-                onNext={() => {
-                  const next = addDays(endDate, 1);
-                  if (startDate === endDate) {
-                    setStartDate(next);
-                    setEndDate(next);
-                  } else {
-                    setEndDate(next);
-                  }
-                }}
-                style={{ width: '100%', display: 'flex' }}
-                inputStyle={{ flex: 1, width: '100%', padding: '5px 4px', fontSize: '0.76rem', fontWeight: 600 }}
-                buttonSize={11}
-              />
-            </div>
+          {/* 1. 날짜 범위 선택 (가운데 화살표만 유지, 선택 기간 기준 이동) */}
+          <div style={{ marginBottom: '10px' }}>
+            <DateRangeWithArrows
+              startDate={startDate}
+              endDate={endDate}
+              periodPreset={filter}
+              onPresetChange={setFilter}
+              onStartDateChange={(val) => val && setStartDate(val)}
+              onEndDateChange={(val) => val && setEndDate(val)}
+              onRangeChange={({ startDate: s, endDate: e }) => {
+                if (s) setStartDate(s);
+                if (e) setEndDate(e);
+              }}
+              style={{ width: '100%' }}
+              compact={false}
+            />
           </div>
 
           {/* 2. 기간 퀵버튼 */}

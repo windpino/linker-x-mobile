@@ -4,7 +4,7 @@ import WindowModal from './WindowModal';
 import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { exportToExcel } from '../utils/excelUtils';
-import { addDays, DateNavButton, formatMonthDay } from '../utils/dateNavigationUtils';
+import { addDays, DateNavButton, DateRangeWithArrows, formatMonthDay } from '../utils/dateNavigationUtils';
 import { getProductWarehouseInitialStock } from '../utils/productStockUtils';
 import { canAccessDirectInventoryTransfer } from '../utils/logisticsReturnUtils';
 import './InventoryTransfer.css';
@@ -990,28 +990,18 @@ const InventoryTransfer = ({
             {/* 이력 필터 */}
             <div style={{ padding: '10px 12px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b' }}>조회기간:</span>
-                <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '5px 8px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff', cursor: 'pointer' }}>
-                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#1e293b', pointerEvents: 'none' }}>{formatMonthDay(historyStartDate)}</span>
-                  <input 
-                    type="date"
-                    value={historyStartDate}
-                    onChange={e => e.target.value && setHistoryStartDate(e.target.value)}
-                    onClick={e => { try { e.currentTarget.showPicker?.(); } catch {} }}
-                    style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer' }}
-                  />
-                </div>
-                <span>~</span>
-                <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '5px 8px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff', cursor: 'pointer' }}>
-                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#1e293b', pointerEvents: 'none' }}>{formatMonthDay(historyEndDate)}</span>
-                  <input 
-                    type="date"
-                    value={historyEndDate}
-                    onChange={e => e.target.value && setHistoryEndDate(e.target.value)}
-                    onClick={e => { try { e.currentTarget.showPicker?.(); } catch {} }}
-                    style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer' }}
-                  />
-                </div>
+                <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b', whiteSpace: 'nowrap' }}>조회기간:</span>
+                <DateRangeWithArrows
+                  startDate={historyStartDate}
+                  endDate={historyEndDate}
+                  onStartDateChange={(val) => val && setHistoryStartDate(val)}
+                  onEndDateChange={(val) => val && setHistoryEndDate(val)}
+                  onRangeChange={({ startDate: s, endDate: e }) => {
+                    if (s) setHistoryStartDate(s);
+                    if (e) setHistoryEndDate(e);
+                  }}
+                  style={{ flex: 1, minWidth: 0 }}
+                />
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>

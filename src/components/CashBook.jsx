@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import WindowModal from './WindowModal';
 import { exportToExcel } from '../utils/excelUtils';
-import { DateNavButton, DateInputWithArrows, addDays } from '../utils/dateNavigationUtils';
+import { DateNavButton, DateInputWithArrows, DateRangeWithArrows, addDays } from '../utils/dateNavigationUtils';
 import { db } from '../firebase';
 import { doc } from 'firebase/firestore';
 import { getDoc, setDoc } from '../auth/tenantFirestore';
@@ -767,16 +767,14 @@ const CashBook = ({
             <div className="cb-date-filter-wrap">
               <div className="date-range-simple">
                 <Calendar size={14} color="#64748b" style={{ flexShrink: 0 }} />
-                <DateInputWithArrows
-                  value={filters.startDate}
-                  onChange={val => setFilters(prev => ({ ...prev, startDate: val }))}
-                  inputStyle={{ width: '112px', fontSize: '0.78rem', padding: '3px 5px', fontWeight: 600 }}
-                />
-                <span style={{ color: '#94a3b8', fontWeight: 700 }}>~</span>
-                <DateInputWithArrows
-                  value={filters.endDate}
-                  onChange={val => setFilters(prev => ({ ...prev, endDate: val }))}
-                  inputStyle={{ width: '112px', fontSize: '0.78rem', padding: '3px 5px', fontWeight: 600 }}
+                <DateRangeWithArrows
+                  startDate={filters.startDate}
+                  endDate={filters.endDate}
+                  onStartDateChange={(val) => setFilters(prev => ({ ...prev, startDate: val }))}
+                  onEndDateChange={(val) => setFilters(prev => ({ ...prev, endDate: val }))}
+                  onRangeChange={({ startDate, endDate }) => setFilters(prev => ({ ...prev, startDate, endDate }))}
+                  style={{ flex: 1, minWidth: 0 }}
+                  compact={false}
                 />
               </div>
 
