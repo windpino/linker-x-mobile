@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { 
   ChevronLeft, ChevronRight, Plus, Settings, Lock, Unlock, ChevronDown, Filter
 } from 'lucide-react';
@@ -131,16 +131,39 @@ const Calendar = ({
     }
   };
 
-  const filterSchedulesForDateStr = (targetDateStr) => {
-    return (schedules || []).filter(s => {
-      const sStart = s.startDate || s.date;
-      if (!sStart) return false;
+  // 표시 중인 월의 날짜별 일정 사전 인덱싱 (셀마다 전체 schedules 반복 필터 제거)
+  const schedulesByDate = useMemo(() => {
+    const map = {};
+    const hiddenSet = new Set(hiddenScheduleTypes || []);
+    const minStr = format(monthStart, 'yyyy-MM-dd');
+    const maxStr = format(monthEnd, 'yyyy-MM-dd');
+
+    for (let i = 0; i < (schedules?.length || 0); i++) {
+      const s = schedules[i];
+      const sStart = s?.startDate || s?.date;
+      if (!sStart) continue;
+      if (hiddenSet.has(s.type)) continue;
+      if (!canUserViewSchedule(s, currentUser)) continue;
       const sEnd = s.endDate || s.startDate || s.date;
-      if (!canUserViewSchedule(s, currentUser)) return false;
-      if ((hiddenScheduleTypes || []).includes(s.type)) return false;
-      return targetDateStr >= sStart && targetDateStr <= sEnd;
-    });
-  };
+      if (sEnd < minStr || sStart > maxStr) continue;
+
+      const clampedStart = sStart < minStr ? minStr : sStart;
+      const clampedEnd = sEnd > maxStr ? maxStr : sEnd;
+      let cursor = new Date(`${clampedStart}T00:00:00`);
+      const endCursor = new Date(`${clampedEnd}T00:00:00`);
+      let guard = 0;
+      while (cursor <= endCursor && guard < 40) {
+        const key = format(cursor, 'yyyy-MM-dd');
+        if (!map[key]) map[key] = [];
+        map[key].push(s);
+        cursor = addDays(cursor, 1);
+        guard++;
+      }
+    }
+    return map;
+  }, [schedules, hiddenScheduleTypes, currentUser, monthStart.getTime(), monthEnd.getTime()]);
+
+  const filterSchedulesForDateStr = (targetDateStr) => schedulesByDate[targetDateStr] || [];
 
   return (
     <div className="calendar-container" style={{ width: '100%', height: height ? `${height}px` : '100%', minHeight: height ? `${height}px` : undefined, display: 'flex', flexDirection: 'column', padding: '0px', boxSizing: 'border-box' }}>

@@ -3,7 +3,8 @@ import { getDoc, getDocsByRefs, setDoc, writeDocsBatch, getDocs, deleteDoc } fro
 import { withoutSecrets } from '../auth/sanitize.js';
 import { db } from '../firebase.js';
 import { doc, collection, writeBatch } from 'firebase/firestore';
-import { getIdbBundle, setIdbBundle, removeIdbBundle, clearAllIdbBundles } from './idbBundleCache.js';
+import { getIdbBundle, setIdbBundle, removeIdbBundle, clearAllIdbBundles, getIdbChunkedBundle, setIdbChunkedBundle, removeIdbChunkedBundle } from './idbBundleCache.js';
+import { clearCachedDailyFinancials } from './calendarFinancialsUtils.js';
 
 // Supported bundle collections
 export const BUNDLE_COLLECTIONS = [
@@ -471,29 +472,76 @@ export const fetchBundle = async (companyId, colName, prefetchedSnap = null) => 
       let fetchedChunkHashes = null;
 
       // Support transparent multi-document chunking for large datasets (> 1MB)
-      // Batch chunks into payload-safe slices of 10 (max ~2.4MB, safely under Vercel 4.5MB limit)
-      // and fetch up to 3 slices concurrently while preserving exact chunk order.
+      // Delta chunk read: reuse unchanged chunks from local IDB chunk cache when master doc exposes chunkHashes.
       if (data.isChunked && data.chunkCount > 0) {
-        const chunkSlices = [];
-        for (let i = 0; i < data.chunkCount; i += 6) {
-          const groupCount = Math.min(6, data.chunkCount - i);
-          const sliceRefs = [];
-          for (let j = 0; j < groupCount; j++) {
-            sliceRefs.push(doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${i + j}`));
+        const chunkCount = Number(data.chunkCount);
+        const serverChunkHashes = Array.isArray(data.chunkHashes) && data.chunkHashes.length === chunkCount
+          ? data.chunkHashes.map(String)
+          : null;
+        const cachedChunkBundle = serverChunkHashes ? await getIdbChunkedBundle(companyId, colName) : null;
+        const chunksByIndex = new Array(chunkCount);
+        const changedIndices = [];
+
+        if (
+          serverChunkHashes &&
+          cachedChunkBundle &&
+          Array.isArray(cachedChunkBundle.chunks) &&
+          Array.isArray(cachedChunkBundle.chunkHashes)
+        ) {
+          for (let i = 0; i < chunkCount; i++) {
+            if (
+              cachedChunkBundle.chunkHashes[i] === serverChunkHashes[i] &&
+              Array.isArray(cachedChunkBundle.chunks[i])
+            ) {
+              chunksByIndex[i] = cachedChunkBundle.chunks[i];
+            } else {
+              changedIndices.push(i);
+            }
           }
-          chunkSlices.push(sliceRefs);
+        } else {
+          for (let i = 0; i < chunkCount; i++) changedIndices.push(i);
         }
-        const batchResults = await runWithConcurrency(chunkSlices, 3, (slice) => getDocsByRefs(slice));
-        const chunkSnaps = batchResults.flat();
-        fetchedChunkHashes = [];
+
+        if (changedIndices.length > 0) {
+          const chunkSlices = [];
+          for (let i = 0; i < changedIndices.length; i += 6) {
+            const sliceIndices = changedIndices.slice(i, i + 6);
+            chunkSlices.push({
+              indices: sliceIndices,
+              refs: sliceIndices.map(idx => doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${idx}`))
+            });
+          }
+          const batchResults = await runWithConcurrency(chunkSlices, 3, async (slice) => ({
+            indices: slice.indices,
+            snaps: await getDocsByRefs(slice.refs)
+          }));
+          for (const res of batchResults) {
+            res.indices.forEach((chunkIdx, pos) => {
+              const s = res.snaps[pos];
+              chunksByIndex[chunkIdx] = (s && s.exists() && Array.isArray(s.data()?.list)) ? s.data().list : [];
+            });
+          }
+        }
+
+        fetchedChunkHashes = new Array(chunkCount);
         rawList = [];
-        for (const s of chunkSnaps) {
-          const chunkItems = (s.exists() && Array.isArray(s.data()?.list)) ? s.data().list : [];
-          fetchedChunkHashes.push(computeBundleChunkHash(JSON.stringify(chunkItems)));
+        for (let i = 0; i < chunkCount; i++) {
+          const chunkItems = Array.isArray(chunksByIndex[i]) ? chunksByIndex[i] : [];
+          chunksByIndex[i] = chunkItems;
+          fetchedChunkHashes[i] = serverChunkHashes && changedIndices.indexOf(i) === -1
+            ? serverChunkHashes[i]
+            : computeBundleChunkHash(JSON.stringify(chunkItems));
           for (let k = 0; k < chunkItems.length; k++) {
             rawList.push(chunkItems[k]);
           }
         }
+        console.log(`[BundleSync] ⚡ Delta chunk sync [${colName}]: fetched ${changedIndices.length}/${chunkCount} chunks`);
+        void setIdbChunkedBundle(companyId, colName, {
+          version: Number(data.version || 1),
+          chunkCount,
+          chunkHashes: fetchedChunkHashes,
+          chunks: chunksByIndex
+        }).catch(console.warn);
       } else {
         rawList = data.list || data.items || [];
       }
@@ -937,6 +985,7 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
           isReset: false,
           chunkCount: chunks.length,
           chunkSize: MAX_ITEMS_PER_CHUNK,
+          chunkHashes: nextHashes,
           totalItems: cleanList.length,
           version: nextVer,
           updatedAt: nowIso
@@ -995,6 +1044,12 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
         chunkCount: chunks.length,
         hashes: nextHashes
       });
+      void setIdbChunkedBundle(companyId, colName, {
+        version: nextVer,
+        chunkCount: chunks.length,
+        chunkHashes: nextHashes,
+        chunks
+      }).catch(console.warn);
       try { localStorage.setItem(chunkCountKey, String(chunks.length)); } catch (e) {}
     } else {
       jsonStr = '[' + itemSerialized.join(',') + ']';
@@ -1028,6 +1083,7 @@ export const saveBundle = async (companyId, colName, list, options = {}) => {
         }
       ]));
       clearSyncedChunkHashes(companyId, colName);
+      void removeIdbChunkedBundle(companyId, colName).catch(() => {});
       firestoreWrites = 2;
       try { localStorage.setItem(chunkCountKey, '0'); } catch (e) {}
       if (typeof options?.onProgress === 'function') {
@@ -1691,6 +1747,7 @@ export const clearAllBundles = async (companyId, preservedStaffList = [], option
       } catch (e) {}
     });
     await clearAllIdbBundles().catch(() => {});
+    clearCachedDailyFinancials(companyId);
 
     console.log(`[BundleSync] 🧹 All bundles, chunks, IndexedDB, and syncState completely reset for ${companyId}`);
     return { ok: true, resetVer };
