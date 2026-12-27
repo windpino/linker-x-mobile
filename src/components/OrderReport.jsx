@@ -159,22 +159,6 @@ const OrderReport = ({ onClose, salesOrders = [], staffList = [], onEditOrder })
             compact={false}
           />
 
-          {/* Quick Date Chips */}
-          <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', paddingBottom: '2px' }}>
-            {['오늘', '1주일', '한달', '상반기', '하반기', '1년'].map(btn => (
-              <button
-                key={btn}
-                type="button"
-                onClick={() => handleQuickDate(btn)}
-                style={{
-                  padding: '3px 8px', fontSize: '0.7rem', fontWeight: 700,
-                  border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff',
-                  color: '#475569', cursor: 'pointer', whiteSpace: 'nowrap'
-                }}
-              >{btn}</button>
-            ))}
-          </div>
-
           {/* Search Box */}
           <div style={{ position: 'relative', width: '100%' }}>
             <Search size={14} color="#94a3b8" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />

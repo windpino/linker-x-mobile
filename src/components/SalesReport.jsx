@@ -926,18 +926,6 @@ const SalesReport = ({
                   compact={false}
                 />
               </div>
-
-              <div className="csr-quick-presets">
-                {['오늘', '7일', '30일', '3개월', '6개월', '1년'].map(preset => (
-                  <button
-                    key={preset}
-                    className={`csr-quick-btn ${activeQuickPreset === preset ? 'active' : ''}`}
-                    onClick={() => handleQuickPreset(preset)}
-                  >
-                    {preset}
-                  </button>
-                ))}
-              </div>
             </div>
 
             {/* Bottom Row: Secondary Filters (거래처, 카테고리, 창고, 조회) */}

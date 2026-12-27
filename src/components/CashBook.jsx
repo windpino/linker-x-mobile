@@ -777,17 +777,6 @@ const CashBook = ({
                   compact={false}
                 />
               </div>
-
-              <div className="cb-quick-dates">
-                {['오늘', '1주일', '한달', '3개월', '상반기', '하반기', '1년', '전체'].map(btn => (
-                  <button
-                    key={btn}
-                    type="button"
-                    onClick={() => handleQuickDate(btn)}
-                    className="cb-quick-date-btn"
-                  >{btn}</button>
-                ))}
-              </div>
             </div>
 
             {/* 세부 드롭다운 & 검색 필터 */}

@@ -513,32 +513,7 @@ const PurchaseLedger = ({ onClose, purchaseInvoices = [], partners = [], onOpenI
             />
           </div>
 
-          {/* 2. 기간 퀵버튼 */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '4px', marginBottom: '10px' }}>
-            {filterOptions.map(opt => (
-              <button 
-                key={opt} 
-                className={`filter-btn ${filter === opt ? 'active' : ''}`} 
-                onClick={() => applyFilter(opt)}
-                style={{
-                  padding: '5px 2px',
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  borderRadius: '6px',
-                  border: filter === opt ? '1px solid #ea580c' : '1px solid #e2e8f0',
-                  background: filter === opt ? '#ea580c' : '#f8fafc',
-                  color: filter === opt ? '#fff' : '#475569',
-                  cursor: 'pointer',
-                  textAlign: 'center',
-                  whiteSpace: 'nowrap'
-                }}
-              >
-                {opt}
-              </button>
-            ))}
-          </div>
-
-          {/* 3. 업체명 검색 (초성 가능) */}
+          {/* 2. 업체명 검색 (초성 가능) */}
           <div className="form-group" style={{ marginBottom: 0, position: 'relative' }} ref={searchRef}>
             <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', marginBottom: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span>업체명 검색</span>

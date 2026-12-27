@@ -1,8 +1,14 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { shiftDateRangeByPreset, getRangeStepLabel } from './dateRangeShiftUtils';
+import {
+  STANDARD_PERIOD_PRESETS,
+  getStandardPresetDateRange,
+  resolveRangeStepMode,
+  shiftDateRangeByPreset,
+  getRangeStepLabel
+} from './dateRangeShiftUtils';
 
-export { shiftDateRangeByPreset, getRangeStepLabel };
+export { STANDARD_PERIOD_PRESETS, getStandardPresetDateRange, shiftDateRangeByPreset, getRangeStepLabel };
 
 /**
  * Add or subtract days from a YYYY-MM-DD date string
@@ -197,6 +203,7 @@ export const DateRangeWithArrows = ({
   onRangeChange,
   periodPreset = '',
   onPresetChange = null,
+  showPresets = true,
   disabled = false,
   style = {},
   inputStyle = {},
@@ -205,18 +212,52 @@ export const DateRangeWithArrows = ({
   theme = 'light',
   compact = true
 }) => {
-  const stepLabel = getRangeStepLabel(startDate, endDate, periodPreset);
+  const [internalPreset, setInternalPreset] = useState('');
+  const effectivePreset = periodPreset || internalPreset;
+  const stepLabel = getRangeStepLabel(startDate, endDate, effectivePreset);
   const isDark = theme === 'dark';
 
+  const normalizeActiveLabel = (p) => {
+    const raw = String(p || '').trim();
+    if (raw === '오늘' || raw === '하루') return '하루';
+    if (raw === '1주일' || raw === '최근 7일' || raw === '최근7일' || raw === '7일') return '1주일';
+    if (raw === '1달' || raw === '한달' || raw === '당월' || raw === '이번 달' || raw === '이번달' || raw === '1개월') return '1달';
+    if (raw === '상반기' || raw === '전반기') return '상반기';
+    if (raw === '후반기' || raw === '하반기') return '후반기';
+    if (raw === '1년' || raw === '올해') return '1년';
+    return '';
+  };
+
+  const activePresetLabel = normalizeActiveLabel(effectivePreset);
+
+  const handleSelectPreset = (preset) => {
+    if (disabled) return;
+    const { startDate: nextStart, endDate: nextEnd } = getStandardPresetDateRange(preset);
+    const stepMode = resolveRangeStepMode(nextStart, nextEnd, preset);
+    setInternalPreset(preset);
+    if (onRangeChange) {
+      onRangeChange({ startDate: nextStart, endDate: nextEnd, nextPreset: preset, stepMode });
+    } else {
+      if (onStartDateChange) onStartDateChange(nextStart);
+      if (onEndDateChange) onEndDateChange(nextEnd);
+    }
+    if (onPresetChange) {
+      onPresetChange(preset);
+    }
+  };
+
   const handleShiftBoth = (dir) => {
-    const res = shiftDateRangeByPreset(startDate, endDate, dir, periodPreset);
+    const res = shiftDateRangeByPreset(startDate, endDate, dir, effectivePreset);
+    if (res.nextPreset && res.stepMode === 'half') {
+      setInternalPreset(res.nextPreset);
+    }
     if (onRangeChange) {
       onRangeChange({ startDate: res.startDate, endDate: res.endDate, nextPreset: res.nextPreset, stepMode: res.stepMode });
     } else {
       if (onStartDateChange) onStartDateChange(res.startDate);
       if (onEndDateChange) onEndDateChange(res.endDate);
     }
-    if (onPresetChange && res.nextPreset && (periodPreset === '상반기' || periodPreset === '하반기')) {
+    if (onPresetChange && res.nextPreset && res.stepMode === 'half') {
       onPresetChange(res.nextPreset);
     }
   };
@@ -262,7 +303,10 @@ export const DateRangeWithArrows = ({
             try { e.currentTarget.showPicker?.(); } catch { /* ignore */ }
           }
         }}
-        onChange={(e) => onChange && onChange(e.target.value)}
+        onChange={(e) => {
+          setInternalPreset('');
+          if (onChange) onChange(e.target.value);
+        }}
         className={className}
         style={{
           position: 'absolute',
@@ -278,54 +322,89 @@ export const DateRangeWithArrows = ({
   );
 
   return (
-    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', minWidth: 0, ...style }}>
-      {renderDateBox(startDate, onStartDateChange, '시작일')}
-      <div
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: '2px',
-          padding: '2px 3px',
-          backgroundColor: isDark ? '#0f172a' : '#f1f5f9',
-          border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
-          borderRadius: '6px',
-          flexShrink: 0
-        }}
-        title={`선택 기준(${stepLabel}) 단위로 기간 이동`}
-      >
-        <DateNavButton
-          direction="prev"
-          title={`이전 ${stepLabel} 이동`}
-          onClick={() => handleShiftBoth(-1)}
-          disabled={disabled}
-          size={buttonSize}
+    <div style={{ display: 'inline-flex', flexDirection: 'column', gap: '5px', minWidth: 0, ...style }}>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', minWidth: 0, width: '100%' }}>
+        {renderDateBox(startDate, onStartDateChange, '시작일')}
+        <div
           style={{
-            width: '20px',
-            height: '20px',
-            minWidth: '20px',
-            backgroundColor: isDark ? '#1e293b' : '#ffffff',
-            color: isDark ? '#60a5fa' : '#2563eb',
-            borderColor: isDark ? '#334155' : '#93c5fd'
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '2px',
+            padding: '2px 3px',
+            backgroundColor: isDark ? '#0f172a' : '#f1f5f9',
+            border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+            borderRadius: '6px',
+            flexShrink: 0
           }}
-        />
-        <span style={{ color: isDark ? '#cbd5e1' : '#475569', fontWeight: 800, fontSize: '0.78rem', padding: '0 2px', userSelect: 'none' }}>~</span>
-        <DateNavButton
-          direction="next"
-          title={`다음 ${stepLabel} 이동`}
-          onClick={() => handleShiftBoth(1)}
-          disabled={disabled}
-          size={buttonSize}
-          style={{
-            width: '20px',
-            height: '20px',
-            minWidth: '20px',
-            backgroundColor: isDark ? '#1e293b' : '#ffffff',
-            color: isDark ? '#60a5fa' : '#2563eb',
-            borderColor: isDark ? '#334155' : '#93c5fd'
-          }}
-        />
+          title={`선택 기준(${stepLabel}) 단위로 기간 이동`}
+        >
+          <DateNavButton
+            direction="prev"
+            title={`이전 ${stepLabel} 이동`}
+            onClick={() => handleShiftBoth(-1)}
+            disabled={disabled}
+            size={buttonSize}
+            style={{
+              width: '20px',
+              height: '20px',
+              minWidth: '20px',
+              backgroundColor: isDark ? '#1e293b' : '#ffffff',
+              color: isDark ? '#60a5fa' : '#2563eb',
+              borderColor: isDark ? '#334155' : '#93c5fd'
+            }}
+          />
+          <span style={{ color: isDark ? '#cbd5e1' : '#475569', fontWeight: 800, fontSize: '0.78rem', padding: '0 2px', userSelect: 'none' }}>~</span>
+          <DateNavButton
+            direction="next"
+            title={`다음 ${stepLabel} 이동`}
+            onClick={() => handleShiftBoth(1)}
+            disabled={disabled}
+            size={buttonSize}
+            style={{
+              width: '20px',
+              height: '20px',
+              minWidth: '20px',
+              backgroundColor: isDark ? '#1e293b' : '#ffffff',
+              color: isDark ? '#60a5fa' : '#2563eb',
+              borderColor: isDark ? '#334155' : '#93c5fd'
+            }}
+          />
+        </div>
+        {renderDateBox(endDate, onEndDateChange, '종료일')}
       </div>
-      {renderDateBox(endDate, onEndDateChange, '종료일')}
+
+      {showPresets && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '3px', flexWrap: 'wrap' }}>
+          {STANDARD_PERIOD_PRESETS.map((preset) => {
+            const isActive = activePresetLabel === preset;
+            return (
+              <button
+                key={preset}
+                type="button"
+                disabled={disabled}
+                onClick={() => handleSelectPreset(preset)}
+                style={{
+                  flex: '1 1 auto',
+                  minWidth: '40px',
+                  height: '24px',
+                  padding: '0 6px',
+                  borderRadius: '5px',
+                  border: `1px solid ${isActive ? '#2563eb' : (isDark ? '#334155' : '#cbd5e1')}`,
+                  backgroundColor: isActive ? '#3b82f6' : (isDark ? '#1e293b' : '#ffffff'),
+                  color: isActive ? '#ffffff' : (isDark ? '#cbd5e1' : '#475569'),
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  cursor: disabled ? 'not-allowed' : 'pointer',
+                  whiteSpace: 'nowrap',
+                  lineHeight: 1
+                }}
+              >
+                {preset}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

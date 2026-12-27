@@ -792,20 +792,6 @@ const ReturnManagementModal = ({
               </select>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', background: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '8px' }}>
-              <div style={{ display: 'flex', gap: '4px', overflowX: 'auto' }}>
-                {[
-                  { label: '전체', s: '', e: '' },
-                  { label: '오늘', s: getTodayStr(), e: getTodayStr() },
-                  { label: '7일', s: addDaysStr(getTodayStr(), -6), e: getTodayStr() },
-                  { label: '이번달', s: getMonthStartStr(), e: getTodayStr() },
-                  { label: '3개월', s: addDaysStr(getTodayStr(), -89), e: getTodayStr() }
-                ].map((p) => {
-                  const active = invoiceStartDate === p.s && invoiceEndDate === p.e;
-                  return (
-                    <button key={p.label} type="button" onClick={() => { setInvoiceStartDate(p.s); setInvoiceEndDate(p.e); }} style={{ padding: '4px 8px', borderRadius: '6px', border: `1px solid ${active ? '#dc2626' : '#cbd5e1'}`, background: active ? '#fef2f2' : '#f8fafc', color: active ? '#dc2626' : '#475569', fontSize: '0.72rem', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>{p.label}</button>
-                  );
-                })}
-              </div>
               <DateRangeWithArrows
                 startDate={invoiceStartDate}
                 endDate={invoiceEndDate}
@@ -854,22 +840,7 @@ const ReturnManagementModal = ({
 
         {mode === 'analytics' && canAnalytics && (
           <>
-            <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
-              {[
-                { label: '7일', s: addDaysStr(getTodayStr(), -6), e: getTodayStr() },
-                { label: '이번달', s: getMonthStartStr(), e: getTodayStr() },
-                { label: '3개월', s: addDaysStr(getTodayStr(), -89), e: getTodayStr() }
-              ].map((p) => (
-                <button key={p.label} type="button" onClick={() => { setAnalyticsStart(p.s); setAnalyticsEnd(p.e); }} style={{ padding: '4px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.74rem', fontWeight: 700, whiteSpace: 'nowrap' }}>{p.label}</button>
-              ))}
-              <button type="button" onClick={() => {
-                const rows = buildReturnLossExcelRows({ records: analyticsResult.records });
-                if (rows.length > 0) exportToExcel(rows, `반품손실현황_${analyticsStart}_${analyticsEnd}`, '반품손실현황');
-              }} style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '5px 10px', borderRadius: '6px', border: 'none', background: '#16a34a', color: '#fff', fontSize: '0.74rem', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                <Download size={12} /> 엑셀
-              </button>
-            </div>
-            <div style={{ display: 'flex', gap: '6px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <DateRangeWithArrows
                 startDate={analyticsStart}
                 endDate={analyticsEnd}
@@ -878,6 +849,14 @@ const ReturnManagementModal = ({
                 style={{ width: '100%' }}
                 compact={false}
               />
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button type="button" onClick={() => {
+                  const rows = buildReturnLossExcelRows({ records: analyticsResult.records });
+                  if (rows.length > 0) exportToExcel(rows, `반품손실현황_${analyticsStart}_${analyticsEnd}`, '반품손실현황');
+                }} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '5px 10px', borderRadius: '6px', border: 'none', background: '#16a34a', color: '#fff', fontSize: '0.74rem', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                  <Download size={12} /> 엑셀
+                </button>
+              </div>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
               <select value={analyticsTypeFilter} onChange={(e) => setAnalyticsTypeFilter(e.target.value)} style={SELECT_STYLE}>

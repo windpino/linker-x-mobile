@@ -10,7 +10,7 @@ import { withoutSecrets } from '../auth/sanitize';
 import { persistProductsCollection } from '../utils/productSaveUtils';
 import { getProductWarehouseInitialStock, getProductTotalInitialStock } from '../utils/productStockUtils';
 import { BatchWarehouseInitialStockModal } from './WarehouseInitialStockModal';
-import { formatMonthDay } from '../utils/dateNavigationUtils';
+import { formatMonthDay, DateRangeWithArrows } from '../utils/dateNavigationUtils';
 import HelpTooltip from './common/HelpTooltip';
 import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 import './InventoryReport.css';
@@ -729,124 +729,16 @@ const InventoryReport = ({
           <div style={{ backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '10px', padding: '8px 6px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {activeTab === 'daily' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <button
-                    type="button"
-                    onClick={() => handleShiftDay(-1)}
-                    title="하루 전 (-1일)"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      width: '32px',
-                      height: '32px',
-                      borderRadius: '6px',
-                      border: '1px solid #334155',
-                      backgroundColor: '#0f172a',
-                      color: '#cbd5e1',
-                      cursor: 'pointer',
-                      flexShrink: 0
-                    }}
-                  >
-                    <ChevronLeft size={16} />
-                  </button>
-                  <div style={{
-                    position: 'relative',
-                    flex: 1,
-                    minWidth: 0,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: '6px 8px',
-                    border: '1px solid #334155',
-                    borderRadius: '6px',
-                    backgroundColor: '#0f172a'
-                  }}>
-                    <span style={{ fontSize: '0.84rem', fontWeight: 700, color: '#ffffff', pointerEvents: 'none', userSelect: 'none' }}>
-                      {formatMonthDay(filters.startDate)}
-                    </span>
-                    <input 
-                      type="date" 
-                      value={filters.startDate} 
-                      onChange={e => e.target.value && setFilters(prev => ({ ...prev, startDate: e.target.value }))} 
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        width: '100%',
-                        height: '100%',
-                        opacity: 0,
-                        cursor: 'pointer'
-                      }} 
-                    />
-                  </div>
-                  <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 800 }}>~</span>
-                  <div style={{
-                    position: 'relative',
-                    flex: 1,
-                    minWidth: 0,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: '6px 8px',
-                    border: '1px solid #334155',
-                    borderRadius: '6px',
-                    backgroundColor: '#0f172a'
-                  }}>
-                    <span style={{ fontSize: '0.84rem', fontWeight: 700, color: '#ffffff', pointerEvents: 'none', userSelect: 'none' }}>
-                      {formatMonthDay(filters.endDate)}
-                    </span>
-                    <input 
-                      type="date" 
-                      value={filters.endDate} 
-                      onChange={e => e.target.value && setFilters(prev => ({ ...prev, endDate: e.target.value }))} 
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        width: '100%',
-                        height: '100%',
-                        opacity: 0,
-                        cursor: 'pointer'
-                      }} 
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleShiftDay(1)}
-                    title="하루 후 (+1일)"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      width: '32px',
-                      height: '32px',
-                      borderRadius: '6px',
-                      border: '1px solid #334155',
-                      backgroundColor: '#0f172a',
-                      color: '#cbd5e1',
-                      cursor: 'pointer',
-                      flexShrink: 0
-                    }}
-                  >
-                    <ChevronRight size={16} />
-                  </button>
-                </div>
-
-                <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', paddingBottom: '2px' }}>
-                  {['당일', '1주일', '한달', '상반기', '하반기', '1년'].map(btn => (
-                    <button
-                      key={btn}
-                      type="button"
-                      onClick={() => handleQuickDate(btn)}
-                      style={{
-                        padding: '4px 9px', fontSize: '0.74rem', fontWeight: 700,
-                        border: '1px solid #334155', borderRadius: '4px', background: '#0f172a',
-                        color: '#cbd5e1', cursor: 'pointer', whiteSpace: 'nowrap'
-                      }}
-                    >{btn}</button>
-                  ))}
-                </div>
+                <DateRangeWithArrows
+                  startDate={filters.startDate}
+                  endDate={filters.endDate}
+                  onStartDateChange={(val) => val && setFilters(prev => ({ ...prev, startDate: val }))}
+                  onEndDateChange={(val) => val && setFilters(prev => ({ ...prev, endDate: val }))}
+                  onRangeChange={({ startDate, endDate }) => setFilters(prev => ({ ...prev, startDate, endDate }))}
+                  theme="dark"
+                  compact={false}
+                  style={{ width: '100%' }}
+                />
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
                   <select 

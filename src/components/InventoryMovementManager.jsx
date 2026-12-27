@@ -270,22 +270,6 @@ const InventoryMovementManager = ({
             compact={false}
           />
 
-          {/* Quick Date Chips */}
-          <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', paddingBottom: '2px' }}>
-            {['1주일', '한달', '상반기', '하반기', '1년'].map(btn => (
-              <button
-                key={btn}
-                type="button"
-                onClick={() => handleQuickDate(btn)}
-                style={{
-                  padding: '4px 8px', fontSize: '0.72rem', fontWeight: 700,
-                  border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff',
-                  color: '#475569', cursor: 'pointer', whiteSpace: 'nowrap'
-                }}
-              >{btn}</button>
-            ))}
-          </div>
-
           {/* Warehouse Selectors (2-Col Grid) */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
             <select 

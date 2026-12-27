@@ -3,7 +3,7 @@ import { FileSpreadsheet, Download, Calculator, TrendingUp, TrendingDown, Users,
 import WindowModal from './WindowModal';
 import SmartAnalyticsBoard from './common/SmartAnalyticsBoard';
 import { buildTaxReportAnalytics } from '../utils/smartAnalyticsEngine';
-import { addDays, DateInputWithArrows } from '../utils/dateNavigationUtils';
+import { addDays, DateRangeWithArrows } from '../utils/dateNavigationUtils';
 
 const TaxReport = ({ onClose, salesInvoices = [], purchaseInvoices = [], expenses = [] }) => {
   const [dateRange, setDateRange] = useState({
@@ -175,41 +175,15 @@ const TaxReport = ({ onClose, salesInvoices = [], purchaseInvoices = [], expense
           </div>
 
           {/* Date Picker */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-            <DateInputWithArrows
-              value={dateRange.start}
-              onChange={e => setDateRange({...dateRange, start: e.target.value})}
-              onPrev={() => setDateRange(prev => ({ ...prev, start: addDays(prev.start, -1) }))}
-              onNext={() => setDateRange(prev => ({ ...prev, start: addDays(prev.start, 1) }))}
-              style={{ flex: 1, padding: '5px 6px', fontSize: '0.78rem', border: '1px solid #cbd5e1', borderRadius: '6px', outline: 'none', backgroundColor: '#fff', minWidth: '105px' }}
-              btnSize={11}
-            />
-            <span style={{ fontSize: '0.8rem', color: '#94a3b8', fontWeight: 700 }}>~</span>
-            <DateInputWithArrows
-              value={dateRange.end}
-              onChange={e => setDateRange({...dateRange, end: e.target.value})}
-              onPrev={() => setDateRange(prev => ({ ...prev, end: addDays(prev.end, -1) }))}
-              onNext={() => setDateRange(prev => ({ ...prev, end: addDays(prev.end, 1) }))}
-              style={{ flex: 1, padding: '5px 6px', fontSize: '0.78rem', border: '1px solid #cbd5e1', borderRadius: '6px', outline: 'none', backgroundColor: '#fff', minWidth: '105px' }}
-              btnSize={11}
-            />
-          </div>
-
-          {/* Quick Date Chips */}
-          <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', paddingBottom: '2px' }}>
-            {['1주일', '한달', '상반기', '하반기', '1년'].map(btn => (
-              <button
-                key={btn}
-                type="button"
-                onClick={() => handleQuickDate(btn)}
-                style={{
-                  padding: '3px 8px', fontSize: '0.7rem', fontWeight: 700,
-                  border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff',
-                  color: '#475569', cursor: 'pointer', whiteSpace: 'nowrap'
-                }}
-              >{btn}</button>
-            ))}
-          </div>
+          <DateRangeWithArrows
+            startDate={dateRange.start}
+            endDate={dateRange.end}
+            onStartDateChange={(val) => setDateRange(prev => ({ ...prev, start: val }))}
+            onEndDateChange={(val) => setDateRange(prev => ({ ...prev, end: val }))}
+            onRangeChange={({ startDate, endDate }) => setDateRange({ start: startDate, end: endDate })}
+            style={{ width: '100%' }}
+            compact={false}
+          />
         </div>
 
         {/* Interactive Smart Analytics Board (8 Interactions) */}

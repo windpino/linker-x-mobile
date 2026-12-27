@@ -703,33 +703,11 @@ const WithdrawalSlipManagement = ({
 
         {/* 3. Filters */}
         <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          {/* Quick Date */}
-          <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', paddingBottom: '4px' }}>
-            {['오늘', '1주일', '한달', '전반기', '후반기', '1년'].map(p => (
-              <button
-                key={p}
-                onClick={() => handlePresetDate(p)}
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: '5px',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  border: dateFilter.preset === p ? '1px solid #2563eb' : '1px solid #cbd5e1',
-                  background: dateFilter.preset === p ? '#2563eb' : '#fff',
-                  color: dateFilter.preset === p ? '#fff' : '#475569',
-                  whiteSpace: 'nowrap'
-                }}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-
           <DateRangeWithArrows
             startDate={dateFilter.startDate}
             endDate={dateFilter.endDate}
             periodPreset={dateFilter.preset}
+            onPresetChange={(p) => setDateFilter(prev => ({ ...prev, preset: p }))}
             onStartDateChange={(val) => setDateFilter(prev => ({ ...prev, preset: '직접', startDate: val }))}
             onEndDateChange={(val) => setDateFilter(prev => ({ ...prev, preset: '직접', endDate: val }))}
             onRangeChange={({ startDate, endDate }) => setDateFilter(prev => ({ ...prev, startDate, endDate }))}

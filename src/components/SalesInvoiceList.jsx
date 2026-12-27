@@ -253,36 +253,6 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], partners = [], warehous
                 }}
                 compact={false}
               />
-              <div className="filter-btns" style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                {filterOptions.map(opt => (
-                  <button
-                    key={opt}
-                    type="button"
-                    className={`filter-btn ${filter === opt ? 'active' : ''}`}
-                    onClick={() => {
-                      setFilter(opt);
-                      const dates = getPresetDates(opt);
-                      setStartDate(dates.start);
-                      setEndDate(dates.end);
-                    }}
-                    style={{
-                      padding: '5px 10px',
-                      borderRadius: '6px',
-                      border: '1px solid',
-                      borderColor: filter === opt ? '#2563eb' : '#e2e8f0',
-                      backgroundColor: filter === opt ? '#3b82f6' : 'white',
-                      color: filter === opt ? 'white' : '#475569',
-                      fontSize: '0.78rem',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      whiteSpace: 'nowrap',
-                      transition: 'all 0.2s'
-                    }}
-                  >
-                    {opt}
-                  </button>
-                ))}
-              </div>
             </div>
 
             <div className="form-group" style={{ marginBottom: 0, minWidth: '150px' }}>

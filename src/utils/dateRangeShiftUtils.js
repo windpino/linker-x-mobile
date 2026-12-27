@@ -1,3 +1,5 @@
+export const STANDARD_PERIOD_PRESETS = ['하루', '1주일', '1달', '상반기', '후반기', '1년'];
+
 export function parseYmd(dateStr) {
   if (!dateStr) return null;
   const clean = String(dateStr).trim().slice(0, 10).replace(/[./]/g, '-');
@@ -30,6 +32,34 @@ export function addDaysYmd(dateStr, days = 1) {
   return formatYmd(dt);
 }
 
+export function getStandardPresetDateRange(preset, baseDate = new Date()) {
+  const dt = baseDate instanceof Date && !isNaN(baseDate.getTime()) ? baseDate : new Date();
+  const y = dt.getFullYear();
+  const m = dt.getMonth() + 1;
+  const today = formatYmd(dt);
+  const raw = String(preset || '').trim();
+
+  if (raw === '하루' || raw === '오늘' || raw === 'today') {
+    return { startDate: today, endDate: today };
+  }
+  if (raw === '1주일' || raw === '7일' || raw === '최근 7일' || raw === '최근7일') {
+    return { startDate: addDaysYmd(today, -6), endDate: today };
+  }
+  if (raw === '1달' || raw === '한달' || raw === '당월' || raw === '이번 달' || raw === '이번달' || raw === '1개월') {
+    return { startDate: `${y}-${String(m).padStart(2, '0')}-01`, endDate: today };
+  }
+  if (raw === '상반기' || raw === '전반기') {
+    return { startDate: `${y}-01-01`, endDate: `${y}-06-30` };
+  }
+  if (raw === '후반기' || raw === '하반기') {
+    return { startDate: `${y}-07-01`, endDate: `${y}-12-31` };
+  }
+  if (raw === '1년' || raw === '올해' || raw === '연간') {
+    return { startDate: `${y}-01-01`, endDate: `${y}-12-31` };
+  }
+  return { startDate: `${y}-${String(m).padStart(2, '0')}-01`, endDate: today };
+}
+
 function diffDaysInclusive(startParsed, endParsed) {
   const s = new Date(startParsed.year, startParsed.month - 1, startParsed.day).getTime();
   const e = new Date(endParsed.year, endParsed.month - 1, endParsed.day).getTime();
@@ -39,13 +69,13 @@ function diffDaysInclusive(startParsed, endParsed) {
 export function resolveRangeStepMode(startDate, endDate, periodPreset = '') {
   const raw = String(periodPreset || '').trim().toLowerCase().replace(/\s+/g, '');
 
-  if (raw === '오늘' || raw === 'today' || raw === 'day' || raw === '1일' || raw === 'daily') {
+  if (raw === '하루' || raw === '오늘' || raw === 'today' || raw === 'day' || raw === '1일' || raw === 'daily') {
     return 'day';
   }
   if (raw === '1주일' || raw === '1주' || raw === '7일' || raw === '이번주' || raw === '주간' || raw === 'week' || raw === '7d' || raw === '1week' || raw === 'weekly') {
     return 'week';
   }
-  if (raw === '한달' || raw === '1개월' || raw === '당월' || raw === '이번달' || raw === '월간' || raw === 'month' || raw === '1m' || raw === '1month' || raw === 'monthly' || /^\d+월$/.test(raw)) {
+  if (raw === '1달' || raw === '한달' || raw === '1개월' || raw === '당월' || raw === '이번달' || raw === '월간' || raw === 'month' || raw === '1m' || raw === '1month' || raw === 'monthly' || /^\d+월$/.test(raw)) {
     return 'month';
   }
   if (raw === '3개월' || raw === '분기' || raw === 'quarter' || raw === '3m' || raw === '3months') {
@@ -126,7 +156,7 @@ export function shiftDateRangeByPreset(startDate, endDate, direction = 1, period
       startDate: addDaysYmd(startStr, dir),
       endDate: addDaysYmd(endStr, dir),
       stepMode,
-      nextPreset: rawPreset === '오늘' ? '오늘' : rawPreset
+      nextPreset: (rawPreset === '오늘' || rawPreset === '하루') ? rawPreset : rawPreset
     };
   }
 
@@ -169,7 +199,6 @@ export function shiftDateRangeByPreset(startDate, endDate, direction = 1, period
   }
 
   if (stepMode === 'half') {
-    const isFrontBackLabel = rawPreset === '전반기' || rawPreset === '후반기';
     const isExplicitFirst = rawPreset === '상반기' || rawPreset === '전반기';
     const isExplicitSecond = rawPreset === '하반기' || rawPreset === '후반기';
     const isFirstHalf = isExplicitFirst ? true : (isExplicitSecond ? false : s.month <= 6);
@@ -192,13 +221,18 @@ export function shiftDateRangeByPreset(startDate, endDate, direction = 1, period
       }
     }
 
+    let nextPresetLabel = nextIsFirst ? '상반기' : '후반기';
+    if (rawPreset === '하반기') {
+      nextPresetLabel = nextIsFirst ? '상반기' : '하반기';
+    } else if (rawPreset === '전반기') {
+      nextPresetLabel = nextIsFirst ? '전반기' : '후반기';
+    }
+
     return {
       startDate: nextIsFirst ? `${nextYear}-01-01` : `${nextYear}-07-01`,
       endDate: nextIsFirst ? `${nextYear}-06-30` : `${nextYear}-12-31`,
       stepMode,
-      nextPreset: isFrontBackLabel
-        ? (nextIsFirst ? '전반기' : '후반기')
-        : (nextIsFirst ? '상반기' : '하반기')
+      nextPreset: nextPresetLabel
     };
   }
 

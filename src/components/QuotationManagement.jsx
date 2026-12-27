@@ -228,32 +228,9 @@ const QuotationManagement = ({
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', backgroundColor: '#f8fafc' }}>
         {/* 1. Header Toolbar & Filters */}
         <div style={{ padding: '12px 16px', backgroundColor: '#ffffff', borderBottom: '1px solid #e2e8f0' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
-            {/* Quick Date Presets */}
-            <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', alignItems: 'center' }}>
-              {['오늘', '1주일', '한달', '3개월', '상반기', '하반기', '1년', '전체'].map(preset => (
-                <button
-                  key={preset}
-                  onClick={() => handlePresetClick(preset)}
-                  style={{
-                    padding: '4px 8px',
-                    borderRadius: '5px',
-                    fontSize: '0.78rem',
-                    fontWeight: datePreset === preset ? 700 : 500,
-                    border: '1px solid',
-                    borderColor: datePreset === preset ? '#2563eb' : '#cbd5e1',
-                    backgroundColor: datePreset === preset ? '#2563eb' : '#ffffff',
-                    color: datePreset === preset ? '#ffffff' : '#475569',
-                    cursor: 'pointer'
-                  }}
-                >
-                  {preset}
-                </button>
-              ))}
-            </div>
-
+          <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
             {/* Top Action Buttons */}
-            <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginLeft: 'auto' }}>
               <button
                 onClick={handleExportExcel}
                 style={{
