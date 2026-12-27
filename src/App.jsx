@@ -9092,6 +9092,7 @@ function App({ authSession }) {
           onClose={() => setIsSalesLedgerExcelOpen(false)}
           salesInvoices={salesInvoices}
           setSalesInvoices={setSalesInvoices}
+          products={products}
           onInvoicesSynced={(nextList) => { salesInvoicesRef.current = nextList; }}
           currentUser={currentUser}
         />

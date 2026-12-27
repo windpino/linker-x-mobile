@@ -5,18 +5,24 @@ import BulkEditor from './BulkEditor';
 import * as XLSX from 'xlsx';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
 import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
-import { prepareMigratedSalesInvoices, estimateBundleWriteStats } from '../utils/salesMigrationUtils';
+import {
+  prepareMigratedSalesInvoices,
+  estimateBundleWriteStats,
+  isLegacySubtotalSalesSheet,
+  parseLegacySalesWorksheetRows
+} from '../utils/salesMigrationUtils';
 import { callAuth } from '../auth/client';
 import { removeIdbBundle } from '../utils/idbBundleCache';
 import { withoutSecrets } from '../auth/sanitize';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 import './ExcelManager.css';
 
-const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices, onInvoicesSynced, currentUser }) => {
+const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices, products = [], onInvoicesSynced, currentUser }) => {
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const [step, setStep] = useState('main'); // main | mapping | preview
   const [isLoading, setIsLoading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(null);
+  const [statusBanner, setStatusBanner] = useState(null); // { type: 'success' | 'error' | 'info', text: string }
   const [stagedInvoices, setStagedInvoices] = useState([]);
   const [stagedPaymentsCount, setStagedPaymentsCount] = useState(0);
   const [rawHeaders, setRawHeaders] = useState([]);
@@ -26,7 +32,7 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
     date: '', partner: '', product: '', spec: '',
     qty: '', price: '', supply: '', tax: '', total: '', payment: '', manager: ''
   });
-  const [previewData, setPreviewData] = useState({ invoices: [], payments: [] });
+  const [previewData, setPreviewData] = useState({ invoices: [], payments: [], meta: null });
   const fileInputRef = useRef(null);
 
   // 기간별 부분삭제 관련 상태
@@ -201,60 +207,149 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
     return parseFloat(String(val).replace(/[^0-9.\-]/g, '')) || 0;
   };
 
-  // Step 1: Load file and show headers
-  const handleFileUpload = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  // Step 1: Load file(s) — auto-detect JSON migration bundle or legacy [소 계]-delimited XLS files
+  const handleFileUpload = async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
     setIsLoading(true);
-    setFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      try {
-        const data = new Uint8Array(evt.target.result);
-        const wb = XLSX.read(data, { type: 'array', cellDates: false });
+    setStatusBanner(null);
+    setFileName(files.map(f => f.name).join(', '));
+
+    try {
+      const allJson = files.every(f => /\.json$/i.test(f.name));
+      if (allJson) {
+        const combinedInvoices = [];
+        const byYear = {};
+        const sourceFiles = [];
+        let totalAmount = 0;
+        let itemCount = 0;
+
+        for (const file of files) {
+          const text = await file.text();
+          const parsed = JSON.parse(text);
+          const list = Array.isArray(parsed)
+            ? parsed
+            : (Array.isArray(parsed?.invoices) ? parsed.invoices : []);
+          if (list.length === 0) {
+            throw new Error(`'${file.name}'에서 매출전표 데이터를 찾을 수 없습니다.`);
+          }
+          if (Array.isArray(parsed?.sourceFiles)) {
+            sourceFiles.push(...parsed.sourceFiles);
+          } else {
+            sourceFiles.push(file.name);
+          }
+          for (let i = 0; i < list.length; i++) {
+            const inv = list[i];
+            if (!inv || typeof inv !== 'object') continue;
+            combinedInvoices.push(inv);
+            const yr = String(inv.date || '').slice(0, 4) || 'unknown';
+            const invItemsLen = Array.isArray(inv.items) ? inv.items.length : 0;
+            const invAmt = Number(inv.totalAmount) || 0;
+            itemCount += invItemsLen;
+            totalAmount += invAmt;
+            if (!byYear[yr]) byYear[yr] = { invoices: 0, items: 0, totalAmount: 0 };
+            byYear[yr].invoices += 1;
+            byYear[yr].items += invItemsLen;
+            byYear[yr].totalAmount += invAmt;
+          }
+        }
+
+        setPreviewData({
+          invoices: combinedInvoices,
+          payments: [],
+          meta: { autoParsed: true, format: 'json', sourceFiles, byYear, itemCount, totalAmount }
+        });
+        setStep('preview');
+        return;
+      }
+
+      const combinedInvoices = [];
+      const byYear = {};
+      const sourceFiles = [];
+      let totalAmount = 0;
+      let itemCount = 0;
+      let legacyMode = false;
+      let fallbackHeaders = null;
+      let fallbackRows = null;
+
+      for (let fi = 0; fi < files.length; fi++) {
+        const file = files[fi];
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: false });
         const ws = wb.Sheets[wb.SheetNames[0]];
         const allRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
 
-        // Find header row: first row with 3+ non-empty cells
         let headerIdx = 0;
         for (let i = 0; i < Math.min(10, allRows.length); i++) {
-          const nonEmpty = allRows[i].filter(c => String(c).trim() !== '').length;
+          const nonEmpty = (allRows[i] || []).filter(c => String(c).trim() !== '').length;
           if (nonEmpty >= 3) { headerIdx = i; break; }
         }
+        const headers = (allRows[headerIdx] || []).map((c, i) => String(c).trim() || `열${i + 1}`);
 
-        const headers = allRows[headerIdx].map((c, i) => String(c).trim() || `열${i + 1}`);
-        const dataRows = allRows.slice(headerIdx + 1).filter(r => r.some(c => c !== '' && c !== null));
+        if (fi === 0 && isLegacySubtotalSalesSheet(headers)) {
+          legacyMode = true;
+        }
 
-        setRawHeaders(headers);
-        setRawRows(dataRows);
-
-        // Auto-guess mapping
-        const guess = (keywords) => {
-          const idx = headers.findIndex(h => keywords.some(kw => h.includes(kw)));
-          return idx >= 0 ? String(idx) : '';
-        };
-        setMapping({
-          date: guess(['일자', '날짜', '일 자', 'date']),
-          partner: guess(['거래처', '상호', '라쿠도', 'partner']),
-          product: guess(['상품명', '품목명', '품 목', '상 품', 'product']),
-          spec: guess(['규격', 'spec']),
-          qty: guess(['수량', 'qty']),
-          price: guess(['단가', 'price']),
-          supply: guess(['공급가액', '공급가']),
-          tax: guess(['부가세', '세액', 'tax']),
-          total: guess(['합계', '금액', 'total', '합 계']),
-          payment: guess(['입금', '합금', '결제', '알인+입금', '입금+알인']),
-          manager: guess(['담당자', '담 당', 'manager', '성확당']),
-        });
-        setStep('mapping');
-      } catch (err) {
-        alert('파일 읽기 오류: ' + err.message);
-      } finally {
-        setIsLoading(false);
-        if (fileInputRef.current) fileInputRef.current.value = '';
+        if (legacyMode) {
+          const parsed = parseLegacySalesWorksheetRows(allRows);
+          sourceFiles.push(file.name);
+          for (let k = 0; k < parsed.invoices.length; k++) {
+            combinedInvoices.push(parsed.invoices[k]);
+          }
+          totalAmount += parsed.totalAmount;
+          itemCount += parsed.itemCount;
+          for (const [yr, bucket] of Object.entries(parsed.byYear || {})) {
+            if (!byYear[yr]) byYear[yr] = { invoices: 0, items: 0, totalAmount: 0 };
+            byYear[yr].invoices += bucket.invoices;
+            byYear[yr].items += bucket.items;
+            byYear[yr].totalAmount += bucket.totalAmount;
+          }
+        } else {
+          fallbackHeaders = headers;
+          fallbackRows = allRows.slice(headerIdx + 1).filter(r => r.some(c => c !== '' && c !== null));
+          break;
+        }
       }
-    };
-    reader.readAsArrayBuffer(file);
+
+      if (legacyMode) {
+        setPreviewData({
+          invoices: combinedInvoices,
+          payments: [],
+          meta: { autoParsed: true, format: 'legacy_xls', sourceFiles, byYear, itemCount, totalAmount }
+        });
+        setStep('preview');
+        return;
+      }
+
+      const headers = fallbackHeaders || [];
+      const dataRows = fallbackRows || [];
+      setRawHeaders(headers);
+      setRawRows(dataRows);
+
+      const guess = (keywords) => {
+        const idx = headers.findIndex(h => keywords.some(kw => h.includes(kw)));
+        return idx >= 0 ? String(idx) : '';
+      };
+      setMapping({
+        date: guess(['일자', '날짜', '일 자', 'date']),
+        partner: guess(['거래처', '상호', '라쿠도', 'partner']),
+        product: guess(['상품명', '품목명', '품 목', '상 품', 'product']),
+        spec: guess(['규격', 'spec']),
+        qty: guess(['수량', 'qty']),
+        price: guess(['단가', 'price']),
+        supply: guess(['공급가액', '공급가']),
+        tax: guess(['부가세', '세액', 'tax']),
+        total: guess(['합계', '금액', 'total', '합 계']),
+        payment: guess(['입금', '합금', '결제', '알인+입금', '입금+알인']),
+        manager: guess(['담당자', '담 당', 'manager', '성확당']),
+      });
+      setStep('mapping');
+    } catch (err) {
+      setStatusBanner({ type: 'error', text: '파일 읽기 오류: ' + (err?.message || err) });
+    } finally {
+      setIsLoading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
   };
 
   // Step 2: Build invoices from mapping
@@ -274,6 +369,11 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
       const rawDate = getVal(colOf('date'));
       const rawPartner = String(getVal(colOf('partner'))).trim();
       const rawProduct = String(getVal(colOf('product'))).trim();
+
+      if (String(rawDate || '').includes('[합 계]') || rawProduct.includes('[합 계]') || rawProduct.includes('[소 계]')) {
+        continue;
+      }
+
       const rawSpec = String(getVal(colOf('spec'))).trim();
       const rawQty = parseNum(getVal(colOf('qty')));
       const rawPrice = parseNum(getVal(colOf('price')));
@@ -316,33 +416,42 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
       if (targets.length > 0) targets[targets.length - 1].receivedAmount += pay.amount;
     });
 
-    setPreviewData({ invoices, payments });
+    setPreviewData({ invoices, payments, meta: { autoParsed: false } });
     setStep('preview');
   };
 
   const commitBulkSalesInvoices = async (incomingInvoices, paymentsCount = 0) => {
     const companyId = currentUser?.companyId;
     if (!companyId || companyId === 'default' || companyId === 'default_company') {
-      alert('회사 정보를 확인할 수 없습니다. 다시 로그인한 후 시도해 주세요.');
+      setStatusBanner({ type: 'error', text: '회사 정보를 확인할 수 없습니다. 다시 로그인한 후 시도해 주세요.' });
       return false;
     }
     if (!Array.isArray(incomingInvoices) || incomingInvoices.length === 0) {
-      alert('저장할 매출전표 데이터가 없습니다.');
+      setStatusBanner({ type: 'error', text: '저장할 매출전표 데이터가 없습니다.' });
       return false;
     }
 
     setIsLoading(true);
+    setStatusBanner(null);
     setUploadProgress({ uploadedChunks: 0, totalChunks: 1, uploadedItems: 0, totalItems: incomingInvoices.length });
     try {
-      const { mergedInvoices, newInvoices, duplicateCount } = prepareMigratedSalesInvoices({
+      const {
+        mergedInvoices,
+        newInvoices,
+        duplicateCount,
+        matchedItemCount,
+        unmatchedItemCount,
+        unmatchedProductNames
+      } = prepareMigratedSalesInvoices({
         incomingInvoices,
         existingInvoices: salesInvoices,
+        existingProducts: products,
         companyId,
         operatorName: currentUser?.name || currentUser?.userId || '마이그레이션'
       });
 
       if (newInvoices.length === 0) {
-        alert(`중복 제외 후 새로 저장할 전표가 없습니다. (중복 제외: ${duplicateCount}건)`);
+        setStatusBanner({ type: 'info', text: `중복 제외 후 새로 저장할 전표가 없습니다. (중복 제외: ${duplicateCount.toLocaleString()}건)` });
         return false;
       }
 
@@ -356,25 +465,20 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
 
       setSalesInvoices(safeMerged);
       onInvoicesSynced?.(safeMerged);
-      try {
-        localStorage.setItem(`salesInvoices_${companyId}`, JSON.stringify(safeMerged));
-      } catch {}
 
       const writes = saveResult?.firestoreWrites ?? 0;
       const skipped = saveResult?.skippedChunks ?? 0;
       const chunkCount = saveResult?.chunkCount ?? 0;
       const pct = newInvoices.length > 0 ? Math.max(0, Math.round((1 - writes / newInvoices.length) * 1000) / 10) : 0;
 
-      alert(
-        `✅ 최소 쓰기 일괄 저장 완료!\n\n` +
-        `• 신규 저장: ${newInvoices.length.toLocaleString()}건 (중복 제외: ${duplicateCount.toLocaleString()}건, 입금 반영: ${paymentsCount.toLocaleString()}건)\n` +
-        `• 실제 파이어베이스 쓰기: 약 ${writes}회 (청크 ${chunkCount}개, 스킵 ${skipped}개)\n` +
-        `• 건별 쓰기 대비 약 ${pct}% 절감`
-      );
+      setStatusBanner({
+        type: 'success',
+        text: `최소 쓰기 일괄 저장 완료 — 신규 전표 ${newInvoices.length.toLocaleString()}건 (중복 제외 ${duplicateCount.toLocaleString()}건, 입금 ${paymentsCount.toLocaleString()}건) · 기존 품목 연결 ${matchedItemCount.toLocaleString()}행 / 미등록 과거품목명 기록 ${unmatchedItemCount.toLocaleString()}행(${unmatchedProductNames.length.toLocaleString()}종) · 실제 Firestore 쓰기 ${writes}회 (청크 ${chunkCount}개, 스킵 ${skipped}개, 약 ${pct}% 절감) · 실시간 재고 변동 없음`
+      });
       return true;
     } catch (err) {
       console.error('Bulk migration save error:', err);
-      alert('매출전표 일괄 저장 중 오류가 발생했습니다: ' + (err?.message || err));
+      setStatusBanner({ type: 'error', text: '매출전표 일괄 저장 중 오류가 발생했습니다: ' + (err?.message || err) });
       return false;
     } finally {
       setIsLoading(false);
@@ -559,56 +663,120 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
 
   // STEP: Preview & Confirm
   if (step === 'preview') {
-    const { invoices, payments } = previewData;
+    const { invoices, payments, meta } = previewData;
+    const isAutoParsed = Boolean(meta?.autoParsed);
+    const totalSalesSum = invoices.reduce((s, i) => s + (Number(i.totalAmount) || 0), 0);
+    const productNameSet = new Set(
+      (Array.isArray(products) ? products : [])
+        .filter(p => p && !p.isDeleted && p.status !== 'deleted' && p.name)
+        .map(p => String(p.name).trim().toLowerCase())
+    );
+    let totalItemRows = 0;
+    let matchedRows = 0;
+    let unmatchedRows = 0;
+    const unmatchedNames = new Set();
+    for (let i = 0; i < invoices.length; i++) {
+      const items = Array.isArray(invoices[i]?.items) ? invoices[i].items : [];
+      for (let j = 0; j < items.length; j++) {
+        totalItemRows += 1;
+        const nm = String(items[j]?.productNameSnapshot || items[j]?.name || '').trim();
+        if (nm && productNameSet.has(nm.toLowerCase())) {
+          matchedRows += 1;
+        } else {
+          unmatchedRows += 1;
+          if (nm) unmatchedNames.add(nm);
+        }
+      }
+    }
+    const previewSlice = invoices.slice(0, 100);
+    const yearEntries = meta?.byYear ? Object.entries(meta.byYear).sort(([a], [b]) => a.localeCompare(b)) : [];
+
     return (
-      <WindowModal title="분석 결과 확인 및 등록" onClose={() => setStep('mapping')} width="1100px">
-        <div style={{ padding: '16px 20px' }}>
-          <div style={{ display: 'flex', gap: '16px', marginBottom: '14px' }}>
-            <div style={{ flex: 1, background: '#eff6ff', borderRadius: '8px', padding: '12px 16px' }}>
-              <div style={{ fontSize: '0.8rem', color: '#3b82f6', fontWeight: 600 }}>감지된 매출전표</div>
-              <div style={{ fontSize: '1.6rem', fontWeight: 700, color: '#1e293b' }}>{invoices.length}건</div>
+      <WindowModal title="분석 결과 확인 및 등록" onClose={() => setStep(isAutoParsed ? 'main' : 'mapping')} width="1100px">
+        <div style={{ padding: '14px 16px' }}>
+          {statusBanner && (
+            <div style={{
+              marginBottom: '12px',
+              padding: '9px 12px',
+              borderRadius: '8px',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              background: statusBanner.type === 'error' ? '#fef2f2' : statusBanner.type === 'success' ? '#f0fdf4' : '#eff6ff',
+              color: statusBanner.type === 'error' ? '#b91c1c' : statusBanner.type === 'success' ? '#15803d' : '#1d4ed8',
+              border: `1px solid ${statusBanner.type === 'error' ? '#fecaca' : statusBanner.type === 'success' ? '#bbf7d0' : '#bfdbfe'}`
+            }}>
+              {statusBanner.text}
             </div>
-            <div style={{ flex: 1, background: '#f0fdf4', borderRadius: '8px', padding: '12px 16px' }}>
-              <div style={{ fontSize: '0.8rem', color: '#10b981', fontWeight: 600 }}>감지된 입금내역</div>
-              <div style={{ fontSize: '1.6rem', fontWeight: 700, color: '#1e293b' }}>{payments.length}건</div>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '10px', marginBottom: '12px' }}>
+            <div style={{ background: '#eff6ff', borderRadius: '8px', padding: '10px 12px' }}>
+              <div style={{ fontSize: '0.75rem', color: '#3b82f6', fontWeight: 600 }}>감지된 매출전표</div>
+              <div style={{ fontSize: '1.3rem', fontWeight: 700, color: '#1e293b' }}>{invoices.length.toLocaleString()}건</div>
             </div>
-            <div style={{ flex: 1, background: '#fefce8', borderRadius: '8px', padding: '12px 16px' }}>
-              <div style={{ fontSize: '0.8rem', color: '#ca8a04', fontWeight: 600 }}>총 매출합계</div>
-              <div style={{ fontSize: '1.3rem', fontWeight: 700, color: '#1e293b' }}>{invoices.reduce((s, i) => s + i.totalAmount, 0).toLocaleString()}원</div>
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px 12px' }}>
+              <div style={{ fontSize: '0.75rem', color: '#475569', fontWeight: 600 }}>총 품목행</div>
+              <div style={{ fontSize: '1.3rem', fontWeight: 700, color: '#1e293b' }}>{totalItemRows.toLocaleString()}행</div>
+            </div>
+            <div style={{ background: '#fefce8', borderRadius: '8px', padding: '10px 12px' }}>
+              <div style={{ fontSize: '0.75rem', color: '#ca8a04', fontWeight: 600 }}>총 매출합계</div>
+              <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#1e293b' }}>{totalSalesSum.toLocaleString()}원</div>
+            </div>
+            <div style={{ background: '#f5f3ff', borderRadius: '8px', padding: '10px 12px' }}>
+              <div style={{ fontSize: '0.75rem', color: '#7c3aed', fontWeight: 600 }}>매칭 / 미등록 과거명</div>
+              <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#1e293b', marginTop: '2px' }}>
+                {matchedRows.toLocaleString()} / <span style={{ color: '#b45309' }}>{unmatchedRows.toLocaleString()}행</span>
+              </div>
+              <div style={{ fontSize: '0.7rem', color: '#64748b' }}>미등록 {unmatchedNames.size.toLocaleString()}종 명칭만 보존</div>
             </div>
           </div>
 
+          {yearEntries.length > 0 && (
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
+              {yearEntries.map(([yr, b]) => (
+                <div key={yr} style={{ background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '4px 8px', fontSize: '0.75rem', color: '#334155', fontWeight: 600 }}>
+                  {yr}년: {Number(b.invoices || 0).toLocaleString()}건 · {Number(b.totalAmount || 0).toLocaleString()}원
+                </div>
+              ))}
+            </div>
+          )}
+
           {invoices.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '40px', color: '#94a3b8', background: '#f8fafc', borderRadius: '8px' }}>
+            <div style={{ textAlign: 'center', padding: '32px', color: '#94a3b8', background: '#f8fafc', borderRadius: '8px' }}>
               <div style={{ fontSize: '2rem', marginBottom: '8px' }}>😅</div>
               <div style={{ fontWeight: 600 }}>데이터를 감지하지 못했습니다.</div>
-              <div style={{ fontSize: '0.85rem', marginTop: '6px' }}>컬럼 매핑을 다시 확인해 주세요.</div>
-              <button onClick={() => setStep('mapping')} style={{ marginTop: '16px', padding: '8px 20px', borderRadius: '8px', border: '1px solid #e2e8f0', background: '#fff', cursor: 'pointer', fontWeight: 600 }}>← 컬럼 매핑으로 돌아가기</button>
+              <div style={{ fontSize: '0.82rem', marginTop: '6px' }}>파일 형식 또는 컬럼 매핑을 다시 확인해 주세요.</div>
+              <button onClick={() => setStep(isAutoParsed ? 'main' : 'mapping')} style={{ marginTop: '14px', padding: '8px 18px', borderRadius: '8px', border: '1px solid #e2e8f0', background: '#fff', cursor: 'pointer', fontWeight: 600 }}>← 돌아가기</button>
             </div>
           ) : (
-            <div style={{ border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden', maxHeight: '320px', overflowY: 'auto', marginBottom: '14px' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
-                <thead>
-                  <tr style={{ background: '#f8fafc', position: 'sticky', top: 0 }}>
-                    {['날짜', '거래처', '품목수', '합계', '입금액', '미수금', '담당자'].map(h => (
-                      <th key={h} style={{ padding: '8px 10px', textAlign: 'left', borderBottom: '1px solid #e2e8f0', color: '#64748b', fontWeight: 600 }}>{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {invoices.map((inv, idx) => (
-                    <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9', background: idx % 2 === 0 ? '#fff' : '#fafafa' }}>
-                      <td style={{ padding: '7px 10px' }}>{inv.date}</td>
-                      <td style={{ padding: '7px 10px', fontWeight: 600 }}>{inv.partner}</td>
-                      <td style={{ padding: '7px 10px', color: '#64748b' }}>{inv.items.length}건</td>
-                      <td style={{ padding: '7px 10px', fontWeight: 600 }}>{inv.totalAmount.toLocaleString()}원</td>
-                      <td style={{ padding: '7px 10px', color: '#10b981' }}>{inv.receivedAmount > 0 ? `${inv.receivedAmount.toLocaleString()}원` : '-'}</td>
-                      <td style={{ padding: '7px 10px', color: '#ef4444' }}>{(inv.totalAmount - inv.receivedAmount).toLocaleString()}원</td>
-                      <td style={{ padding: '7px 10px', color: '#64748b' }}>{inv.manager || '-'}</td>
+            <div style={{ border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden', marginBottom: '12px' }}>
+              <div style={{ background: '#f1f5f9', padding: '5px 10px', fontSize: '0.74rem', color: '#475569', fontWeight: 600 }}>
+                상위 {previewSlice.length.toLocaleString()}건 미리보기 / 전체 {invoices.length.toLocaleString()}건 (입금 {payments.length.toLocaleString()}건)
+              </div>
+              <div style={{ maxHeight: '260px', overflowY: 'auto', overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', minWidth: '520px' }}>
+                  <thead>
+                    <tr style={{ background: '#f8fafc', position: 'sticky', top: 0 }}>
+                      {['날짜', '거래처', '품목수', '합계', '입금액', '미수금', '담당자'].map(h => (
+                        <th key={h} style={{ padding: '7px 8px', textAlign: 'left', borderBottom: '1px solid #e2e8f0', color: '#64748b', fontWeight: 600 }}>{h}</th>
+                      ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {previewSlice.map((inv, idx) => (
+                      <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9', background: idx % 2 === 0 ? '#fff' : '#fafafa' }}>
+                        <td style={{ padding: '6px 8px' }}>{inv.date}</td>
+                        <td style={{ padding: '6px 8px', fontWeight: 600 }}>{inv.partner}</td>
+                        <td style={{ padding: '6px 8px', color: '#64748b' }}>{inv.items?.length || 0}건</td>
+                        <td style={{ padding: '6px 8px', fontWeight: 600 }}>{(Number(inv.totalAmount) || 0).toLocaleString()}원</td>
+                        <td style={{ padding: '6px 8px', color: '#10b981' }}>{inv.receivedAmount > 0 ? `${inv.receivedAmount.toLocaleString()}원` : '-'}</td>
+                        <td style={{ padding: '6px 8px', color: '#ef4444' }}>{((Number(inv.totalAmount) || 0) - (Number(inv.receivedAmount) || 0)).toLocaleString()}원</td>
+                        <td style={{ padding: '6px 8px', color: '#64748b' }}>{inv.manager || '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -628,8 +796,8 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
           )}
 
           <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', borderTop: '1px solid #f1f5f9', paddingTop: '14px', flexWrap: 'wrap' }}>
-            <button onClick={() => setStep('mapping')} disabled={isLoading} style={{ padding: '9px 18px', borderRadius: '8px', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#64748b', fontWeight: 600, cursor: 'pointer' }}>
-              ← 다시 매핑
+            <button onClick={() => setStep(isAutoParsed ? 'main' : 'mapping')} disabled={isLoading} style={{ padding: '9px 18px', borderRadius: '8px', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#64748b', fontWeight: 600, cursor: 'pointer' }}>
+              {isAutoParsed ? '← 목록으로' : '← 다시 매핑'}
             </button>
             {invoices.length > 0 && (
               <>
@@ -657,6 +825,32 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
         </div>
         <p className="excel-desc">매출 내역을 엑셀(.xlsx) 파일로 내보내거나, 외부 엑셀 파일을 업로드해 일괄 등록 및 필요시 전체 데이터를 일괄 삭제합니다.</p>
       </div>
+
+      {statusBanner && (
+        <div style={{
+          margin: '0 16px 12px',
+          padding: '9px 12px',
+          borderRadius: '10px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '8px',
+          fontSize: '0.8rem',
+          fontWeight: 600,
+          background: statusBanner.type === 'error' ? '#fef2f2' : statusBanner.type === 'success' ? '#f0fdf4' : '#eff6ff',
+          color: statusBanner.type === 'error' ? '#b91c1c' : statusBanner.type === 'success' ? '#15803d' : '#1d4ed8',
+          border: `1px solid ${statusBanner.type === 'error' ? '#fecaca' : statusBanner.type === 'success' ? '#bbf7d0' : '#bfdbfe'}`
+        }}>
+          <span style={{ wordBreak: 'break-word' }}>{statusBanner.text}</span>
+          <button
+            type="button"
+            onClick={() => setStatusBanner(null)}
+            style={{ border: 'none', background: 'transparent', color: 'inherit', fontWeight: 800, cursor: 'pointer', fontSize: '0.8rem', flexShrink: 0 }}
+          >
+            닫기
+          </button>
+        </div>
+      )}
 
       {stagedInvoices.length > 0 && (() => {
         const est = estimateBundleWriteStats({ existingInvoices: salesInvoices, newInvoices: stagedInvoices });
@@ -693,7 +887,7 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
           <p style={{ color: '#78350f', marginBottom: '12px' }}>
             외부 세무 프로그램이나 엑셀 장부의 매출 기록을 분석 및 매핑하여, 신규 전표 발행과 매출원장 자동 연동을 진행합니다.
           </p>
-          <input ref={fileInputRef} type="file" accept=".xlsx,.xls,.csv" style={{ display: 'none' }} onChange={handleFileUpload} />
+          <input ref={fileInputRef} type="file" accept=".xlsx,.xls,.csv,.json" multiple style={{ display: 'none' }} onChange={handleFileUpload} />
           <button
             className="btn-excel-primary orange"
             onClick={() => fileInputRef.current?.click()}

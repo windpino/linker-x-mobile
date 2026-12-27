@@ -475,8 +475,8 @@ export const fetchBundle = async (companyId, colName, prefetchedSnap = null) => 
       // and fetch up to 3 slices concurrently while preserving exact chunk order.
       if (data.isChunked && data.chunkCount > 0) {
         const chunkSlices = [];
-        for (let i = 0; i < data.chunkCount; i += 10) {
-          const groupCount = Math.min(10, data.chunkCount - i);
+        for (let i = 0; i < data.chunkCount; i += 6) {
+          const groupCount = Math.min(6, data.chunkCount - i);
           const sliceRefs = [];
           for (let j = 0; j < groupCount; j++) {
             sliceRefs.push(doc(db, 'companies', companyId, 'bundles', `${colName}_chunk_${i + j}`));
