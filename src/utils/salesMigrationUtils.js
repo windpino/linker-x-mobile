@@ -513,3 +513,99 @@ export function estimateBundleWriteStats({
     savingsPercent
   };
 }
+
+/**
+ * Extracts original YYYY-MM-DD date from a migrated ERP `legacyRowKey`
+ * (e.g. '261201012002' -> '2026-12-01'). Returns '' if invalid.
+ */
+export function extractExpectedDateFromLegacyRowKey(legacyRowKey) {
+  const clean = String(legacyRowKey || '').trim();
+  const m = clean.match(/^(\d{2})(\d{2})(\d{2})/);
+  if (!m) return '';
+  const yy = m[1];
+  const mm = Number(m[2]);
+  const dd = Number(m[3]);
+  if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return '';
+  return `20${yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+}
+
+/**
+ * Audits all active migrated sales invoices whose current `date` differs
+ * from the original date encoded in `legacyRowKey` (YYMMDD prefix).
+ */
+export function findDateMismatchedMigratedInvoices(invoices = []) {
+  const list = Array.isArray(invoices) ? invoices : [];
+  const mismatched = [];
+  for (let i = 0; i < list.length; i++) {
+    const inv = list[i];
+    if (!inv || typeof inv !== 'object') continue;
+    if (inv.isDeleted === true || inv.status === 'deleted' || inv.status === 'inactive') continue;
+    const legacyRowKey = String(inv.legacyRowKey || '').trim();
+    if (!legacyRowKey) continue;
+    const expectedDate = extractExpectedDateFromLegacyRowKey(legacyRowKey);
+    if (!expectedDate) continue;
+    const currentDate = String(inv.date || '').trim().slice(0, 10);
+    if (currentDate && currentDate !== expectedDate) {
+      const items = Array.isArray(inv.items) ? inv.items : [];
+      const totalAmount = items.length > 0
+        ? items.reduce((sum, it) => sum + (Number(it?.total) || 0), 0)
+        : Number(inv.totalAmount || 0);
+      mismatched.push({
+        invoice: inv,
+        id: inv.id,
+        partner: String(inv.partner || '').trim(),
+        currentDate,
+        expectedDate,
+        legacyRowKey,
+        totalAmount,
+        itemCount: items.length
+      });
+    }
+  }
+  return mismatched;
+}
+
+/**
+ * Restores `date` back to `expectedDate` ONLY for date-mismatched migrated invoices
+ * and returns `dirtyIds` for minimal delta-chunk bundle writes.
+ */
+export function repairDateMismatchedMigratedInvoices(invoices = [], { nowIso = new Date().toISOString() } = {}) {
+  const list = Array.isArray(invoices) ? invoices : [];
+  const fixedEntries = [];
+  const dirtyIds = [];
+  const repairedInvoices = list.map((inv) => {
+    if (!inv || typeof inv !== 'object') return inv;
+    if (inv.isDeleted === true || inv.status === 'deleted' || inv.status === 'inactive') return inv;
+    const legacyRowKey = String(inv.legacyRowKey || '').trim();
+    if (!legacyRowKey) return inv;
+    const expectedDate = extractExpectedDateFromLegacyRowKey(legacyRowKey);
+    if (!expectedDate) return inv;
+    const currentDate = String(inv.date || '').trim().slice(0, 10);
+    if (!currentDate || currentDate === expectedDate) return inv;
+
+    const items = Array.isArray(inv.items) ? inv.items : [];
+    const totalAmount = items.length > 0
+      ? items.reduce((sum, it) => sum + (Number(it?.total) || 0), 0)
+      : Number(inv.totalAmount || 0);
+
+    fixedEntries.push({
+      id: inv.id,
+      partner: String(inv.partner || '').trim(),
+      fromDate: currentDate,
+      toDate: expectedDate,
+      legacyRowKey,
+      totalAmount,
+      itemCount: items.length
+    });
+    if (inv.id !== undefined && inv.id !== null) {
+      dirtyIds.push(inv.id);
+    }
+    return {
+      ...inv,
+      date: expectedDate,
+      updatedAt: nowIso
+    };
+  });
+
+  return { repairedInvoices, fixedEntries, dirtyIds };
+}

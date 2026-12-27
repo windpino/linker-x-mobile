@@ -1121,3 +1121,91 @@ export function resolveInvoiceIssuerMeta(invoice, { staffList = [], warehouses =
   }
   return { creatorLabel, manager, warehouse };
 }
+
+/**
+ * Resolves which invoice should be displayed when browsing dates via ◀/▶ arrows
+ * in SalesInvoice without ever mutating or auto-saving the currently open invoice.
+ */
+export function resolveInvoiceForDateNavigation({
+  targetDate = '',
+  partner = '',
+  savedInvoices = [],
+  currentUser = null,
+  userWH = '',
+  staffList = [],
+  warehouses = [],
+  mainWH = '',
+  fallbackId = Date.now(),
+  clientId = '',
+  partnerId = ''
+} = {}) {
+  const cleanDate = String(targetDate || '').trim();
+  const cleanPartner = String(partner || '').trim();
+  const cleanClientId = String(clientId || '').trim();
+  const fallbackMain = mainWH || getMainWarehouseName(warehouses);
+
+  const buildBlank = () => ({
+    id: fallbackId,
+    date: cleanDate,
+    partner: cleanPartner,
+    clientId: cleanClientId,
+    partnerId: partnerId || undefined,
+    manager: currentUser?.name || (Array.isArray(staffList) && staffList[0]?.name) || '',
+    warehouse: userWH || fallbackMain,
+    items: [],
+    receivedAmount: 0,
+    payments: { cash: 0, account: 0, card: 0, bill: 0 },
+    paymentList: [],
+    discount: 0,
+    salesOrderId: null,
+    orderId: null,
+    isFromOrder: false,
+    creator: currentUser?.name || '시스템',
+    creatorUid: currentUser?.authUid || '',
+    creatorUserId: currentUser?.userId || ''
+  });
+
+  if (!cleanPartner || !cleanDate) {
+    return { mode: 'blank', invoice: buildBlank() };
+  }
+
+  const allStack = (Array.isArray(savedInvoices) ? savedInvoices : []).filter((inv) => {
+    if (!inv || typeof inv !== 'object') return false;
+    if (inv.isDeleted === true || inv.status === 'deleted') return false;
+    if (isPureDepositSalesInvoice(inv)) return false;
+    if (String(inv.date || '').trim() !== cleanDate) return false;
+    if (cleanClientId && inv.clientId && String(inv.clientId) === cleanClientId) return true;
+    return String(inv.partner || '').trim() === cleanPartner;
+  });
+
+  const ownStack = allStack.filter((inv) => isInvoiceOwnedByUser(inv, currentUser));
+  if (ownStack.length > 0) {
+    const target = ownStack[ownStack.length - 1];
+    const meta = resolveInvoiceIssuerMeta(target, { staffList, warehouses, mainWH: fallbackMain });
+    return {
+      mode: 'existing',
+      invoice: {
+        ...target,
+        manager: meta.manager || target.manager,
+        warehouse: meta.warehouse || target.warehouse,
+        creator: meta.creatorLabel || target.creator
+      }
+    };
+  }
+
+  if (allStack.length > 0) {
+    const target = allStack[allStack.length - 1];
+    const meta = resolveInvoiceIssuerMeta(target, { staffList, warehouses, mainWH: fallbackMain });
+    return {
+      mode: 'other_staff',
+      invoice: {
+        ...target,
+        manager: meta.manager || target.manager,
+        warehouse: meta.warehouse || target.warehouse,
+        creator: meta.creatorLabel || target.creator
+      }
+    };
+  }
+
+  return { mode: 'blank', invoice: buildBlank() };
+}

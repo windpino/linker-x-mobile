@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import { FileSpreadsheet, Download, Upload, Edit3, CheckCircle, ChevronRight, ArrowLeft, ShieldCheck, Trash2 } from 'lucide-react';
 import WindowModal from './WindowModal';
 import BulkEditor from './BulkEditor';
@@ -9,7 +9,9 @@ import {
   prepareMigratedSalesInvoices,
   estimateBundleWriteStats,
   isLegacySubtotalSalesSheet,
-  parseLegacySalesWorksheetRows
+  parseLegacySalesWorksheetRows,
+  findDateMismatchedMigratedInvoices,
+  repairDateMismatchedMigratedInvoices
 } from '../utils/salesMigrationUtils';
 import { callAuth } from '../auth/client';
 import { removeIdbBundle } from '../utils/idbBundleCache';
@@ -23,6 +25,39 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
   const [isLoading, setIsLoading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(null);
   const [statusBanner, setStatusBanner] = useState(null); // { type: 'success' | 'error' | 'info', text: string }
+  const mismatchedDateEntries = useMemo(
+    () => findDateMismatchedMigratedInvoices(salesInvoices),
+    [salesInvoices]
+  );
+
+  const handleRepairMismatchedDates = async () => {
+    if (mismatchedDateEntries.length === 0 || isLoading) return;
+    const companyId = currentUser?.companyId;
+    setIsLoading(true);
+    try {
+      const { repairedInvoices, fixedEntries, dirtyIds } = repairDateMismatchedMigratedInvoices(salesInvoices);
+      if (fixedEntries.length === 0) {
+        setStatusBanner({ type: 'info', text: '원복할 날짜 불일치 이관 전표가 없습니다.' });
+        return;
+      }
+      if (companyId && companyId !== 'default' && companyId !== 'default_company') {
+        const safeRepaired = withoutSecrets(filterBundleListForCompany(companyId, 'salesInvoices', repairedInvoices));
+        await saveBundle(companyId, 'salesInvoices', safeRepaired, { dirtyIds });
+        setSalesInvoices(safeRepaired);
+        onInvoicesSynced?.(safeRepaired);
+      } else {
+        setSalesInvoices(repairedInvoices);
+      }
+      setStatusBanner({
+        type: 'success',
+        text: `날짜가 어긋난 이관 전표 ${fixedEntries.length}건을 원본 날짜로 일괄 원복했습니다.`
+      });
+    } catch (err) {
+      setStatusBanner({ type: 'error', text: '날짜 원복 실패: ' + (err?.message || err) });
+    } finally {
+      setIsLoading(false);
+    }
+  };
   const [stagedInvoices, setStagedInvoices] = useState([]);
   const [stagedPaymentsCount, setStagedPaymentsCount] = useState(0);
   const [rawHeaders, setRawHeaders] = useState([]);
@@ -868,6 +903,56 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
           </div>
         );
       })()}
+
+      <div style={{
+        margin: '0 0 12px',
+        padding: '10px 12px',
+        borderRadius: '10px',
+        border: mismatchedDateEntries.length > 0 ? '1.5px solid #f59e0b' : '1px solid #cbd5e1',
+        background: mismatchedDateEntries.length > 0 ? '#fffbeb' : '#f8fafc',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '8px'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+          <div style={{ fontSize: '0.78rem', color: mismatchedDateEntries.length > 0 ? '#92400e' : '#334155', fontWeight: 700 }}>
+            {mismatchedDateEntries.length > 0
+              ? `⚠️ 이관 전표 날짜 불일치 ${mismatchedDateEntries.length}건 발견`
+              : '✅ 이관 전표 날짜 검증 정상 (불일치 0건)'}
+          </div>
+          {mismatchedDateEntries.length > 0 && (
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={handleRepairMismatchedDates}
+              style={{
+                padding: '5px 11px',
+                borderRadius: '7px',
+                border: 'none',
+                background: '#d97706',
+                color: '#fff',
+                fontSize: '0.76rem',
+                fontWeight: 800,
+                cursor: isLoading ? 'not-allowed' : 'pointer',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              {isLoading ? '원복 중...' : `일괄 원복 (${mismatchedDateEntries.length}건)`}
+            </button>
+          )}
+        </div>
+        {mismatchedDateEntries.length > 0 && (
+          <div style={{ maxHeight: '140px', overflowY: 'auto', border: '1px solid #fde68a', borderRadius: '6px', background: '#fff' }}>
+            {mismatchedDateEntries.map((entry) => (
+              <div key={`${entry.id}-${entry.legacyRowKey}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 8px', borderBottom: '1px solid #f1f5f9', fontSize: '0.73rem', gap: '6px' }}>
+                <span style={{ fontWeight: 700, color: '#1e293b' }}>{entry.partner}</span>
+                <span><span style={{ color: '#dc2626' }}>{entry.currentDate}</span> → <span style={{ color: '#059669', fontWeight: 700 }}>{entry.expectedDate}</span></span>
+                <span style={{ fontWeight: 700 }}>{entry.totalAmount.toLocaleString()}원</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       <div className="excel-actions-grid">
         <div className="excel-card">

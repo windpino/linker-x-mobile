@@ -13,7 +13,8 @@ import {
   isPureDepositSalesInvoice,
   isInvoiceOwnedByUser,
   isOtherStaffInvoiceLocked,
-  resolveInvoiceIssuerMeta
+  resolveInvoiceIssuerMeta,
+  resolveInvoiceForDateNavigation
 } from '../utils/orderWarehouseUtils';
 import './PurchaseInvoice.css';
 import './SalesManagementCommon.css';
@@ -695,6 +696,60 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleBrowseDate = (deltaDays) => {
+    const targetDate = addDays(invoiceData.date, deltaDays);
+    if (!targetDate) return;
+    setPendingNewInvoice(null);
+    if (!invoiceData.partner) {
+      setInvoiceData(prev => ({ ...prev, date: targetDate }));
+      return;
+    }
+    const res = resolveInvoiceForDateNavigation({
+      targetDate,
+      partner: invoiceData.partner,
+      savedInvoices: mySalesInvoices,
+      currentUser,
+      userWH,
+      staffList,
+      warehouses,
+      mainWH,
+      fallbackId: allocateUniqueNumericId(salesInvoices, Date.now())
+    });
+    setInvoiceData(res.invoice);
+  };
+
+  const handleDirectDateChange = async (newDate) => {
+    if (!newDate || newDate === invoiceData.date) return;
+    if (isOtherStaffLocked) {
+      alert('타 직원이 발행한 전표는 조회 전용으로 일자를 변경할 수 없습니다.');
+      return;
+    }
+    if (!canIssuePastDateSlip && newDate < todayStr) {
+      alert('과거일자 전표발행 권한이 없습니다.');
+      return;
+    }
+    const isSavedCurrent = mySalesInvoices.some(
+      si => si && (
+        String(si.id) === String(invoiceData.id) ||
+        (invoiceData._docId && String(si._docId || '') === String(invoiceData._docId))
+      )
+    );
+    if (isSavedCurrent) {
+      const confirmed = await openConfirm({
+        title: '전표 일자 변경 확인',
+        message: `이미 저장된 전표의 일자를\n${invoiceData.date} → ${newDate} 로 변경하시겠습니까?\n\n(단순 날짜별 조회는 ◀ / ▶ 화살표를 사용하세요.)`,
+        confirmText: '일자 변경',
+        cancelText: '취소'
+      });
+      if (!confirmed) return;
+      const updatedInvoice = { ...invoiceData, date: newDate };
+      setInvoiceData(updatedInvoice);
+      await handleAutoSave(updatedInvoice);
+      return;
+    }
+    setInvoiceData(prev => ({ ...prev, date: newDate }));
   };
 
   const handleNewInvoice = () => {
@@ -1668,18 +1723,8 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                 <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flex: 1 }}>
                   <DateNavButton
                     direction="prev"
-                    disabled={isOtherStaffLocked}
-                    onClick={() => {
-                      if (isOtherStaffLocked) return;
-                      const newDate = addDays(invoiceData.date, -1);
-                      if (!canIssuePastDateSlip && newDate < todayStr) {
-                        alert('과거일자 전표발행 권한이 없습니다.');
-                        return;
-                      }
-                      const updatedInvoice = { ...invoiceData, date: newDate };
-                      setInvoiceData(updatedInvoice);
-                      if (updatedInvoice.items?.length > 0) handleAutoSave(updatedInvoice);
-                    }}
+                    title="이전 날짜 전표 조회 (현재 전표는 변경되지 않음)"
+                    onClick={() => handleBrowseDate(-1)}
                   />
                   <input 
                     type="date"
@@ -1687,15 +1732,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     min={!canIssuePastDateSlip ? todayStr : undefined}
                     disabled={isOtherStaffLocked}
                     onChange={(e) => {
-                      if (isOtherStaffLocked) return;
                       const newDate = e.target.value;
-                      if (!canIssuePastDateSlip && newDate < todayStr) {
-                        alert('과거일자 전표발행 권한이 없습니다.');
-                        return;
-                      }
-                      const updatedInvoice = { ...invoiceData, date: newDate };
-                      setInvoiceData(updatedInvoice);
-                      if (updatedInvoice.items?.length > 0) handleAutoSave(updatedInvoice);
+                      if (!newDate) return;
+                      void handleDirectDateChange(newDate);
                     }}
                     style={{
                       border: '1px solid #cbd5e1',
@@ -1714,14 +1753,8 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                   />
                   <DateNavButton
                     direction="next"
-                    disabled={isOtherStaffLocked}
-                    onClick={() => {
-                      if (isOtherStaffLocked) return;
-                      const newDate = addDays(invoiceData.date, 1);
-                      const updatedInvoice = { ...invoiceData, date: newDate };
-                      setInvoiceData(updatedInvoice);
-                      if (updatedInvoice.items?.length > 0) handleAutoSave(updatedInvoice);
-                    }}
+                    title="다음 날짜 전표 조회 (현재 전표는 변경되지 않음)"
+                    onClick={() => handleBrowseDate(1)}
                   />
                 </div>
 
