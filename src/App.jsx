@@ -7579,6 +7579,9 @@ function App({ authSession }) {
         initialDate={salesInvoiceListInitialDate}
         salesInvoices={salesInvoices}
         products={products}
+        partners={partners}
+        warehouses={warehouses}
+        categories={categories}
         onOpenInvoice={(inv) => openSalesInvoice(inv)}
         zIndex={activeSalesModal === 'invoice_list' ? 5500 : 4000}
         staffList={effectiveStaffList}

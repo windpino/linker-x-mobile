@@ -4,10 +4,14 @@ import WindowModal from './WindowModal';
 import { exportToExcel } from '../utils/excelUtils';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { addDays, DateInputWithArrows, DateRangeWithArrows } from '../utils/dateNavigationUtils';
+import {
+  SALES_BREAKDOWN_TABS,
+  buildSalesInvoiceBreakdown
+} from '../utils/salesInvoiceBreakdownUtils';
 import './PurchaseInvoice.css';
 import './SalesManagementCommon.css';
 
-const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, staffList = [], initialDate, products }) => {
+const SalesInvoiceList = ({ onClose, salesInvoices = [], partners = [], warehouses = [], categories = [], onOpenInvoice, zIndex, staffList = [], initialDate, products }) => {
   const [colWidths, setColWidths] = useState({
     date: 110,
     partner: 150,
@@ -62,6 +66,10 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, 
     let end = formatDateStr(today);
 
     switch (preset) {
+      case '오늘':
+        start = formatDateStr(today);
+        end = formatDateStr(today);
+        break;
       case '1년':
         start = `${y}-01-01`;
         end = `${y}-12-31`;
@@ -90,6 +98,7 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, 
   };
 
   const [filter, setFilter] = useState(initialDate ? '' : '1주일');
+  const [breakdownMode, setBreakdownMode] = useState('staff_warehouse');
   const [startDate, setStartDate] = useState(() => initialDate || getPresetDates('1주일').start);
   const [endDate, setEndDate] = useState(() => initialDate || getPresetDates('1주일').end);
   const [selectedStaff, setSelectedStaff] = useState('');
@@ -103,7 +112,7 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, 
     }
   }, [initialDate]);
 
-  const filterOptions = ['1주일', '한달', '상반기', '하반기', '1년'];
+  const filterOptions = ['오늘', '1주일', '한달', '상반기', '하반기', '1년'];
 
   // Collect unique creators from invoices and staff list for filter dropdown
   const uniqueCreators = [...new Set(
@@ -157,6 +166,32 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, 
     return acc;
   }, { cash: 0, account: 0, card: 0, bill: 0, totalQty: 0, totalSales: 0, totalReceived: 0, totalDiscount: 0, totalBalance: 0 });
 
+  const breakdown = React.useMemo(() => buildSalesInvoiceBreakdown({
+    invoices: filteredInvoices,
+    mode: breakdownMode,
+    products,
+    partners,
+    staffList,
+    warehouses
+  }), [filteredInvoices, breakdownMode, products, partners, staffList, warehouses]);
+
+  const breakdownPrimaryHeader =
+    breakdownMode === 'product'
+      ? '품목명'
+      : breakdownMode === 'partner'
+        ? '거래처명'
+        : breakdownMode === 'category'
+          ? '카테고리'
+          : '직원명';
+  const breakdownSubHeader =
+    breakdownMode === 'product'
+      ? '카테고리'
+      : breakdownMode === 'partner'
+        ? '담당직원'
+        : breakdownMode === 'category'
+          ? ''
+          : '창고명';
+
   const handleExcelExport = () => {
     const dataToExport = filteredInvoices.map(inv => {
       const isDepositOnly = !inv.items || inv.items.length === 0;
@@ -192,10 +227,9 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, 
       </div>
 
       <div className="purchase-modal-body">
-        <div className="sales-ledger-filter" style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px', marginBottom: '20px' }}>
-          <div className="filter-row" style={{ display: 'flex', gap: '16px', alignItems: 'flex-end', marginBottom: '16px', flexWrap: 'wrap' }}>
-            <div className="form-group" style={{ marginBottom: 0, flex: '1 1 260px' }}>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#64748b', marginBottom: '6px' }}>조회 기간</label>
+        <div className="sales-ledger-filter" style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '14px', marginBottom: '16px' }}>
+          <div className="filter-row" style={{ display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap' }}>
+            <div className="form-group" style={{ marginBottom: 0, flex: '1 1 250px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <DateRangeWithArrows
                 startDate={startDate}
                 endDate={endDate}
@@ -217,9 +251,38 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, 
                   if (s) setStartDate(s);
                   if (e) setEndDate(e);
                 }}
-                style={{ width: '100%' }}
                 compact={false}
               />
+              <div className="filter-btns" style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                {filterOptions.map(opt => (
+                  <button
+                    key={opt}
+                    type="button"
+                    className={`filter-btn ${filter === opt ? 'active' : ''}`}
+                    onClick={() => {
+                      setFilter(opt);
+                      const dates = getPresetDates(opt);
+                      setStartDate(dates.start);
+                      setEndDate(dates.end);
+                    }}
+                    style={{
+                      padding: '5px 10px',
+                      borderRadius: '6px',
+                      border: '1px solid',
+                      borderColor: filter === opt ? '#2563eb' : '#e2e8f0',
+                      backgroundColor: filter === opt ? '#3b82f6' : 'white',
+                      color: filter === opt ? 'white' : '#475569',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      transition: 'all 0.2s'
+                    }}
+                  >
+                    {opt}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="form-group" style={{ marginBottom: 0, minWidth: '150px' }}>
@@ -286,34 +349,6 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, 
                 )}
               </div>
             </div>
-          </div>
-
-          <div className="filter-btns" style={{ display: 'flex', gap: '8px' }}>
-            {filterOptions.map(opt => (
-              <button 
-                key={opt} 
-                className={`filter-btn ${filter === opt ? 'active' : ''}`}
-                onClick={() => {
-                  setFilter(opt);
-                  const dates = getPresetDates(opt);
-                  setStartDate(dates.start);
-                  setEndDate(dates.end);
-                }}
-                style={{
-                  padding: '6px 14px',
-                  borderRadius: '6px',
-                  border: '1px solid #e2e8f0',
-                  backgroundColor: filter === opt ? '#3b82f6' : 'white',
-                  color: filter === opt ? 'white' : '#64748b',
-                  fontSize: '0.85rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  transition: 'all 0.2s'
-                }}
-              >
-                {opt}
-              </button>
-            ))}
           </div>
         </div>
 
@@ -478,6 +513,134 @@ const SalesInvoiceList = ({ onClose, salesInvoices = [], onOpenInvoice, zIndex, 
             <span>매출액 합계: <strong>{totals.totalSales.toLocaleString()}원</strong></span>
             <span>입금액 합계: <strong style={{ color: '#059669' }}>{totals.totalReceived.toLocaleString()}원</strong></span>
             <span>할인액 합계: <strong style={{ color: '#ef4444' }}>{totals.totalDiscount.toLocaleString()}원</strong></span>
+          </div>
+        </div>
+
+        {/* 하단 매출 집계 패널 (기본: 직원별(창고별) / 품목별 / 거래처별 / 카테고리별) */}
+        <div style={{
+          marginTop: '12px',
+          backgroundColor: '#ffffff',
+          border: '1px solid #cbd5e1',
+          borderRadius: '10px',
+          overflow: 'hidden'
+        }}>
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '8px',
+            padding: '8px 10px',
+            backgroundColor: '#f1f5f9',
+            borderBottom: '1px solid #e2e8f0'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>
+                {SALES_BREAKDOWN_TABS.find(t => t.key === breakdownMode)?.label || '직원별(창고별)'} 매출내역
+              </span>
+              <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#2563eb', background: '#eff6ff', border: '1px solid #bfdbfe', padding: '1px 7px', borderRadius: '999px' }}>
+                총액 {breakdown.grandTotalSales.toLocaleString()}원
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+              {SALES_BREAKDOWN_TABS.map(tab => {
+                const active = breakdownMode === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setBreakdownMode(tab.key)}
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: '6px',
+                      border: '1px solid',
+                      borderColor: active ? '#2563eb' : '#cbd5e1',
+                      backgroundColor: active ? '#2563eb' : '#ffffff',
+                      color: active ? '#ffffff' : '#475569',
+                      fontSize: '0.75rem',
+                      fontWeight: active ? 800 : 600,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {breakdownMode === 'staff_warehouse' && breakdown.warehouseTotals.length > 0 && (
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '5px',
+              flexWrap: 'wrap',
+              padding: '6px 10px',
+              backgroundColor: '#f8fafc',
+              borderBottom: '1px solid #e2e8f0',
+              fontSize: '0.73rem'
+            }}>
+              <span style={{ fontWeight: 800, color: '#475569' }}>창고별 합계:</span>
+              {breakdown.warehouseTotals.map(wh => (
+                <span
+                  key={wh.warehouse}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '2px 7px',
+                    borderRadius: '999px',
+                    backgroundColor: '#eef2ff',
+                    border: '1px solid #c7d2fe',
+                    color: '#312e81',
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  <span>{wh.warehouse}</span>
+                  <span style={{ color: '#1d4ed8' }}>{wh.sales.toLocaleString()}원</span>
+                  <span style={{ color: '#64748b', fontWeight: 600 }}>({wh.sharePct}%)</span>
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div style={{ maxHeight: '220px', overflowY: 'auto', overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+              <thead>
+                <tr style={{ position: 'sticky', top: 0, backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                  <th style={{ padding: '6px 8px', textAlign: 'left', color: '#475569', fontWeight: 700 }}>{breakdownPrimaryHeader}</th>
+                  {breakdownSubHeader && (
+                    <th style={{ padding: '6px 8px', textAlign: 'left', color: '#475569', fontWeight: 700 }}>{breakdownSubHeader}</th>
+                  )}
+                  <th style={{ padding: '6px 8px', textAlign: 'right', color: '#475569', fontWeight: 700, whiteSpace: 'nowrap' }}>건수</th>
+                  <th style={{ padding: '6px 8px', textAlign: 'right', color: '#475569', fontWeight: 700, whiteSpace: 'nowrap' }}>수량</th>
+                  <th style={{ padding: '6px 8px', textAlign: 'right', color: '#475569', fontWeight: 700, whiteSpace: 'nowrap' }}>매출총액</th>
+                  <th style={{ padding: '6px 8px', textAlign: 'right', color: '#475569', fontWeight: 700, whiteSpace: 'nowrap' }}>비중</th>
+                </tr>
+              </thead>
+              <tbody>
+                {breakdown.rows.length > 0 ? breakdown.rows.map(row => (
+                  <tr key={row.key} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                    <td style={{ padding: '5px 8px', fontWeight: 700, color: '#1e293b' }}>{row.label}</td>
+                    {breakdownSubHeader && (
+                      <td style={{ padding: '5px 8px', color: '#64748b' }}>{row.subLabel || '-'}</td>
+                    )}
+                    <td style={{ padding: '5px 8px', textAlign: 'right', whiteSpace: 'nowrap', color: '#475569' }}>{row.count.toLocaleString()}건</td>
+                    <td style={{ padding: '5px 8px', textAlign: 'right', whiteSpace: 'nowrap', color: '#334155' }}>{row.qty.toLocaleString()}</td>
+                    <td style={{ padding: '5px 8px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 800, color: row.sales < 0 ? '#dc2626' : '#0f172a' }}>{row.sales.toLocaleString()}원</td>
+                    <td style={{ padding: '5px 8px', textAlign: 'right', whiteSpace: 'nowrap', color: '#2563eb', fontWeight: 700 }}>{row.sharePct}%</td>
+                  </tr>
+                )) : (
+                  <tr>
+                    <td colSpan={breakdownSubHeader ? 6 : 5} style={{ padding: '16px 0', textAlign: 'center', color: '#94a3b8' }}>
+                      집계할 매출 내역이 없습니다.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
