@@ -1047,3 +1047,77 @@ export function computeDailyOrderStats({
     totalAmount
   };
 }
+
+/**
+ * Checks whether a sales invoice belongs to `currentUser`.
+ * Prefers immutable login UID / userId when present on both, otherwise compares issuer name.
+ */
+export function isInvoiceOwnedByUser(invoice, currentUser) {
+  if (!invoice || !currentUser) return true;
+  if (invoice.creatorUid && currentUser.authUid) {
+    return String(invoice.creatorUid) === String(currentUser.authUid);
+  }
+  if (invoice.creatorUserId && currentUser.userId) {
+    return (
+      String(invoice.creatorUserId).trim().toLowerCase() ===
+      String(currentUser.userId).trim().toLowerCase()
+    );
+  }
+  const issuerName = String(invoice.creator || invoice.manager || '').trim();
+  const userName = String(currentUser.name || '').trim();
+  if (!issuerName || !userName) return true;
+  return issuerName === userName;
+}
+
+/**
+ * Returns true ONLY when `invoice` is an already-saved invoice that belongs to a different staff member.
+ * Unsaved drafts (new invoices) are never locked so staff can create their own slip (2/2, 3/3, ...).
+ */
+export function isOtherStaffInvoiceLocked({ invoice, currentUser, savedInvoices = [] } = {}) {
+  if (!invoice || !currentUser) return false;
+  const invId = invoice.id !== undefined && invoice.id !== null ? String(invoice.id) : '';
+  const invDocId = String(invoice._docId || invoice.docId || '').trim();
+  const isSaved = (Array.isArray(savedInvoices) ? savedInvoices : []).some((s) => {
+    if (!s || typeof s !== 'object') return false;
+    if (invId && s.id !== undefined && s.id !== null && String(s.id) === invId) return true;
+    const sDocId = String(s._docId || s.docId || '').trim();
+    if (invDocId && sDocId && sDocId === invDocId) return true;
+    return false;
+  });
+  if (!isSaved) return false;
+  return !isInvoiceOwnedByUser(invoice, currentUser);
+}
+
+/**
+ * Resolves the issuing staff member's display metadata (creator, manager, warehouse)
+ * so navigating across same-day invoices always reflects the actual issuer's warehouse and name.
+ */
+export function resolveInvoiceIssuerMeta(invoice, { staffList = [], warehouses = [], mainWH = '' } = {}) {
+  const creatorLabel = String(invoice?.creator || invoice?.manager || '시스템').trim() || '시스템';
+  const manager = String(invoice?.manager || invoice?.creator || '').trim();
+  const fallbackMain = mainWH || getMainWarehouseName(warehouses);
+
+  let warehouse = String(invoice?.warehouse || invoice?.outWarehouse || '').trim();
+  if (warehouse && isMainWarehouseName(warehouse, warehouses)) {
+    warehouse = fallbackMain;
+  }
+  if (!warehouse) {
+    const staffs = Array.isArray(staffList) ? staffList : [];
+    const matched = staffs.find(
+      (s) =>
+        s &&
+        (
+          (invoice?.creatorUserId && s.userId && String(s.userId).trim().toLowerCase() === String(invoice.creatorUserId).trim().toLowerCase()) ||
+          (manager && String(s.name || '').trim() === manager) ||
+          (creatorLabel && String(s.name || '').trim() === creatorLabel)
+        )
+    );
+    const staffWH = String(matched?.warehouse || '').trim();
+    if (staffWH && staffWH !== '-') {
+      warehouse = isMainWarehouseName(staffWH, warehouses) ? fallbackMain : staffWH;
+    } else {
+      warehouse = fallbackMain;
+    }
+  }
+  return { creatorLabel, manager, warehouse };
+}

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { FileText, Plus, Search, Trash2, Printer, Save, Wallet, BookOpen, RefreshCw, X, Calendar, ChevronUp, ChevronDown } from 'lucide-react';
+import { FileText, Plus, Search, Trash2, Printer, Save, Wallet, BookOpen, RefreshCw, X, Calendar, ChevronUp, ChevronDown, Lock } from 'lucide-react';
 import { format } from 'date-fns';
 import WindowModal from './WindowModal';
 import PartnerSearchInput from './PartnerSearchInput';
@@ -10,7 +10,10 @@ import { getStaffWarehouse, isMainWarehouse } from '../utils/warehouseUtils';
 import {
   allocateUniqueNumericId,
   computePartnerDayInvoiceNavigation,
-  isPureDepositSalesInvoice
+  isPureDepositSalesInvoice,
+  isInvoiceOwnedByUser,
+  isOtherStaffInvoiceLocked,
+  resolveInvoiceIssuerMeta
 } from '../utils/orderWarehouseUtils';
 import './PurchaseInvoice.css';
 import './SalesManagementCommon.css';
@@ -87,10 +90,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
 
   const staffWH = currentUser?.warehouse || (staffList.find(s => s.name === currentUser?.name)?.warehouse) || '통영';
 
-  // Filter invoices to only show ones created by this user, or the one being edited
-  const mySalesInvoices = (salesInvoices || []).filter(inv => 
-    inv.creator === currentUser?.name || 
-    (editingInvoice && inv.id === editingInvoice.id)
+  // Show ALL staff's active invoices for the same (partner, date) so navigation displays 2/1, 2/2, 3/3 across staff.
+  const mySalesInvoices = (salesInvoices || []).filter(inv =>
+    inv && inv.isDeleted !== true && inv.status !== 'deleted'
   );
 
   // Theme color state
@@ -178,20 +180,14 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     if (editingInvoice) {
       const initialPayments = editingInvoice.payments || { cash: 0, account: 0, card: 0, bill: 0 };
       const initialPaymentList = getInitialPaymentList(editingInvoice);
-      const editingMgr = editingInvoice.manager || currentUser?.name || '';
-      const matchedStaff = (staffList || []).find(s => s.name === editingMgr);
-      const staffWH = matchedStaff?.warehouse;
-      let initialWH = editingInvoice.warehouse || editingInvoice.outWarehouse || '';
-      if (isMainWarehouse(initialWH, warehouses)) {
-        initialWH = mainWH;
-      } else if (!initialWH) {
-        initialWH = isMainWarehouse(staffWH, warehouses) ? mainWH : userWH;
-      }
+      const issuerMeta = resolveInvoiceIssuerMeta(editingInvoice, { staffList, warehouses, mainWH });
       const rawItems = editingInvoice.items;
       const safeItems = Array.isArray(rawItems) ? rawItems : (rawItems && typeof rawItems === 'object' ? Object.values(rawItems) : []);
       return {
         ...editingInvoice,
-        warehouse: initialWH,
+        manager: issuerMeta.manager || editingInvoice.manager || currentUser?.name || '',
+        warehouse: issuerMeta.warehouse || userWH,
+        creator: issuerMeta.creatorLabel || editingInvoice.creator || currentUser?.name || '시스템',
         items: safeItems,
         payments: initialPayments,
         paymentList: initialPaymentList
@@ -212,12 +208,21 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
       payments: { cash: 0, account: 0, card: 0, bill: 0 },
       paymentList: [],
       discount: 0,
-      creator: currentUser?.name || '시스템'
+      creator: currentUser?.name || '시스템',
+      creatorUid: currentUser?.authUid || '',
+      creatorUserId: currentUser?.userId || ''
     };
   });
 
   const currentPartner = partners.find(p => p.name === invoiceData.partner);
   const hideAmount = currentPartner?.hideAmountInInvoice || false;
+
+  const isOtherStaffLocked = isOtherStaffInvoiceLocked({
+    invoice: invoiceData,
+    currentUser,
+    savedInvoices: mySalesInvoices
+  });
+  const activeIssuerMeta = resolveInvoiceIssuerMeta(invoiceData, { staffList, warehouses, mainWH });
 
   const isDepositOnly = Boolean(
     invoiceData?.isDepositOnly ||
@@ -635,6 +640,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     if (updatedInv?.isFromOrder || invoiceData?.isFromOrder) {
       return;
     }
+    if (isOtherStaffLocked || isOtherStaffInvoiceLocked({ invoice: updatedInv, currentUser, savedInvoices: mySalesInvoices })) {
+      return;
+    }
     if (!canIssuePastDateSlip && updatedInv?.date && updatedInv.date < todayStr && (!editingInvoice || updatedInv.date !== editingInvoice.date)) {
       alert('과거일자 전표발행 권한이 없습니다. 당일 또는 미래일자만 발행할 수 있습니다.');
       return;
@@ -647,6 +655,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
 
   const handleManualSave = async () => {
     if (isSaving) return;
+    if (isOtherStaffLocked) {
+      alert('타 직원이 발행한 전표는 조회 전용으로 저장/수정할 수 없습니다.');
+      return;
+    }
     if (!invoiceData.partner) {
       alert('거래처를 선택해주세요.');
       return;
@@ -706,6 +718,8 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
         orderId: null,
         isFromOrder: false,
         creator: currentUser?.name || '시스템',
+        creatorUid: currentUser?.authUid || '',
+        creatorUserId: currentUser?.userId || '',
         manager: currentUser?.name || staffList[0]?.name || '',
         warehouse: userWH
       };
@@ -726,6 +740,8 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
         orderId: null,
         isFromOrder: false,
         creator: currentUser?.name || '시스템',
+        creatorUid: currentUser?.authUid || '',
+        creatorUserId: currentUser?.userId || '',
         manager: currentUser?.name || staffList[0]?.name || '',
         warehouse: userWH
       });
@@ -734,6 +750,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   };
 
   const handleSavePaymentModal = async () => {
+    if (isOtherStaffLocked) {
+      alert('타 직원이 발행한 전표는 조회 전용으로 수정할 수 없습니다.');
+      return;
+    }
     if (!invoiceData.partner) {
       alert('거래처를 먼저 선택해주세요.');
       return;
@@ -894,6 +914,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   };
 
   const handleAddItem = async () => {
+    if (isOtherStaffLocked) {
+      alert('타 직원이 발행한 전표는 조회 전용으로 품목을 추가할 수 없습니다.');
+      return;
+    }
     if (!invoiceData.partner) {
       alert('거래처가 등록되지 않았습니다.');
       return;
@@ -969,6 +993,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   };
 
   const handleUpdateItemPrice = (itemId, val) => {
+    if (isOtherStaffLocked) {
+      alert('타 직원이 발행한 전표는 조회 전용으로 단가를 변경할 수 없습니다.');
+      return;
+    }
     const cleanVal = val.replace(/[^0-9]/g, '');
     const newPrice = cleanVal === '' ? 0 : Number(cleanVal);
     
@@ -996,6 +1024,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   };
 
   const handleItemPriceBlur = (item) => {
+    if (isOtherStaffLocked) return;
     if (!item || !invoiceData?.partner) return;
     const product = products?.find(p => String(p.id) === String(item.productId) || p.name === item.name);
     if (!product) return;
@@ -1008,6 +1037,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   };
 
   const handleUpdateItemQty = (itemId, val) => {
+    if (isOtherStaffLocked) {
+      alert('타 직원이 발행한 전표는 조회 전용으로 수량을 변경할 수 없습니다.');
+      return;
+    }
     const cleanVal = String(val).replace(/[^0-9]/g, '');
     const newQty = cleanVal === '' ? 0 : Number(cleanVal);
     
@@ -1035,6 +1068,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   };
 
   const handleDeleteItem = async (itemId) => {
+    if (isOtherStaffLocked) {
+      alert('타 직원이 발행한 전표는 조회 전용으로 삭제할 수 없습니다.');
+      return;
+    }
     const updatedItems = (invoiceData.items || []).filter(i => i.id !== itemId);
     if (updatedItems.length === 0) {
       const idToDelete = (currentIndex >= 0 && (partnerDayInvoices[currentIndex]?.id || partnerDayInvoices[currentIndex]?._docId || partnerDayInvoices[currentIndex]?.docId)) || invoiceData.id || invoiceData._docId || invoiceData.docId;
@@ -1070,6 +1107,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   };
 
   const handleQuickAddProduct = (prod, customQty = 1) => {
+    if (isOtherStaffLocked) {
+      alert('타 직원이 발행한 전표는 조회 전용으로 품목을 추가할 수 없습니다.');
+      return;
+    }
     if (!invoiceData.partner) {
       alert('거래처를 먼저 선택해주세요.');
       return;
@@ -1376,7 +1417,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                             onClick={() => {
                               if (!dayNav.canGoPrev) return;
                               const prev = dayNav.slots[dayNav.slotIndex - 1];
-                              if (prev) setInvoiceData({ ...prev });
+                              if (prev) {
+                                const meta = resolveInvoiceIssuerMeta(prev, { staffList, warehouses, mainWH });
+                                setInvoiceData({ ...prev, manager: meta.manager || prev.manager, warehouse: meta.warehouse || prev.warehouse, creator: meta.creatorLabel || prev.creator });
+                              }
                             }}
                             style={{ padding: '2px 6px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff', cursor: !dayNav.canGoPrev ? 'not-allowed' : 'pointer' }}
                           >◀</button>
@@ -1386,7 +1430,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                             onClick={() => {
                               if (!dayNav.canGoNext) return;
                               const nxt = dayNav.slots[dayNav.slotIndex + 1];
-                              if (nxt) setInvoiceData({ ...nxt });
+                              if (nxt) {
+                                const meta = resolveInvoiceIssuerMeta(nxt, { staffList, warehouses, mainWH });
+                                setInvoiceData({ ...nxt, manager: meta.manager || nxt.manager, warehouse: meta.warehouse || nxt.warehouse, creator: meta.creatorLabel || nxt.creator });
+                              }
                             }}
                             style={{ padding: '2px 6px', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#fff', cursor: !dayNav.canGoNext ? 'not-allowed' : 'pointer' }}
                           >▶</button>
@@ -1395,8 +1442,13 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     )}
                     <div style={{ borderTop: '1px solid #f1f5f9', marginTop: '4px' }}>
                       <button
+                        disabled={isOtherStaffLocked}
                         onClick={async () => {
                           setIsMenuOpen(false);
+                          if (isOtherStaffLocked) {
+                            alert('타 직원이 발행한 전표는 조회 전용으로 삭제할 수 없습니다.');
+                            return;
+                          }
                           const confirmed = await openConfirm({
                             title: '전표 삭제 확인',
                             message: '현재 전표를 완전히 삭제하시겠습니까?',
@@ -1416,7 +1468,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                             onClose && onClose();
                           }
                         }}
-                        style={{ width: '100%', padding: '8px 14px', background: 'none', border: 'none', textAlign: 'left', fontSize: '0.82rem', fontWeight: 600, color: '#ef4444', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
+                        style={{ width: '100%', padding: '8px 14px', background: 'none', border: 'none', textAlign: 'left', fontSize: '0.82rem', fontWeight: 600, color: isOtherStaffLocked ? '#94a3b8' : '#ef4444', cursor: isOtherStaffLocked ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: '8px', opacity: isOtherStaffLocked ? 0.55 : 1 }}
                       >
                         <Trash2 size={14} color="#ef4444" /> 전표 삭제
                       </button>
@@ -1436,6 +1488,27 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                   hideReceivables={true}
                   placeholder="거래처 검색..."
                   onChange={(val) => {
+                    if (isOtherStaffLocked) {
+                      setInvoiceData(prev => ({
+                        ...prev,
+                        id: allocateUniqueNumericId(salesInvoices, Date.now()),
+                        partner: val,
+                        items: [],
+                        receivedAmount: 0,
+                        payments: { cash: 0, account: 0, card: 0, bill: 0 },
+                        paymentList: [],
+                        discount: 0,
+                        salesOrderId: null,
+                        orderId: null,
+                        isFromOrder: false,
+                        creator: currentUser?.name || '시스템',
+                        creatorUid: currentUser?.authUid || '',
+                        creatorUserId: currentUser?.userId || '',
+                        manager: currentUser?.name || staffList[0]?.name || '',
+                        warehouse: userWH
+                      }));
+                      return;
+                    }
                     const updatedInvoice = { ...invoiceData, partner: val };
                     setInvoiceData(updatedInvoice);
                     if (updatedInvoice.items && updatedInvoice.items.length > 0) {
@@ -1444,18 +1517,25 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                   }} 
                   onSelect={(partner) => {
                     setPendingNewInvoice(null);
-                    const stack = mySalesInvoices.filter(inv =>
+                    const allStack = mySalesInvoices.filter(inv =>
                       !isPureDepositSalesInvoice(inv) &&
                       inv.partner === partner.name &&
                       inv.date === invoiceData.date
                     );
-                    if (stack.length > 0 && !editingInvoice) {
-                      const lastSaved = stack[stack.length - 1];
-                      setInvoiceData({ ...lastSaved });
+                    const ownStack = allStack.filter(inv => isInvoiceOwnedByUser(inv, currentUser));
+                    if (ownStack.length > 0 && !editingInvoice) {
+                      const lastSaved = ownStack[ownStack.length - 1];
+                      const meta = resolveInvoiceIssuerMeta(lastSaved, { staffList, warehouses, mainWH });
+                      setInvoiceData({
+                        ...lastSaved,
+                        manager: meta.manager || lastSaved.manager,
+                        warehouse: meta.warehouse || lastSaved.warehouse,
+                        creator: meta.creatorLabel || lastSaved.creator
+                      });
                     } else {
                       const targetMgr = currentUser?.name || invoiceData.manager;
-                      setInvoiceData(prev => ({
-                        ...prev,
+                      const freshDraft = {
+                        ...invoiceData,
                         id: allocateUniqueNumericId(salesInvoices, Date.now()),
                         partner: partner.name,
                         manager: targetMgr,
@@ -1468,8 +1548,14 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                         salesOrderId: null,
                         orderId: null,
                         isFromOrder: false,
-                        creator: currentUser?.name || '시스템'
-                      }));
+                        creator: currentUser?.name || '시스템',
+                        creatorUid: currentUser?.authUid || '',
+                        creatorUserId: currentUser?.userId || ''
+                      };
+                      if (allStack.length > 0 && !editingInvoice) {
+                        setPendingNewInvoice(freshDraft);
+                      }
+                      setInvoiceData(freshDraft);
                     }
                     productInputRef.current?.focus();
                   }}
@@ -1499,7 +1585,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     onClick={() => {
                       if (!dayNav.canGoPrev) return;
                       const prev = dayNav.slots[dayNav.slotIndex - 1];
-                      if (prev) setInvoiceData({ ...prev });
+                      if (prev) {
+                        const meta = resolveInvoiceIssuerMeta(prev, { staffList, warehouses, mainWH });
+                        setInvoiceData({ ...prev, manager: meta.manager || prev.manager, warehouse: meta.warehouse || prev.warehouse, creator: meta.creatorLabel || prev.creator });
+                      }
                     }}
                     style={{ background: 'none', border: 'none', padding: '0 3px', cursor: !dayNav.canGoPrev ? 'not-allowed' : 'pointer', color: !dayNav.canGoPrev ? '#93c5fd' : '#1d4ed8', fontWeight: 900 }}
                   >◀</button>
@@ -1510,7 +1599,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     onClick={() => {
                       if (!dayNav.canGoNext) return;
                       const nxt = dayNav.slots[dayNav.slotIndex + 1];
-                      if (nxt) setInvoiceData({ ...nxt });
+                      if (nxt) {
+                        const meta = resolveInvoiceIssuerMeta(nxt, { staffList, warehouses, mainWH });
+                        setInvoiceData({ ...nxt, manager: meta.manager || nxt.manager, warehouse: meta.warehouse || nxt.warehouse, creator: meta.creatorLabel || nxt.creator });
+                      }
                     }}
                     style={{ background: 'none', border: 'none', padding: '0 3px', cursor: !dayNav.canGoNext ? 'not-allowed' : 'pointer', color: !dayNav.canGoNext ? '#93c5fd' : '#1d4ed8', fontWeight: 900 }}
                   >▶</button>
@@ -1542,6 +1634,24 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
               </button>
             </div>
 
+            {isOtherStaffLocked && (
+              <div style={{
+                backgroundColor: '#fffbeb',
+                border: '1px solid #fcd34d',
+                borderRadius: '6px',
+                padding: '6px 8px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                color: '#92400e',
+                fontSize: '0.73rem',
+                fontWeight: 700
+              }}>
+                <Lock size={13} style={{ flexShrink: 0 }} />
+                <span>타 직원 발행 전표 (발행: {activeIssuerMeta.creatorLabel} · 창고: {activeIssuerMeta.warehouse}) — 조회 전용입니다.</span>
+              </div>
+            )}
+
             {/* Collapsible Date Navigation & Vehicle Selection (기본값: 가리기) */}
             {showDateVehicle && (
               <div style={{
@@ -1558,7 +1668,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                 <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flex: 1 }}>
                   <DateNavButton
                     direction="prev"
+                    disabled={isOtherStaffLocked}
                     onClick={() => {
+                      if (isOtherStaffLocked) return;
                       const newDate = addDays(invoiceData.date, -1);
                       if (!canIssuePastDateSlip && newDate < todayStr) {
                         alert('과거일자 전표발행 권한이 없습니다.');
@@ -1573,7 +1685,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     type="date"
                     value={invoiceData.date}
                     min={!canIssuePastDateSlip ? todayStr : undefined}
+                    disabled={isOtherStaffLocked}
                     onChange={(e) => {
+                      if (isOtherStaffLocked) return;
                       const newDate = e.target.value;
                       if (!canIssuePastDateSlip && newDate < todayStr) {
                         alert('과거일자 전표발행 권한이 없습니다.');
@@ -1589,8 +1703,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                       padding: '4px 6px',
                       fontSize: '0.82rem',
                       fontWeight: 700,
-                      color: '#0f172a',
-                      backgroundColor: '#ffffff',
+                      color: isOtherStaffLocked ? '#94a3b8' : '#0f172a',
+                      backgroundColor: isOtherStaffLocked ? '#f1f5f9' : '#ffffff',
+                      cursor: isOtherStaffLocked ? 'not-allowed' : 'pointer',
                       height: '34px',
                       textAlign: 'center',
                       outline: 'none',
@@ -1599,7 +1714,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                   />
                   <DateNavButton
                     direction="next"
+                    disabled={isOtherStaffLocked}
                     onClick={() => {
+                      if (isOtherStaffLocked) return;
                       const newDate = addDays(invoiceData.date, 1);
                       const updatedInvoice = { ...invoiceData, date: newDate };
                       setInvoiceData(updatedInvoice);
@@ -1610,7 +1727,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
 
                 <select
                   value={invoiceData.warehouse}
+                  disabled={isOtherStaffLocked}
                   onChange={(e) => {
+                    if (isOtherStaffLocked) return;
                     const updatedInvoice = { ...invoiceData, warehouse: e.target.value };
                     setInvoiceData(updatedInvoice);
                     if (updatedInvoice.items?.length > 0) handleAutoSave(updatedInvoice);
@@ -1621,8 +1740,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     padding: '4px 8px',
                     fontSize: '0.82rem',
                     fontWeight: 700,
-                    color: '#0f172a',
-                    backgroundColor: '#ffffff',
+                    color: isOtherStaffLocked ? '#64748b' : '#0f172a',
+                    backgroundColor: isOtherStaffLocked ? '#f1f5f9' : '#ffffff',
+                    cursor: isOtherStaffLocked ? 'not-allowed' : 'pointer',
                     height: '34px',
                     maxWidth: '150px',
                     outline: 'none'
@@ -1671,15 +1791,18 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     type="text"
                     lang="ko"
                     autoComplete="off"
-                    placeholder="상품 입력"
+                    disabled={isOtherStaffLocked}
+                    placeholder={isOtherStaffLocked ? "타 직원 전표 (조회 전용)" : "상품 입력"}
                     value={searchItem}
                     onChange={(e) => {
+                      if (isOtherStaffLocked) return;
                       setSearchItem(e.target.value);
                       setSelectedProduct(null);
                       setShowProductSuggestions(true);
                     }}
-                    onFocus={() => searchItem && setShowProductSuggestions(true)}
+                    onFocus={() => !isOtherStaffLocked && searchItem && setShowProductSuggestions(true)}
                     onKeyDown={(e) => {
+                      if (isOtherStaffLocked) return;
                       if (e.key === 'ArrowDown') {
                         e.preventDefault();
                         setProductSelectedIndex(prev => (prev < productSuggestions.length - 1 ? prev + 1 : prev));
@@ -1701,13 +1824,14 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     style={{
                       width: '100%',
                       height: '36px',
-                      border: '2px solid #f97316',
+                      border: `2px solid ${isOtherStaffLocked ? '#cbd5e1' : '#f97316'}`,
                       borderRadius: '6px',
                       padding: '0 10px',
                       fontSize: '0.86rem',
                       fontWeight: 700,
-                      color: '#0f172a',
-                      backgroundColor: '#ffffff',
+                      color: isOtherStaffLocked ? '#94a3b8' : '#0f172a',
+                      backgroundColor: isOtherStaffLocked ? '#f1f5f9' : '#ffffff',
+                      cursor: isOtherStaffLocked ? 'not-allowed' : 'text',
                       boxSizing: 'border-box',
                       outline: 'none',
                       boxShadow: '0 0 0 1px rgba(249, 115, 22, 0.2)'
@@ -1743,7 +1867,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
               </div>
 
               {/* Autocomplete Suggestions Dropdown */}
-              {showProductSuggestions && productSuggestions.length > 0 && (
+              {!isOtherStaffLocked && showProductSuggestions && productSuggestions.length > 0 && (
                 <div
                   ref={productListRef}
                   style={{
@@ -1889,12 +2013,14 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     </div>
                     <button
                       type="button"
+                      disabled={isOtherStaffLocked}
                       onClick={() => handleDeleteItem(item.id)}
                       style={{
                         background: 'none',
                         border: 'none',
-                        cursor: 'pointer',
+                        cursor: isOtherStaffLocked ? 'not-allowed' : 'pointer',
                         color: '#ef4444',
+                        opacity: isOtherStaffLocked ? 0.3 : 1,
                         padding: '2px 4px',
                         display: 'flex',
                         alignItems: 'center',
@@ -1922,6 +2048,8 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                             </span>
                             <input
                               type="text"
+                              readOnly={isOtherStaffLocked}
+                              disabled={isOtherStaffLocked}
                               value={item.price !== undefined && item.price !== null ? Number(item.price).toLocaleString() : ''}
                               onChange={(e) => handleUpdateItemPrice(item.id, e.target.value)}
                               onBlur={() => handleItemPriceBlur(item)}
@@ -1936,8 +2064,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                                 borderRadius: '4px',
                                 fontSize: '0.8rem',
                                 fontWeight: 700,
-                                color: isSpRow ? '#1e40af' : '#0f172a',
-                                backgroundColor: isSpRow ? '#eff6ff' : '#ffffff',
+                                color: isOtherStaffLocked ? '#94a3b8' : (isSpRow ? '#1e40af' : '#0f172a'),
+                                backgroundColor: isOtherStaffLocked ? '#f1f5f9' : (isSpRow ? '#eff6ff' : '#ffffff'),
+                                cursor: isOtherStaffLocked ? 'not-allowed' : 'text',
                                 outline: 'none'
                               }}
                             />
@@ -1950,6 +2079,8 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                       <span style={{ fontSize: '0.72rem', color: '#64748b' }}>수량:</span>
                       <input
                         type="text"
+                        readOnly={isOtherStaffLocked}
+                        disabled={isOtherStaffLocked}
                         value={item.qty !== undefined && item.qty !== null ? item.qty : ''}
                         onChange={(e) => handleUpdateItemQty(item.id, e.target.value)}
                         style={{
@@ -1962,8 +2093,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                           borderRadius: '4px',
                           fontSize: '0.8rem',
                           fontWeight: 700,
-                          color: '#0f172a',
-                          backgroundColor: '#ffffff',
+                          color: isOtherStaffLocked ? '#94a3b8' : '#0f172a',
+                          backgroundColor: isOtherStaffLocked ? '#f1f5f9' : '#ffffff',
+                          cursor: isOtherStaffLocked ? 'not-allowed' : 'text',
                           outline: 'none'
                         }}
                       />
@@ -2113,14 +2245,14 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
 
             <button
               type="button"
-              disabled={isSaving}
+              disabled={isSaving || isOtherStaffLocked}
               className="mobile-primary-action"
               onClick={handleManualSave}
               style={{
                 height: '42px',
                 borderRadius: '6px',
                 border: 'none',
-                backgroundColor: isSaving ? '#94a3b8' : themeColor,
+                backgroundColor: (isSaving || isOtherStaffLocked) ? '#94a3b8' : themeColor,
                 color: '#ffffff',
                 fontSize: '0.8rem',
                 fontWeight: 800,
@@ -2128,11 +2260,12 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: '4px',
-                cursor: isSaving ? 'not-allowed' : 'pointer',
+                cursor: (isSaving || isOtherStaffLocked) ? 'not-allowed' : 'pointer',
+                opacity: isOtherStaffLocked ? 0.6 : 1,
                 boxShadow: '0 1px 3px rgba(0,0,0,0.1)'
               }}
             >
-              <Save size={15} /> {isSaving ? '저장중' : '전표저장'}
+              <Save size={15} /> {isSaving ? '저장중' : (isOtherStaffLocked ? '조회전용' : '전표저장')}
             </button>
           </div>
 
