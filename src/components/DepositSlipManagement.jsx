@@ -72,11 +72,6 @@ const DepositSlipManagement = ({
     if (preset === '오늘') {
       start = fmt(cur);
       end = fmt(cur);
-    } else if (preset === '어제') {
-      const yDate = new Date(cur);
-      yDate.setDate(curD - 1);
-      start = fmt(yDate);
-      end = fmt(yDate);
     } else if (preset === '1주일') {
       const wDate = new Date(cur);
       wDate.setDate(curD - 7);
@@ -702,7 +697,7 @@ const DepositSlipManagement = ({
         <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
           {/* Quick Date */}
           <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', paddingBottom: '4px' }}>
-            {['오늘', '어제', '1주일', '당월', '전체'].map(p => (
+            {['오늘', '1주일', '당월', '전체'].map(p => (
               <button
                 key={p}
                 onClick={() => handlePresetDate(p)}
