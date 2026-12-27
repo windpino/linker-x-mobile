@@ -3,6 +3,7 @@ import {
   ChevronLeft, ChevronRight, Plus, Settings, Lock, Unlock, ChevronDown, Filter
 } from 'lucide-react';
 import { playMenuClickSound } from '../utils/audio';
+import { getKoreanHolidayName } from '../utils/koreanHolidaysUtils';
 import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, isSameMonth, isSameDay, addDays, addMonths, subMonths } from 'date-fns';
 import { ko } from 'date-fns/locale';
 import { canUserViewSchedule, getScheduleScopeMeta } from '../utils/scheduleVisibility';
@@ -415,6 +416,8 @@ const Calendar = ({
           const daySchedules = filterSchedulesForDateStr(dayStr);
           const isToday = isSameDay(d, new Date());
           const hasHoliday = daySchedules.some(s => s.type === '휴무일');
+          const koreanHolidayName = getKoreanHolidayName(dayStr);
+          const isRedDay = isSunday || Boolean(koreanHolidayName);
 
           return (
             <div
@@ -431,7 +434,11 @@ const Calendar = ({
                 justifyContent: 'flex-start',
                 overflow: 'hidden',
                 minHeight: '56px',
-                backgroundColor: hasHoliday ? 'rgba(239, 68, 68, 0.08)' : (isSelected ? 'rgba(59, 130, 246, 0.1)' : '#ffffff'),
+                backgroundColor: hasHoliday
+                  ? 'rgba(239, 68, 68, 0.08)'
+                  : (isSelected
+                      ? 'rgba(59, 130, 246, 0.1)'
+                      : (koreanHolidayName ? 'rgba(239, 68, 68, 0.05)' : '#ffffff')),
                 border: `1px solid ${isSelected ? '#3b82f6' : '#e2e8f0'}`,
                 borderRadius: '4px',
                 cursor: 'pointer',
@@ -442,17 +449,35 @@ const Calendar = ({
               }}
             >
               {/* 날짜 숫자 */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '2px', minWidth: 0 }}>
                 <div 
-                  className={`day-number ${isSunday ? 'sunday' : ''} ${isToday ? 'today' : ''}`}
+                  className={`day-number ${isRedDay ? 'sunday' : ''} ${isToday ? 'today' : ''}`}
                   style={{
                     fontSize: '0.72rem',
                     fontWeight: isToday ? '800' : '700',
-                    color: isToday ? '#2563eb' : (isSunday ? '#ef4444' : (isSaturday ? '#2563eb' : '#1e293b'))
+                    color: isToday ? '#2563eb' : (isRedDay ? '#ef4444' : (isSaturday ? '#2563eb' : '#1e293b')),
+                    flexShrink: 0
                   }}
                 >
                   <span className="day-number-val">{format(d, 'd')}</span>
                 </div>
+                {koreanHolidayName && (
+                  <span
+                    title={koreanHolidayName}
+                    style={{
+                      fontSize: '0.56rem',
+                      fontWeight: 700,
+                      color: '#dc2626',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      minWidth: 0,
+                      lineHeight: 1.1
+                    }}
+                  >
+                    {koreanHolidayName}
+                  </span>
+                )}
               </div>
 
               {/* 일정 목록 (한 줄 말줄임 표시) */}
