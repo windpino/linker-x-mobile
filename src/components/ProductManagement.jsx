@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { Package, Printer, Download, Search, Plus, Edit2, Trash2, Tag, Grid, Settings, Check, Save, X } from 'lucide-react';
+import { Package, Printer, Download, Search, Plus, Edit2, Trash2, Tag, Grid, Settings, Check, Save, X, Sparkles } from 'lucide-react';
 import WindowModal from './WindowModal';
 import ProductRegistration from './ProductRegistration';
 import ProductCategoryModal from './ProductCategoryModal';
+import ProductCategoryAutoClassifyModal from './ProductCategoryAutoClassifyModal';
 import ProductSettingsModal from './ProductSettingsModal';
+import { applyCategoryProposals } from '../utils/productCategoryClassifier';
 import { exportToExcel } from '../utils/excelUtils';
 import { saveBundle, setLocalBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
 import { canWriteBundle, prepareSessionScope } from '../auth/sessionScope';
@@ -86,6 +88,8 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
   }, [colWidths]);
   const [isRegistrationOpen, setIsRegistrationOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [isAutoClassifyOpen, setIsAutoClassifyOpen] = useState(false);
+  const [classifyNotice, setClassifyNotice] = useState(null);
   const [editingProduct, setEditingProduct] = useState(null);
   const [selectedLargeId, setSelectedLargeId] = useState('전체');
   const [selectedMediumId, setSelectedMediumId] = useState('전체');
@@ -482,12 +486,75 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
     }
   };
 
+  const handleApplyAutoClassify = async (proposals) => {
+    if (!hasWritePermission()) {
+      setClassifyNotice({ type: 'error', text: '마스터 데이터의 수정/삭제 권한이 없습니다.' });
+      return;
+    }
+    try {
+      const companyId = currentUser?.companyId;
+      const { nextProducts, updatedCount } = applyCategoryProposals({
+        products,
+        proposals,
+        companyId
+      });
+      if (updatedCount === 0) {
+        setIsAutoClassifyOpen(false);
+        return;
+      }
+      const persistRes = await persistProductsCollection({
+        companyId,
+        nextProducts,
+        setProducts,
+        currentUser,
+        saveBundleFn: saveBundle,
+        setLocalBundleFn: setLocalBundle,
+        canWriteBundleFn: canWriteBundle,
+        prepareSessionScopeFn: prepareSessionScope,
+        filterFn: filterBundleListForCompany,
+        sanitizer: withoutSecrets
+      });
+      setIsAutoClassifyOpen(false);
+      setHasSearched(true);
+      setClassifyNotice(
+        persistRes.syncedRemotely
+          ? { type: 'success', text: `총 ${updatedCount}개 품목의 카테고리 분류가 저장되었습니다.` }
+          : { type: 'error', text: `화면에 ${updatedCount}건 반영되었으나 서버 동기화에 실패했습니다.` }
+      );
+    } catch (err) {
+      console.error('Mobile auto classify save error:', err);
+      setClassifyNotice({ type: 'error', text: `카테고리 일괄 저장 오류: ${err?.message || ''}` });
+    }
+  };
+
   return (
     <>
       <WindowModal title="품목 등록/관리" onClose={onClose} width="1100px" contentPadding="0" noScroll>
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%', flex: 1, minHeight: 0 }}>
           {/* Header & Filters Section */}
           <div style={{ padding: '12px 14px', borderBottom: '1px solid #e2e8f0', backgroundColor: '#fff', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {classifyNotice && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '6px',
+                  padding: '6px 10px',
+                  borderRadius: '8px',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  backgroundColor: classifyNotice.type === 'error' ? '#fef2f2' : '#ecfdf5',
+                  border: `1px solid ${classifyNotice.type === 'error' ? '#fecaca' : '#a7f3d0'}`,
+                  color: classifyNotice.type === 'error' ? '#b91c1c' : '#047857'
+                }}
+              >
+                <span>{classifyNotice.text}</span>
+                <button type="button" onClick={() => setClassifyNotice(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', display: 'flex' }}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
             {/* Top Bar: Title & Main Action */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
@@ -607,6 +674,25 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
                 }}
               >
                 <Plus size={13} strokeWidth={2.5} /> 카테고리 관리
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!hasWritePermission()) {
+                    setClassifyNotice({ type: 'error', text: '마스터 데이터의 수정/삭제 권한이 없습니다.' });
+                    return;
+                  }
+                  setIsAutoClassifyOpen(true);
+                }}
+                style={{
+                  gridColumn: '1 / -1',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px',
+                  padding: '6px 10px', borderRadius: '6px', border: '1px solid #a5b4fc',
+                  backgroundColor: '#eef2ff', color: '#4338ca', fontSize: '0.76rem',
+                  fontWeight: 700, cursor: 'pointer'
+                }}
+              >
+                <Sparkles size={13} /> 카테고리 자동분류
               </button>
             </div>
 
@@ -1107,6 +1193,14 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
           currentUser={currentUser}
         />
       )}
+
+      <ProductCategoryAutoClassifyModal
+        isOpen={isAutoClassifyOpen}
+        onClose={() => setIsAutoClassifyOpen(false)}
+        products={products}
+        categories={categories}
+        onApply={handleApplyAutoClassify}
+      />
 
       {isSettingsOpen && (
         <ProductSettingsModal

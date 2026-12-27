@@ -1,0 +1,442 @@
+const PLACEHOLDER_NAMES = new Set(['', '미분류', '미지정', '-', '없음', '선택안함']);
+
+const DOMAIN_KEYWORD_RULES = [
+  {
+    key: 'live_bait',
+    productKeywords: [
+      '청개비', '습청', '혼무시', '참갯지렁이', '청지렁이', '홍개비', '백개비',
+      '민물새우', '호래기', '미꾸라지', '지렁이', '개불', '갯지렁이', '생미끼',
+      '생물', '활어', '쏙', '모래무지', '게고동', '고동', '참게', '돌게', '홍합', '바지락'
+    ],
+    categoryRegex: /(생물|생미끼|지렁이|갯지렁이|활어)/i
+  },
+  {
+    key: 'krill_frozen',
+    productKeywords: [
+      '크릴', '특a', '특칠', '백크릴', '적크릴', '가공크릴', '각크릴', '블럭크릴',
+      '깐새우', '짠새우', '새우', '오징어', '고등어', '전갱이', '멸치', '꼴뚜기',
+      '곤쟁이', '냉동', '꽁치', '고등어살', '정어리', '갈치', '참돔살', '학꽁치'
+    ],
+    categoryRegex: /(크릴|냉동|새우|미끼)/i
+  },
+  {
+    key: 'powder_groundbait',
+    productKeywords: [
+      '파우다', '파우더', '집어제', '감성천하', '감천', '지누', '지천', '압맥',
+      '압보', '보리', '옥수수', '빵가루', '어분', '글루텐', '떡밥', '밑밥',
+      '배합', '원투', '벵에', '참돔', '돌돔', '파워', '집어', '곡물', '사료'
+    ],
+    categoryRegex: /(파우다|파우더|집어제|밑밥|곡물|떡밥|배합)/i
+  },
+  {
+    key: 'ice',
+    productKeywords: [
+      '얼음', '벽돌얼음', '판빙', '각얼음', '칵테일얼음', '드라이아이스', '보냉', '아이스팩'
+    ],
+    categoryRegex: /(얼음|빙|아이스)/i
+  },
+  {
+    key: 'tackle_accessories',
+    productKeywords: [
+      '바늘', '원줄', '목줄', '도래', '봉돌', '가위', '집게', '뜰채', '두레박',
+      '밑밥통', '주걱', '장갑', '케미', '에기', '루어', '지그헤드', '메탈', '스푼',
+      '호스', '기포기', '소품', '채비', '용품', '구슬', '찌멈춤', '수중찌', '막대찌', '구멍찌', '웜', '납'
+    ],
+    categoryRegex: /(소품|채비|용품|도구|장비|루어)/i
+  },
+  {
+    key: 'food_drink',
+    productKeywords: [
+      '음료', '생수', '커피', '라면', '간식', '식품', '과자', '사탕', '물'
+    ],
+    categoryRegex: /(음료|식품|간식)/i
+  },
+  {
+    key: 'packaging',
+    productKeywords: [
+      '박스', '스티로폼', '아이스박스', '봉투', '포장', '테이프', '비닐'
+    ],
+    categoryRegex: /(박스|포장|자재)/i
+  }
+];
+
+function norm(val) {
+  return String(val || '').trim().toLowerCase();
+}
+
+function isPlaceholder(val) {
+  return PLACEHOLDER_NAMES.has(norm(val));
+}
+
+function tokenizeText(text) {
+  const cleaned = String(text || '')
+    .toLowerCase()
+    .replace(/[()[\]{}<>,./\\:;'"!?~`@#$%^&*+=|_-]+/g, ' ');
+  return cleaned
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 1);
+}
+
+function inferLevel(cat, byId) {
+  const explicit = Number(cat?.level);
+  if (explicit === 1 || explicit === 2 || explicit === 3) return explicit;
+  if (!cat?.parentId) return 1;
+  const parent = byId.get(String(cat.parentId));
+  if (!parent) return 1;
+  const parentLevel = Number(parent.level);
+  if (parentLevel === 1 || !parent.parentId) return 2;
+  return 3;
+}
+
+export function buildCategoryPaths(categories = []) {
+  const list = (Array.isArray(categories) ? categories : []).filter(
+    (c) => c && !c.isDeleted && String(c.name || '').trim()
+  );
+  const byId = new Map();
+  list.forEach((c) => {
+    byId.set(String(c.id), c);
+  });
+
+  const paths = list.map((cat) => {
+    const chain = [];
+    const seen = new Set();
+    let curr = cat;
+    while (curr && !seen.has(String(curr.id))) {
+      seen.add(String(curr.id));
+      chain.unshift(curr);
+      if (!curr.parentId) break;
+      curr = byId.get(String(curr.parentId)) || null;
+    }
+
+    const level = inferLevel(cat, byId);
+    let categoryLarge = '';
+    let categoryMedium = '';
+    let categorySmall = '';
+
+    if (chain.length === 1) {
+      categoryLarge = String(chain[0].name).trim();
+    } else if (chain.length === 2) {
+      categoryLarge = String(chain[0].name).trim();
+      categoryMedium = String(chain[1].name).trim();
+    } else if (chain.length >= 3) {
+      categoryLarge = String(chain[0].name).trim();
+      categoryMedium = String(chain[1].name).trim();
+      categorySmall = String(chain[2].name).trim();
+    }
+
+    const category = categorySmall || categoryMedium || categoryLarge || String(cat.name).trim();
+    const fullPath = [categoryLarge, categoryMedium, categorySmall].filter(Boolean).join(' > ');
+
+    return {
+      id: cat.id,
+      name: String(cat.name).trim(),
+      level,
+      parentId: cat.parentId ?? null,
+      order: cat.order ?? 0,
+      categoryLarge,
+      categoryMedium,
+      categorySmall,
+      category,
+      fullPath
+    };
+  });
+
+  return paths.sort((a, b) => {
+    if (a.categoryLarge !== b.categoryLarge) return a.categoryLarge.localeCompare(b.categoryLarge, 'ko');
+    if (a.categoryMedium !== b.categoryMedium) return a.categoryMedium.localeCompare(b.categoryMedium, 'ko');
+    return a.categorySmall.localeCompare(b.categorySmall, 'ko');
+  });
+}
+
+export function getProductCategoryLabel(product) {
+  if (!product || typeof product !== 'object') return '미분류';
+  const parts = [product.categoryLarge, product.categoryMedium, product.categorySmall]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v && !isPlaceholder(v));
+  if (parts.length > 0) return parts.join(' > ');
+  const single = String(product.category || '').trim();
+  if (single && !isPlaceholder(single)) return single;
+  return '미분류';
+}
+
+export function isProductUncategorized(product, validCategoryNamesSet = null) {
+  if (!product || typeof product !== 'object') return true;
+  const fields = [
+    product.categoryLarge,
+    product.categoryMedium,
+    product.categorySmall,
+    product.category
+  ]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v && !isPlaceholder(v));
+
+  if (fields.length === 0) return true;
+  if (validCategoryNamesSet && validCategoryNamesSet.size > 0) {
+    const anyValid = fields.some((raw) => {
+      const normalized = norm(raw);
+      if (validCategoryNamesSet.has(normalized)) return true;
+      if (raw.includes('>')) {
+        return raw.split('>').some((part) => validCategoryNamesSet.has(norm(part)));
+      }
+      return false;
+    });
+    return !anyValid;
+  }
+  return false;
+}
+
+function buildValidCategoryPathFromProduct(product, pathsByFull, pathsByLeafName) {
+  const parts = [product.categoryLarge, product.categoryMedium, product.categorySmall]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v && !isPlaceholder(v));
+  if (parts.length > 0) {
+    const fullKey = norm(parts.join(' > '));
+    if (pathsByFull.has(fullKey)) return pathsByFull.get(fullKey);
+    const deepest = norm(parts[parts.length - 1]);
+    if (pathsByLeafName.has(deepest)) return pathsByLeafName.get(deepest);
+  }
+  const single = String(product.category || '').trim();
+  if (single && !isPlaceholder(single)) {
+    const singleKey = norm(single);
+    if (pathsByFull.has(singleKey)) return pathsByFull.get(singleKey);
+    if (pathsByLeafName.has(singleKey)) return pathsByLeafName.get(singleKey);
+  }
+  return null;
+}
+
+function containsKeyword(haystackLower, tokensSet, kw) {
+  const kwLower = norm(kw);
+  if (!kwLower) return false;
+  if (kwLower.length <= 1) {
+    return tokensSet.has(kwLower);
+  }
+  return haystackLower.includes(kwLower);
+}
+
+function pickBestCategoryPath(candidates) {
+  if (!candidates || candidates.length === 0) return null;
+  return [...candidates].sort((a, b) => {
+    if (b.level !== a.level) return b.level - a.level;
+    return b.name.length - a.name.length;
+  })[0];
+}
+
+export function classifyProductsToCategories({
+  products = [],
+  categories = [],
+  mode = 'unclassified'
+} = {}) {
+  const categoryPaths = buildCategoryPaths(categories);
+  const validNameSet = new Set(categoryPaths.map((cp) => norm(cp.name)));
+  const pathsByFull = new Map();
+  const pathsByLeafName = new Map();
+
+  categoryPaths.forEach((cp) => {
+    pathsByFull.set(norm(cp.fullPath), cp);
+    const leafKey = norm(cp.name);
+    if (!pathsByLeafName.has(leafKey) || cp.level > pathsByLeafName.get(leafKey).level) {
+      pathsByLeafName.set(leafKey, cp);
+    }
+  });
+
+  const fallbackEtcCategory =
+    categoryPaths.find((cp) => norm(cp.name) === '기타' && cp.level === 1) ||
+    categoryPaths.find((cp) => norm(cp.name).includes('기타')) ||
+    null;
+
+  const activeProducts = (Array.isArray(products) ? products : []).filter(
+    (p) => p && !p.isDeleted
+  );
+
+  // Learn token -> category path frequencies from already-classified products
+  const tokenToPathCounts = new Map();
+  if (categoryPaths.length > 0) {
+    activeProducts.forEach((p) => {
+      if (isProductUncategorized(p, validNameSet)) return;
+      const cp = buildValidCategoryPathFromProduct(p, pathsByFull, pathsByLeafName);
+      if (!cp) return;
+      const sourceText = [p.name, p.abbreviation, p.manufacturer].filter(Boolean).join(' ');
+      const uniqueTokens = new Set(tokenizeText(sourceText).filter((t) => t.length >= 2));
+      uniqueTokens.forEach((tok) => {
+        if (!tokenToPathCounts.has(tok)) tokenToPathCounts.set(tok, new Map());
+        const m = tokenToPathCounts.get(tok);
+        m.set(cp.fullPath, (m.get(cp.fullPath) || 0) + 1);
+      });
+    });
+  }
+
+  const targetProducts =
+    mode === 'all'
+      ? activeProducts
+      : activeProducts.filter((p) => isProductUncategorized(p, validNameSet));
+
+  const proposals = targetProducts.map((product) => {
+    const currentLabel = getProductCategoryLabel(product);
+    const searchableRaw = [
+      product.name,
+      product.abbreviation,
+      product.spec,
+      product.manufacturer,
+      product.memo
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const searchableLower = norm(searchableRaw);
+    const tokens = tokenizeText(searchableRaw);
+    const tokensSet = new Set(tokens);
+
+    let suggested = null;
+    let confidence = 'none';
+    let reason = '미매칭';
+
+    if (categoryPaths.length > 0) {
+      // 1. Direct registered category name match
+      const directMatches = categoryPaths.filter((cp) => {
+        if (norm(cp.name) === '기타' || norm(cp.name) === '전체') return false;
+        return containsKeyword(searchableLower, tokensSet, cp.name);
+      });
+      if (directMatches.length > 0) {
+        suggested = pickBestCategoryPath(directMatches);
+        confidence = 'high';
+        reason = '카테고리명 일치';
+      }
+
+      // 2. Existing classified product pattern learning
+      if (!suggested) {
+        const nameTokens = new Set(
+          tokenizeText([product.name, product.abbreviation, product.manufacturer].filter(Boolean).join(' '))
+            .filter((t) => t.length >= 2)
+        );
+        const pathScores = new Map();
+        nameTokens.forEach((tok) => {
+          const learned = tokenToPathCounts.get(tok);
+          if (!learned) return;
+          learned.forEach((count, fullPath) => {
+            pathScores.set(fullPath, (pathScores.get(fullPath) || 0) + count * Math.min(tok.length, 4));
+          });
+        });
+        if (pathScores.size > 0) {
+          let bestPath = null;
+          let bestScore = 0;
+          pathScores.forEach((score, fullPath) => {
+            if (score > bestScore) {
+              bestScore = score;
+              bestPath = fullPath;
+            }
+          });
+          if (bestPath && pathsByFull.has(norm(bestPath))) {
+            suggested = pathsByFull.get(norm(bestPath));
+            confidence = 'high';
+            reason = '기존품목 패턴';
+          }
+        }
+      }
+
+      // 3. Domain keyword rule matching (fishing bait / wholesale)
+      if (!suggested) {
+        for (const rule of DOMAIN_KEYWORD_RULES) {
+          const hitProduct = rule.productKeywords.some((kw) =>
+            containsKeyword(searchableLower, tokensSet, kw)
+          );
+          if (!hitProduct) continue;
+          const catMatches = categoryPaths.filter((cp) => rule.categoryRegex.test(cp.name));
+          if (catMatches.length > 0) {
+            suggested = pickBestCategoryPath(catMatches);
+            confidence = 'medium';
+            reason = '키워드 매칭';
+            break;
+          }
+        }
+      }
+    }
+
+    return {
+      productId: product.id,
+      name: String(product.name || '').trim(),
+      spec: String(product.spec || '').trim(),
+      currentLabel,
+      suggested: suggested
+        ? {
+            categoryLarge: suggested.categoryLarge,
+            categoryMedium: suggested.categoryMedium,
+            categorySmall: suggested.categorySmall,
+            category: suggested.category,
+            fullPath: suggested.fullPath
+          }
+        : null,
+      confidence,
+      reason,
+      selected: Boolean(suggested && suggested.fullPath !== currentLabel)
+    };
+  });
+
+  const matchedCount = proposals.filter((p) => Boolean(p.suggested)).length;
+  const unmatchedCount = proposals.length - matchedCount;
+
+  const summaryMap = new Map();
+  proposals.forEach((p) => {
+    const label = p.suggested?.fullPath || '미매칭';
+    summaryMap.set(label, (summaryMap.get(label) || 0) + 1);
+  });
+  const byCategorySummary = Array.from(summaryMap.entries())
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => {
+      if (a.label === '미매칭') return 1;
+      if (b.label === '미매칭') return -1;
+      return b.count - a.count;
+    });
+
+  return {
+    proposals,
+    matchedCount,
+    unmatchedCount,
+    totalTargetCount: proposals.length,
+    byCategorySummary,
+    fallbackEtcCategory: fallbackEtcCategory
+      ? {
+          categoryLarge: fallbackEtcCategory.categoryLarge,
+          categoryMedium: fallbackEtcCategory.categoryMedium,
+          categorySmall: fallbackEtcCategory.categorySmall,
+          category: fallbackEtcCategory.category,
+          fullPath: fallbackEtcCategory.fullPath
+        }
+      : null
+  };
+}
+
+export function applyCategoryProposals({
+  products = [],
+  proposals = [],
+  companyId = '',
+  nowIso = new Date().toISOString()
+} = {}) {
+  const proposalById = new Map();
+  (Array.isArray(proposals) ? proposals : []).forEach((prop) => {
+    if (!prop || !prop.selected || !prop.suggested) return;
+    proposalById.set(String(prop.productId), prop.suggested);
+  });
+
+  if (proposalById.size === 0) {
+    return { nextProducts: products, updatedCount: 0 };
+  }
+
+  let updatedCount = 0;
+  const nextProducts = (Array.isArray(products) ? products : []).map((product) => {
+    if (!product) return product;
+    const nextCat = proposalById.get(String(product.id));
+    if (!nextCat) return product;
+    updatedCount += 1;
+    return {
+      ...product,
+      categoryLarge: nextCat.categoryLarge || '',
+      categoryMedium: nextCat.categoryMedium || '',
+      categorySmall: nextCat.categorySmall || '',
+      category: nextCat.category || nextCat.categorySmall || nextCat.categoryMedium || nextCat.categoryLarge || '',
+      ...(companyId ? { companyId } : {}),
+      updatedAt: nowIso
+    };
+  });
+
+  return { nextProducts, updatedCount };
+}
