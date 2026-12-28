@@ -25,7 +25,7 @@ import {
 import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, isSameMonth, isSameDay, addDays, addMonths, subMonths } from 'date-fns';
 import { ko } from 'date-fns/locale';
 import { playMenuClickSound, initGlobalButtonSound } from './utils/audio';
-import { getMobileSettings, subscribeMobileSettings, applyMobileFontScale } from './utils/mobileSettings';
+import { getMobileSettings, saveMobileSettings, subscribeMobileSettings, applyMobileFontScale } from './utils/mobileSettings';
 import MobileSettingsManager from './components/MobileSettingsManager';
 import Header from './components/Header';
 import DashboardBanner from './components/DashboardBanner';
@@ -1263,7 +1263,28 @@ function App({ authSession }) {
     // 1. 모든 모바일 화면 버튼 클릭 시 사운드/햅틱 글로벌 인터셉터 기동
     const cleanupSound = initGlobalButtonSound();
 
-    // 2. 모바일 독립 설정 실시간 리액티브 구독
+    // 2. 모바일 독립 설정 실시간 리액티브 구독 + 사용자 변경 시 Firebase 자동 저장
+    let remoteSyncTimer = null;
+    const handleUserEditedMobileSettings = (ev) => {
+      const nextSettings = ev?.detail;
+      if (!nextSettings) return;
+      if (remoteSyncTimer) clearTimeout(remoteSyncTimer);
+      remoteSyncTimer = setTimeout(() => {
+        const u = currentUserRef.current;
+        const cid = u?.companyId;
+        const docId = resolveDashboardUserId(u);
+        if (!cid || cid === 'default' || cid === 'linker_x_hq' || !docId) return;
+        const cleanPayload = cleanForFirestore({
+          mobileStandaloneSettings: nextSettings,
+          mobileSettingsUpdatedAt: nextSettings.updatedAt || new Date().toISOString()
+        });
+        setDoc(doc(db, 'companies', cid, 'userDashboardConfig', String(docId)), cleanPayload, { merge: true }).catch((err) => {
+          console.warn('Mobile standalone settings auto-sync failed:', err?.message || err);
+        });
+      }, 450);
+    };
+    window.addEventListener('linkerx_mobile_settings_user_edited', handleUserEditedMobileSettings);
+
     const unsubMobileSettings = subscribeMobileSettings((newSettings) => {
       setMobileSettings(newSettings);
       applyMobileFontScale(newSettings?.fontScale ?? 100);
@@ -1274,6 +1295,8 @@ function App({ authSession }) {
     applyMobileFontScale(initial?.fontScale ?? 100);
 
     return () => {
+      if (remoteSyncTimer) clearTimeout(remoteSyncTimer);
+      window.removeEventListener('linkerx_mobile_settings_user_edited', handleUserEditedMobileSettings);
       cleanupSound();
       unsubMobileSettings();
     };
@@ -2106,6 +2129,24 @@ function App({ authSession }) {
             } catch (dashReadErr) {
               console.warn(`Mobile userDashboardConfig read warning (${docId}):`, dashReadErr?.message || dashReadErr);
             }
+          }
+
+          // 모바일 전용 환경설정(글자 크기·효과음·진동·전표 서명·프린터 등) 자동 복원/동기화
+          const remoteMobileSettings = remoteRaw?.mobileStandaloneSettings;
+          const localMobileSettings = getMobileSettings();
+          const remoteMobTs = Date.parse(remoteRaw?.mobileSettingsUpdatedAt || remoteMobileSettings?.updatedAt || '') || 0;
+          const localMobTs = Date.parse(localMobileSettings?.updatedAt || '') || 0;
+          if (remoteMobileSettings && typeof remoteMobileSettings === 'object' && remoteMobTs >= localMobTs) {
+            saveMobileSettings(remoteMobileSettings, { skipRemoteSync: true });
+          } else if (localMobTs > remoteMobTs && canonicalDocId) {
+            setDoc(
+              doc(db, 'companies', companyId, 'userDashboardConfig', String(canonicalDocId)),
+              cleanForFirestore({
+                mobileStandaloneSettings: localMobileSettings,
+                mobileSettingsUpdatedAt: localMobileSettings.updatedAt
+              }),
+              { merge: true }
+            ).catch(() => {});
           }
 
           const localBundle = loadLocalDashboardLayout(activeUser);

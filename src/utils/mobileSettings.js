@@ -51,17 +51,25 @@ export const getMobileSettings = () => {
   return { ...DEFAULT_MOBILE_SETTINGS };
 };
 
-export const saveMobileSettings = (newSettings) => {
+export const saveMobileSettings = (newSettings, options = {}) => {
   try {
     const current = getMobileSettings();
-    const merged = { ...current, ...newSettings };
+    const nowIso = newSettings?.updatedAt || new Date().toISOString();
+    const merged = { ...current, ...newSettings, updatedAt: nowIso };
     merged.fontScale = clampFontScale(merged.fontScale);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
     applyMobileFontScale(merged.fontScale);
     
     // Broadcast event for live reactivity across all components
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('linkerx_mobile_settings_changed', { detail: merged }));
+      window.dispatchEvent(new CustomEvent('linkerx_mobile_settings_changed', {
+        detail: merged
+      }));
+      if (!options?.skipRemoteSync) {
+        window.dispatchEvent(new CustomEvent('linkerx_mobile_settings_user_edited', {
+          detail: merged
+        }));
+      }
     }
     return merged;
   } catch (e) {
@@ -73,11 +81,13 @@ export const saveMobileSettings = (newSettings) => {
 export const resetMobileSettings = () => {
   try {
     localStorage.removeItem(STORAGE_KEY);
-    applyMobileFontScale(DEFAULT_MOBILE_SETTINGS.fontScale);
+    const resetVal = { ...DEFAULT_MOBILE_SETTINGS, updatedAt: new Date().toISOString() };
+    applyMobileFontScale(resetVal.fontScale);
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('linkerx_mobile_settings_changed', { detail: { ...DEFAULT_MOBILE_SETTINGS } }));
+      window.dispatchEvent(new CustomEvent('linkerx_mobile_settings_changed', { detail: resetVal }));
+      window.dispatchEvent(new CustomEvent('linkerx_mobile_settings_user_edited', { detail: resetVal }));
     }
-    return { ...DEFAULT_MOBILE_SETTINGS };
+    return resetVal;
   } catch (e) {
     console.warn('[MobileSettings] Failed to reset settings:', e);
     return { ...DEFAULT_MOBILE_SETTINGS };
