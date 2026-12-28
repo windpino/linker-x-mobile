@@ -462,3 +462,13 @@
   .mobile-favorite-tile { min-height: 65px; padding: 7px 8px; }
   .mobile-favorite-chevron { inset-inline-end: 8px; }
 }
+
+/* ── Unified Mobile Baseline Typography (모든 메뉴·본문 동일 기준 크기) ── */
+:root {
+  --lx-font-base: 0.88rem;
+}
+
+:is(.mobile-workspace, .window-container.mobile-modal)
+  :is(p, span, div, button, a, label, input, select, textarea, th, td, h1, h2, h3, h4, h5, h6, li, small, strong):not(.mobile-brand-wordmark):not(.mobile-brand-wordmark *):not([aria-hidden="true"]):not(.lx-custom-font) {
+  font-size: var(--lx-font-base) !important;
+}
