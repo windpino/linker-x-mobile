@@ -1029,6 +1029,37 @@ const BulkEditor = ({
     };
   }, [isSelecting]);
 
+  const handleChange = (visibleIndex, field, value) => {
+    const visibleRow = visibleData[visibleIndex];
+    if (!visibleRow) return;
+    const colDef = activeColumns.find(c => c.field === field);
+    if (colDef?.readOnly) return;
+    if (isPartner && field === 'receivables') return;
+    const mapped = visibleRow.id !== undefined && visibleRow.id !== null ? rowIndexById.get(String(visibleRow.id)) : undefined;
+    const idx = mapped !== undefined ? mapped : data.findIndex(d => d.id === visibleRow.id);
+    if (idx >= 0) {
+      const newData = [...data];
+      let finalVal = value;
+      if (colDef?.type === 'boolean') {
+        finalVal = typeof value === 'boolean' ? value : parseBooleanValue(value);
+      }
+      if (isPartner && field === 'receivableBase') {
+        const oldBase = Number(newData[idx].receivableBase) || 0;
+        const newBase = Number(value) || 0;
+        const delta = newBase - oldBase;
+        const oldReceivables = Number(newData[idx].receivables) || 0;
+        newData[idx] = recalcRow({
+          ...newData[idx],
+          receivableBase: newBase,
+          receivables: oldReceivables + delta
+        });
+      } else {
+        newData[idx] = recalcRow({ ...newData[idx], [field]: finalVal });
+      }
+      updateData(newData);
+    }
+  };
+
   // Handle Global Keydown and Paste for Bulk Edit Activation (registered ONCE via latestRef)
   const latestKeyRef = useRef({});
   latestKeyRef.current = {
@@ -1412,37 +1443,6 @@ const BulkEditor = ({
     });
 
     updateData(sortedData);
-  };
-
-  const handleChange = (visibleIndex, field, value) => {
-    const visibleRow = visibleData[visibleIndex];
-    if (!visibleRow) return;
-    const colDef = activeColumns.find(c => c.field === field);
-    if (colDef?.readOnly) return;
-    if (isPartner && field === 'receivables') return;
-    const mapped = visibleRow.id !== undefined && visibleRow.id !== null ? rowIndexById.get(String(visibleRow.id)) : undefined;
-    const idx = mapped !== undefined ? mapped : data.findIndex(d => d.id === visibleRow.id);
-    if (idx >= 0) {
-      const newData = [...data];
-      let finalVal = value;
-      if (colDef?.type === 'boolean') {
-        finalVal = typeof value === 'boolean' ? value : parseBooleanValue(value);
-      }
-      if (isPartner && field === 'receivableBase') {
-        const oldBase = Number(newData[idx].receivableBase) || 0;
-        const newBase = Number(value) || 0;
-        const delta = newBase - oldBase;
-        const oldReceivables = Number(newData[idx].receivables) || 0;
-        newData[idx] = recalcRow({
-          ...newData[idx],
-          receivableBase: newBase,
-          receivables: oldReceivables + delta
-        });
-      } else {
-        newData[idx] = recalcRow({ ...newData[idx], [field]: finalVal });
-      }
-      updateData(newData);
-    }
   };
 
   const handleCellMouseDown = (r, c) => {
