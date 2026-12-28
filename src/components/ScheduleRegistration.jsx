@@ -161,18 +161,18 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
         backgroundColor: '#ffffff',
         border: '1px solid #cbd5e1'
       }}
-      contentPadding="16px"
+      contentPadding="10px 12px"
     >
-      <div style={{ paddingBottom: '12px', borderBottom: '1px solid #e2e8f0', marginBottom: '16px' }}>
+      <div style={{ paddingBottom: '6px', borderBottom: '1px solid #e2e8f0', marginBottom: '8px' }}>
         <h3 style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '1.05rem', color: '#1e293b', margin: 0, fontWeight: 800 }}>
           <CalendarIcon color="#3b82f6" size={18} />
           {formData.id ? "일정 정보 수정" : "신규 일정 등록"}
         </h3>
       </div>
 
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0' }}>
             <label style={{ fontSize: '0.85rem', fontWeight: 600, color: '#475569' }}>일정 유형 <span style={{ color: '#dc2626' }}>*</span></label>
             <button 
               type="button" 
@@ -194,7 +194,7 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
                   display: 'flex',
                   alignItems: 'center',
                   gap: '8px',
-                  height: '38px',
+                  height: '34px',
                   padding: '0 10px',
                   backgroundColor: '#ffffff',
                   border: `1.5px solid ${selectedColor}`,
@@ -217,6 +217,8 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
                       flex: 1,
                       minWidth: 0,
                       height: '100%',
+                      padding: 0,
+                      lineHeight: '32px',
                       border: 'none',
                       background: 'transparent',
                       color: '#0f172a',
@@ -241,7 +243,7 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
                   onClick={() => onOpenTypeManagement && onOpenTypeManagement()}
                   style={{
                     padding: '0 10px',
-                    height: '38px',
+                    height: '34px',
                     backgroundColor: '#eff6ff',
                     border: '1px solid #3b82f6',
                     borderRadius: '8px',
@@ -267,9 +269,9 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
         <div style={{ 
           display: 'flex', 
           flexDirection: 'column', 
-          gap: '10px', 
+          gap: '6px', 
           backgroundColor: '#f8fafc', 
-          padding: '12px', 
+          padding: '8px 10px', 
           borderRadius: '10px', 
           border: '1px solid #e2e8f0' 
         }}>
@@ -294,7 +296,7 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
 
           {/* 아코디언 바디 (접힘 상태가 아닐 때만 노출) */}
           {!isTimeCollapsed && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', pt: '4px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
               {/* 시작 → 종료 한 행 */}
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                 {/* 시작 일시 */}
@@ -392,7 +394,7 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
               </div>
 
               {/* 알람 설정 — 한 행 인라인 */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', borderTop: '1px dashed #e2e8f0', paddingTop: '8px', marginTop: '4px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', borderTop: '1px dashed #e2e8f0', paddingTop: '6px', marginTop: '2px' }}>
                 <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', minWidth: '28px' }}>알람</span>
                 <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: '0 0 auto' }}>
                   <select 
@@ -429,9 +431,9 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
         <div style={{
           display: 'flex',
           flexDirection: 'column',
-          gap: '10px',
+          gap: '6px',
           backgroundColor: '#f8fafc',
-          padding: '12px',
+          padding: '8px 10px',
           borderRadius: '10px',
           border: '1px solid #e2e8f0'
         }}>
@@ -456,7 +458,7 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: '6px',
-                padding: '9px 10px',
+                padding: '6px 8px',
                 borderRadius: '8px',
                 border: formData.visibilityScope === 'all' ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
                 backgroundColor: formData.visibilityScope === 'all' ? '#eff6ff' : '#ffffff',
@@ -477,7 +479,7 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: '6px',
-                padding: '9px 10px',
+                padding: '6px 8px',
                 borderRadius: '8px',
                 border: formData.visibilityScope === 'selected' ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
                 backgroundColor: formData.visibilityScope === 'selected' ? '#eff6ff' : '#ffffff',
@@ -497,10 +499,10 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
               backgroundColor: '#ffffff',
               border: '1px solid #cbd5e1',
               borderRadius: '8px',
-              padding: '10px',
+              padding: '7px 8px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '8px'
+              gap: '5px'
             }}>
               {activeStaffList.length > 0 ? (
                 <>
@@ -539,7 +541,7 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: '5px',
-                            padding: '6px 10px',
+                            padding: '4px 8px',
                             borderRadius: '16px',
                             border: checked ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
                             backgroundColor: checked ? '#eff6ff' : '#f8fafc',
@@ -571,7 +573,7 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
         </div>
 
         {/* ── 내용 입력: 눈에 확 들어오게 강조 ── */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
           <label style={{ 
             display: 'flex', alignItems: 'center', gap: '6px',
             fontSize: '0.9rem', fontWeight: 700, 
@@ -592,17 +594,17 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
             onChange={handleChange} 
             placeholder="어떤 일정인가요? 상세 내용을 입력하세요."
             required
-            rows="5"
+            rows="4"
             style={{ 
               width: '100%', 
-              padding: '14px 16px', 
+              padding: '8px 10px', 
               border: '2px solid #bfdbfe', 
               borderRadius: '10px', 
               outline: 'none', 
               resize: 'vertical', 
               fontFamily: 'inherit', 
               fontSize: '0.95rem',
-              lineHeight: '1.6',
+              lineHeight: '1.45',
               color: '#1e293b', 
               backgroundColor: '#ffffff',
               boxShadow: '0 0 0 3px rgba(59, 130, 246, 0.05)',
@@ -620,12 +622,12 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
           ></textarea>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
           <button 
             type="button" 
             onClick={onClose} 
             style={{ 
-              padding: '10px 16px', 
+              padding: '8px 14px', 
               backgroundColor: '#f1f5f9', 
               border: '1px solid #cbd5e1', 
               borderRadius: '6px', 
@@ -642,7 +644,7 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
               display: 'flex', 
               alignItems: 'center', 
               gap: '6px', 
-              padding: '10px 24px', 
+              padding: '8px 20px', 
               backgroundColor: '#3b82f6', 
               border: 'none', 
               borderRadius: '6px', 
