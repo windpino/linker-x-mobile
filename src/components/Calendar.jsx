@@ -165,8 +165,10 @@ const Calendar = ({
 
   const filterSchedulesForDateStr = (targetDateStr) => schedulesByDate[targetDateStr] || [];
 
+  const resolvedHeight = typeof height === 'number' ? `${height}px` : (height || '100%');
+
   return (
-    <div className="calendar-container" style={{ width: '100%', height: height ? `${height}px` : '100%', minHeight: height ? `${height}px` : undefined, display: 'flex', flexDirection: 'column', padding: '0px', boxSizing: 'border-box' }}>
+    <div className="calendar-container" style={{ width: '100%', height: resolvedHeight, minHeight: typeof height === 'number' ? `${height}px` : 0, display: 'flex', flexDirection: 'column', padding: '4px', boxSizing: 'border-box', overflow: 'hidden', backgroundColor: '#f8fafc' }}>
       {/* 달력 상단 조작부 (모바일 초컴팩트 2행 레이아웃) */}
       <div className="calendar-header" style={{
         display: 'flex',
@@ -391,10 +393,17 @@ const Calendar = ({
 
       {/* 달력 그리드 (일정 전용 한 줄 표시 및 날짜 선택) */}
       <div className="calendar-grid" style={{
+        flex: '0 0 auto',
+        flexShrink: 0,
+        height: 'auto',
         display: 'grid',
         gridTemplateColumns: 'repeat(7, 1fr)',
-        gap: '2px',
-        marginTop: '2px'
+        gridTemplateRows: 'auto',
+        gridAutoRows: 'minmax(48px, auto)',
+        gap: '3px',
+        marginTop: '6px',
+        border: 'none',
+        backgroundColor: 'transparent'
       }}>
         {/* Day names */}
         {['일', '월', '화', '수', '목', '금', '토'].map((dayName, idx) => (
@@ -429,8 +438,9 @@ const Calendar = ({
                 style={{ 
                   border: '1px solid #f1f5f9', 
                   backgroundColor: '#f8fafc', 
-                  minHeight: '56px', 
-                  borderRadius: '4px' 
+                  minHeight: '48px',
+                  height: 'auto',
+                  borderRadius: '6px' 
                 }} 
               />
             );
@@ -456,7 +466,8 @@ const Calendar = ({
                 alignItems: 'stretch',
                 justifyContent: 'flex-start',
                 overflow: 'hidden',
-                minHeight: '56px',
+                minHeight: '48px',
+                height: 'auto',
                 backgroundColor: hasHoliday
                   ? 'rgba(239, 68, 68, 0.08)'
                   : (isSelected
@@ -556,7 +567,7 @@ const Calendar = ({
 
         return (
           <div className="selected-date-detail-list" style={{
-            marginTop: '8px',
+            marginTop: '10px',
             padding: '10px 12px',
             backgroundColor: '#ffffff',
             borderRadius: '12px',
@@ -564,8 +575,10 @@ const Calendar = ({
             display: 'flex',
             flexDirection: 'column',
             gap: '6px',
-            flex: 1,
-            overflowY: 'auto'
+            flex: '1 1 0%',
+            minHeight: '120px',
+            overflowY: 'auto',
+            WebkitOverflowScrolling: 'touch'
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #f1f5f9', paddingBottom: '6px' }}>
               <h4 style={{ margin: 0, fontSize: '0.85rem', fontWeight: 800, color: '#0f172a' }}>
