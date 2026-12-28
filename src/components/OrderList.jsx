@@ -1856,49 +1856,44 @@ const OrderList = ({
                   if (isMobileView) {
                     return (
                       <div key={order.id} style={{ 
-                        borderRadius: '16px', 
+                        borderRadius: '18px', 
                         backgroundColor: '#ffffff', 
-                        border: '1px solid #e2e8f0', 
+                        border: isOrderFullyLoaded ? '1.5px solid #a7f3d0' : '1px solid #e2e8f0', 
                         position: 'relative',
-                        boxShadow: '0 2px 8px rgba(0, 0, 0, 0.04)',
-                        marginBottom: '10px',
+                        boxShadow: '0 2px 10px rgba(15, 23, 42, 0.05)',
+                        marginBottom: '12px',
                         overflow: 'hidden',
                         flexShrink: 0
                       }}>
-                        {/* 1. Header (거래처명 영역: 품목 리스트와 명확히 구분되는 배경색) */}
+                        {/* 1. Header (거래처명 · 전화 · 납품완료 · 수정/삭제) */}
                         <div className="loading-order-card-header" style={{
-                          padding: '9px 12px', 
-                          backgroundColor: isCompleted ? '#d1fae5' : '#dbeafe', 
-                          borderBottom: isCollapsed ? 'none' : (isCompleted ? '1.5px solid #6ee7b7' : '1.5px solid #93c5fd'),
-                          borderTopLeftRadius: '15px',
-                          borderTopRightRadius: '15px',
-                          borderBottomLeftRadius: isCollapsed ? '15px' : 0,
-                          borderBottomRightRadius: isCollapsed ? '15px' : 0,
+                          padding: '12px 14px', 
+                          backgroundColor: isOrderFullyLoaded ? '#ecfdf5' : '#ffffff', 
+                          borderBottom: isCollapsed ? 'none' : (isOrderFullyLoaded ? '1px solid #d1fae5' : '1px solid #f1f5f9'),
                           display: 'flex', 
                           alignItems: 'center', 
                           justifyContent: 'space-between',
-                          gap: '6px'
+                          gap: '8px'
                         }}>
                           <div className="loading-order-card-identity"
                             onClick={(e) => toggleOrderCollapse(order.id, e)}
-                            style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px', minWidth: 0, flexGrow: 1, cursor: 'pointer' }}
+                            style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flexGrow: 1, cursor: 'pointer' }}
                           >
-                            {/* -, + 보이기/가리기 버튼 */}
+                            {/* -, + 접기/펼치기 */}
                             <button
                               type="button"
                               onClick={(e) => toggleOrderCollapse(order.id, e)}
                               style={{
-                                width: '22px',
+                                width: '18px',
                                 height: '22px',
-                                borderRadius: '6px',
-                                backgroundColor: '#ffffff',
-                                border: '1px solid #cbd5e1',
-                                color: '#475569',
-                                display: 'flex',
+                                backgroundColor: 'transparent',
+                                border: 'none',
+                                color: '#94a3b8',
+                                display: 'inline-flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                fontSize: '0.95rem',
-                                fontWeight: 900,
+                                fontSize: '1.1rem',
+                                fontWeight: 700,
                                 cursor: 'pointer',
                                 padding: 0,
                                 flexShrink: 0,
@@ -1910,75 +1905,36 @@ const OrderList = ({
                             </button>
 
                             <span style={{
-                              minWidth: '24px',
-                              height: '22px',
-                              padding: '0 6px',
-                              borderRadius: '6px',
-                              backgroundColor: '#2563eb',
-                              color: '#ffffff',
-                              fontSize: '0.8rem',
+                              flex: '0 1 auto',
+                              minWidth: 0,
                               fontWeight: 800,
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              flexShrink: 0
+                              fontSize: '1.04rem',
+                              lineHeight: 1.25,
+                              color: isOrderFullyLoaded ? '#065f46' : '#0f172a',
+                              wordBreak: 'keep-all',
+                              overflowWrap: 'anywhere'
                             }}>
-                              {oIdx + 1}
-                            </span>
-
-                            <span style={{ flex: '0 1 auto', minWidth: 0, fontWeight: 800, fontSize: '1.05rem', lineHeight: 1.25, color: '#0f172a', wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>
                               {order.partner}
                             </span>
 
-                            <div
-                              onClick={(e) => e.stopPropagation()}
-                              title={isCompleted ? '납품 완료(전표발행)된 주문서는 날짜를 변경할 수 없습니다' : '날짜를 클릭해 달력에서 변경'}
-                              style={{
-                                position: 'relative',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                                padding: '2px 7px',
-                                borderRadius: '6px',
-                                backgroundColor: '#ffffff',
-                                border: '1px solid #cbd5e1',
-                                flexShrink: 0,
-                                cursor: isCompleted ? 'default' : 'pointer'
-                              }}
-                            >
-                              <Calendar size={11} color="#64748b" />
-                              <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#334155', whiteSpace: 'nowrap', pointerEvents: 'none' }}>
-                                {order.date}
+                            {phone ? (
+                              <a 
+                                href={`tel:${phone}`}
+                                onClick={(e) => e.stopPropagation()}
+                                style={{ color: '#94a3b8', display: 'inline-flex', alignItems: 'center', textDecoration: 'none', flexShrink: 0 }}
+                                title={`전화: ${phone}`}
+                              >
+                                <Phone size={14} />
+                              </a>
+                            ) : (
+                              <span style={{ color: '#cbd5e1', display: 'inline-flex', alignItems: 'center', flexShrink: 0 }} aria-hidden="true">
+                                <Phone size={14} />
                               </span>
-                              {!isCompleted && (
-                                <input
-                                  type="date"
-                                  value={order.date || ''}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    try { e.currentTarget.showPicker?.(); } catch {}
-                                  }}
-                                  onChange={(e) => {
-                                    e.stopPropagation();
-                                    if (e.target.value && onUpdateOrder) {
-                                      onUpdateOrder(order.id, { date: e.target.value });
-                                    }
-                                  }}
-                                  style={{
-                                    position: 'absolute',
-                                    inset: 0,
-                                    width: '100%',
-                                    height: '100%',
-                                    opacity: 0,
-                                    cursor: 'pointer'
-                                  }}
-                                />
-                              )}
-                            </div>
+                            )}
 
                             {isCollapsed && (
                               <span style={{
-                                fontSize: '0.76rem',
+                                fontSize: '0.74rem',
                                 fontWeight: 700,
                                 color: '#2563eb',
                                 backgroundColor: '#eff6ff',
@@ -1991,20 +1947,9 @@ const OrderList = ({
                                 {displayItems.length}건 ({totalQty}개)
                               </span>
                             )}
-
-                            {phone && (
-                              <a 
-                                href={`tel:${phone}`}
-                                onClick={(e) => e.stopPropagation()}
-                                style={{ color: '#2563eb', display: 'inline-flex', alignItems: 'center', textDecoration: 'none', marginLeft: '2px', flexShrink: 0 }}
-                                title={`전화: ${phone}`}
-                              >
-                                <Phone size={13} />
-                              </a>
-                            )}
                           </div>
 
-                          <div className="loading-order-card-actions" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                          <div className="loading-order-card-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
                             <button 
                               type="button"
                               disabled={isCompleted}
@@ -2015,38 +1960,40 @@ const OrderList = ({
                               style={{ 
                                 display: 'inline-flex', 
                                 alignItems: 'center', 
-                                gap: '4px', 
-                                padding: '4px 9px', 
-                                borderRadius: '7px', 
-                                fontSize: '0.74rem', 
+                                gap: '5px', 
+                                padding: '6px 12px', 
+                                borderRadius: '10px', 
+                                fontSize: '0.82rem', 
                                 fontWeight: 800, 
-                                backgroundColor: isCompleted ? '#059669' : '#ffffff',
-                                color: isCompleted ? '#ffffff' : '#059669', 
-                                border: isCompleted ? '1px solid #059669' : '1px solid #10b981', 
+                                backgroundColor: isOrderFullyLoaded ? '#059669' : '#f1f5f9',
+                                color: isOrderFullyLoaded ? '#ffffff' : '#64748b', 
+                                border: 'none', 
                                 cursor: isCompleted ? 'default' : 'pointer',
-                                boxShadow: isCompleted ? '0 2px 6px rgba(5,150,105,0.35)' : 'none',
-                                transition: 'all 0.15s ease'
+                                boxShadow: isOrderFullyLoaded ? '0 2px 6px rgba(5,150,105,0.28)' : 'none',
+                                transition: 'all 0.15s ease',
+                                whiteSpace: 'nowrap'
                               }}
-                              title={isCompleted ? '납품 완료(전표발행)된 주문서는 수정할 수 없습니다' : '매출전표 발행 (납품)'}
+                              title={isCompleted ? '납품 완료(전표발행)된 주문서는 수정할 수 없습니다' : '매출전표 발행 (납품 완료)'}
                             >
-                              <CheckCircle2 size={12} color={isCompleted ? '#ffffff' : '#059669'} /> {isCompleted ? '납품 완료' : '납품'}
+                              {isOrderFullyLoaded && <CheckCircle2 size={14} color="#ffffff" />}
+                              납품 완료
                             </button>
                             {isCompleted ? (
                               <button
                                 type="button"
                                 disabled
-                                style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'not-allowed', padding: '3px', display: 'flex', alignItems: 'center' }}
+                                style={{ background: 'transparent', border: 'none', color: '#cbd5e1', cursor: 'not-allowed', padding: '3px', display: 'flex', alignItems: 'center' }}
                                 title="납품 완료(전표발행)된 주문서는 수정할 수 없습니다"
                               >
-                                <Lock size={14} />
+                                <Lock size={15} />
                               </button>
                             ) : (
                               <button 
                                 onClick={(e) => { e.stopPropagation(); onEditOrder(order); }}
-                                style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', padding: '3px', display: 'flex', alignItems: 'center' }}
+                                style={{ background: 'transparent', border: 'none', color: '#cbd5e1', cursor: 'pointer', padding: '3px', display: 'flex', alignItems: 'center' }}
                                 title="수정"
                               >
-                                <Edit3 size={14} />
+                                <Edit3 size={15} />
                               </button>
                             )}
                             <button 
@@ -2061,213 +2008,198 @@ const OrderList = ({
                                 });
                                 if (confirmed) onDeleteOrder(order.id);
                               }}
-                              style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', padding: '3px', display: 'flex', alignItems: 'center' }}
+                              style={{ background: 'transparent', border: 'none', color: '#cbd5e1', cursor: 'pointer', padding: '3px', display: 'flex', alignItems: 'center' }}
                               title="삭제"
                             >
-                              <Trash2 size={14} />
+                              <Trash2 size={15} />
                             </button>
                           </div>
                         </div>
 
-                        {/* 2. Items List (Foldable when isCollapsed is false) */}
-                        {!isCollapsed && (() => {
-                          // 카테고리별 묶음 생성 (원래 품목 인덱스 유지)
-                          const categoryGroups = [];
-                          const catMap = new Map();
-                          displayItems.forEach((item, originalIdx) => {
-                            const cat = item.category || '기타';
-                            if (!catMap.has(cat)) {
-                              const group = { category: cat, items: [] };
-                              catMap.set(cat, group);
-                              categoryGroups.push(group);
-                            }
-                            catMap.get(cat).items.push({ item, originalIdx });
-                          });
-
-                          return (
-                            <div style={{ backgroundColor: '#ffffff', padding: '0' }}>
-                              {displayItems.length === 0 ? (
-                                <div style={{ padding: '12px', fontSize: '0.8rem', color: '#94a3b8', textAlign: 'center' }}>
-                                  등록된 수주 품목이 없습니다.
-                                </div>
-                              ) : null}
-
-                              {categoryGroups.map((group, gIdx) => {
-                                const catStyle = getCategoryBarStyle(group.category);
+                        {/* 2. Flat Numbered Items List (상차 시 다크 네이비 반전 + 체크, 미상차 시 화이트) */}
+                        {!isCollapsed && (
+                          <div style={{ backgroundColor: '#ffffff', padding: 0 }}>
+                            {displayItems.length === 0 ? (
+                              <div style={{ padding: '14px', fontSize: '0.82rem', color: '#94a3b8', textAlign: 'center' }}>
+                                등록된 수주 품목이 없습니다.
+                              </div>
+                            ) : (
+                              displayItems.map((item, originalIdx) => {
+                                const key = `${order.id}-${originalIdx}`;
+                                const isProcessed = key in processedItems ? Boolean(processedItems[key]) : Boolean(item.loaded);
+                                const feedback = stockFeedback[key];
+                                const itemCat = item.category || '기타';
+                                const darkBadge = getCategoryBadgeStyle(itemCat);
+                                const lightBadge = getCategoryBarStyle(itemCat);
+                                const isLast = originalIdx === displayItems.length - 1;
 
                                 return (
-                                  <div key={group.category || gIdx}>
-                                    {/* 카테고리 묶음 헤더 (카테고리 bar 색상: bar 배경색과 카테고리 색상 적용) */}
-                                    <div style={{
+                                  <div 
+                                    key={originalIdx}
+                                    onClick={() => { if (!isCompleted) handleItemMove(order, item, originalIdx); }}
+                                    style={{
                                       display: 'flex',
                                       alignItems: 'center',
-                                      justifyContent: 'space-between',
-                                      padding: '6px 12px',
-                                      backgroundColor: catStyle.barBg,
-                                      borderBottom: `1px solid ${catStyle.border}`,
-                                      borderTop: gIdx > 0 ? `1px solid ${catStyle.border}` : 'none'
+                                      gap: '8px',
+                                      padding: '10px 14px',
+                                      borderBottom: isLast ? 'none' : (isProcessed ? '1px solid rgba(255,255,255,0.08)' : '1px solid #f1f5f9'),
+                                      backgroundColor: isProcessed ? '#0f172a' : '#ffffff',
+                                      color: isProcessed ? '#ffffff' : '#0f172a',
+                                      cursor: isCompleted ? 'default' : 'pointer',
+                                      position: 'relative',
+                                      transition: 'background-color 0.15s ease'
+                                    }}
+                                  >
+                                    {/* 1) 순번 */}
+                                    <span style={{
+                                      width: '18px',
+                                      fontSize: '0.86rem',
+                                      fontWeight: 700,
+                                      color: isProcessed ? '#94a3b8' : '#cbd5e1',
+                                      textAlign: 'center',
+                                      flexShrink: 0,
+                                      fontVariantNumeric: 'tabular-nums'
                                     }}>
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                        <span style={{
-                                          fontSize: '0.74rem',
-                                          padding: '2px 8px',
-                                          borderRadius: '5px',
-                                          backgroundColor: catStyle.badgeBg,
-                                          color: catStyle.badgeColor,
-                                          fontWeight: 800,
-                                          lineHeight: 1.2
-                                        }}>
-                                          {group.category}
-                                        </span>
-                                        <span style={{ fontSize: '0.74rem', color: catStyle.text, fontWeight: 700 }}>
-                                          ({group.items.length}개 품목)
-                                        </span>
+                                      {originalIdx + 1}
+                                    </span>
+
+                                    {/* 2) 상차 체크 원형 아이콘 / 미상차 점 */}
+                                    <span style={{
+                                      width: '18px',
+                                      height: '18px',
+                                      borderRadius: '50%',
+                                      backgroundColor: isProcessed ? '#10b981' : 'transparent',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      flexShrink: 0
+                                    }}>
+                                      {isProcessed ? (
+                                        <Check size={12} color="#ffffff" strokeWidth={3.2} />
+                                      ) : (
+                                        <span style={{ width: '4px', height: '4px', borderRadius: '50%', backgroundColor: '#cbd5e1' }} />
+                                      )}
+                                    </span>
+
+                                    {/* 3) 카테고리 배지 */}
+                                    <span style={{
+                                      padding: '3px 9px',
+                                      borderRadius: '7px',
+                                      fontSize: '0.8rem',
+                                      fontWeight: 800,
+                                      lineHeight: 1.25,
+                                      whiteSpace: 'nowrap',
+                                      flexShrink: 0,
+                                      backgroundColor: isProcessed ? darkBadge.bg : lightBadge.barBg,
+                                      color: isProcessed ? darkBadge.color : lightBadge.text,
+                                      border: isProcessed ? `1px solid ${darkBadge.border}80` : `1px solid ${lightBadge.border}`
+                                    }}>
+                                      {itemCat}
+                                    </span>
+
+                                    {/* 4) 품목명 */}
+                                    <span style={{
+                                      flex: 1,
+                                      minWidth: 0,
+                                      fontWeight: 800,
+                                      color: isProcessed ? '#ffffff' : '#0f172a',
+                                      fontSize: '0.96rem',
+                                      lineHeight: 1.3,
+                                      wordBreak: 'keep-all',
+                                      overflowWrap: 'anywhere'
+                                    }}>
+                                      {item.name}
+                                    </span>
+
+                                    {/* 5) 수량 박스 + 상단 재고 피드백 말풍선 */}
+                                    <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
+                                      <div style={{
+                                        minWidth: '40px',
+                                        height: '30px',
+                                        padding: '0 10px',
+                                        borderRadius: '9px',
+                                        backgroundColor: isProcessed ? '#1e293b' : '#f8fafc',
+                                        border: isProcessed ? '1px solid #475569' : '1px solid #e2e8f0',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        color: isProcessed ? '#ffffff' : '#0f172a',
+                                        fontWeight: 800,
+                                        fontSize: '0.94rem',
+                                        fontVariantNumeric: 'tabular-nums'
+                                      }}>
+                                        {item.qty}
                                       </div>
-                                      <span style={{ fontSize: '0.74rem', fontWeight: 800, color: catStyle.text }}>
-                                        {group.items.reduce((sum, { item }) => sum + (Number(item.qty) || 0), 0).toLocaleString()}개
-                                      </span>
-                                    </div>
 
-                                    {/* 묶음 내 품목 리스트 */}
-                                    {group.items.map(({ item, originalIdx }, itemIdx) => {
-                                      const key = `${order.id}-${originalIdx}`;
-                                      const isProcessed = key in processedItems ? Boolean(processedItems[key]) : Boolean(item.loaded);
-                                      const feedback = stockFeedback[key];
-                                      const isLastInOrder = gIdx === categoryGroups.length - 1 && itemIdx === group.items.length - 1;
-
-                                      return (
-                                        <div 
-                                          key={originalIdx}
-                                          onClick={() => { if (!isCompleted) handleItemMove(order, item, originalIdx); }}
-                                          style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: '8px',
-                                            padding: '9px 12px',
-                                            borderBottom: isLastInOrder ? 'none' : (isProcessed ? '1px solid #34d399' : '1px solid #f1f5f9'),
-                                            borderLeft: isProcessed ? '6px solid #34d399' : '6px solid transparent',
-                                            backgroundColor: isProcessed ? '#065f46' : '#ffffff',
-                                            color: isProcessed ? '#ffffff' : '#0f172a',
-                                            cursor: isCompleted ? 'default' : 'pointer',
-                                            position: 'relative',
-                                            transition: 'all 0.15s ease'
-                                          }}
-                                        >
-                                          {/* 1) 품목 번호 / 체크 */}
-                                          <span style={{ width: '20px', fontSize: '0.84rem', fontWeight: 800, color: isProcessed ? '#6ee7b7' : '#64748b', textAlign: 'center', flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                                            {isProcessed ? <Check size={15} color="#6ee7b7" strokeWidth={3.5} /> : (originalIdx + 1)}
-                                          </span>
-
-                                          {/* 2) 품목명 (클릭 시 반전 표시) */}
-                                          <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center' }}>
-                                            <span 
-                                              style={{
-                                                fontWeight: 800,
-                                                color: isProcessed ? '#ffffff' : '#0f172a',
-                                                fontSize: '1.02rem',
-                                                lineHeight: 1.3,
-                                                minWidth: 0,
-                                                wordBreak: 'keep-all',
-                                                overflowWrap: 'anywhere',
-                                                cursor: 'pointer'
-                                              }}
-                                            >
-                                              {item.name}
-                                            </span>
-                                          </div>
-
-                                          {/* 3) 수량 박스 */}
+                                      {feedback && (
+                                        <div style={{ 
+                                          position: 'absolute', 
+                                          bottom: 'calc(100% + 7px)', 
+                                          right: 0, 
+                                          backgroundColor: '#090d16', 
+                                          color: '#38bdf8', 
+                                          padding: '5px 12px', 
+                                          borderRadius: '8px', 
+                                          fontSize: '0.88rem', 
+                                          fontWeight: 900, 
+                                          whiteSpace: 'nowrap', 
+                                          zIndex: 100, 
+                                          border: '2px solid #38bdf8', 
+                                          boxShadow: '0 6px 18px rgba(0,0,0,0.65), 0 0 12px rgba(56, 189, 248, 0.45)', 
+                                          pointerEvents: 'none',
+                                          letterSpacing: '-0.3px'
+                                        }}>
+                                          {feedback}
                                           <div style={{
-                                            minWidth: '36px',
-                                            height: '28px',
-                                            padding: '0 8px',
-                                            borderRadius: '7px',
-                                            backgroundColor: isProcessed ? 'rgba(255,255,255,0.18)' : '#f8fafc',
-                                            border: isProcessed ? '1px solid rgba(255,255,255,0.45)' : '1px solid #cbd5e1',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            color: isProcessed ? '#ffffff' : '#0f172a',
-                                            fontWeight: 800,
-                                            fontSize: '0.96rem',
-                                            flexShrink: 0
-                                          }}>
-                                            {item.qty}
-                                          </div>
-
-                                          {/* 4) 재고불일치 버튼 + 상단 말풍선 */}
-                                          <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
-                                            <button
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                onOpenInventoryMismatch && onOpenInventoryMismatch(resolveOrderItemOutWarehouse({ order, item, warehouses }), item.name);
-                                              }}
-                                              style={{
-                                                border: '1px solid rgba(245, 158, 11, 0.5)',
-                                                backgroundColor: 'rgba(245, 158, 11, 0.15)',
-                                                color: '#d97706',
-                                                padding: '3px 7px',
-                                                borderRadius: '5px',
-                                                fontSize: '0.74rem',
-                                                fontWeight: 800,
-                                                cursor: 'pointer',
-                                                whiteSpace: 'nowrap',
-                                                flexShrink: 0
-                                              }}
-                                              title="재고불일치"
-                                            >
-                                              재고불일치
-                                            </button>
-
-                                            {/* Temporary Stock Feedback Toast (재고불일치 버튼 바로 위 말풍선) */}
-                                            {feedback && (
-                                              <div style={{ 
-                                                position: 'absolute', 
-                                                bottom: 'calc(100% + 7px)', 
-                                                right: 0, 
-                                                backgroundColor: '#090d16', 
-                                                color: '#38bdf8', 
-                                                padding: '5px 12px', 
-                                                borderRadius: '8px', 
-                                                fontSize: '0.94rem', 
-                                                fontWeight: 900, 
-                                                whiteSpace: 'nowrap', 
-                                                zIndex: 100, 
-                                                border: '2px solid #38bdf8', 
-                                                boxShadow: '0 6px 18px rgba(0,0,0,0.65), 0 0 12px rgba(56, 189, 248, 0.45)', 
-                                                pointerEvents: 'none',
-                                                letterSpacing: '-0.3px'
-                                              }}>
-                                                {feedback}
-                                                {/* 말풍선 아래 꼬리침 */}
-                                                <div style={{
-                                                  position: 'absolute',
-                                                  bottom: '-6px',
-                                                  right: '20px',
-                                                  width: 0,
-                                                  height: 0,
-                                                  borderLeft: '6px solid transparent',
-                                                  borderRight: '6px solid transparent',
-                                                  borderTop: '6px solid #38bdf8'
-                                                }} />
-                                              </div>
-                                            )}
-                                          </div>
+                                            position: 'absolute',
+                                            bottom: '-6px',
+                                            right: '16px',
+                                            width: 0,
+                                            height: 0,
+                                            borderLeft: '6px solid transparent',
+                                            borderRight: '6px solid transparent',
+                                            borderTop: '6px solid #38bdf8'
+                                          }} />
                                         </div>
-                                      );
-                                    })}
+                                      )}
+                                    </div>
                                   </div>
                                 );
-                              })}
+                              })
+                            )}
 
-                              {order.memo && (
-                                <div style={{ padding: '6px 12px 8px 12px', fontSize: '0.78rem', color: '#dc2626', backgroundColor: '#fef2f2', borderTop: '1px dashed #fecaca' }}>
-                                  <span style={{ fontWeight: 700 }}>[메모]</span> {order.memo}
-                                </div>
-                              )}
+                            {/* 3. 개별 합계 푸터 */}
+                            <div style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              padding: '10px 14px',
+                              backgroundColor: '#ffffff',
+                              borderTop: '1px solid #f1f5f9'
+                            }}>
+                              <span style={{ fontSize: '0.84rem', fontWeight: 700, color: '#94a3b8' }}>
+                                개별 합계
+                              </span>
+                              <span style={{
+                                padding: '5px 12px',
+                                borderRadius: '9px',
+                                backgroundColor: '#f1f5f9',
+                                color: '#1e293b',
+                                fontSize: '0.9rem',
+                                fontWeight: 800,
+                                fontVariantNumeric: 'tabular-nums'
+                              }}>
+                                {totalQty.toLocaleString()} 개
+                              </span>
                             </div>
-                          );
-                        })()}
+
+                            {order.memo && (
+                              <div style={{ padding: '6px 14px 8px 14px', fontSize: '0.78rem', color: '#dc2626', backgroundColor: '#fef2f2', borderTop: '1px dashed #fecaca' }}>
+                                <span style={{ fontWeight: 700 }}>[메모]</span> {order.memo}
+                              </div>
+                            )}
+                          </div>
+                        )}
                     </div>
                   );
                 }
