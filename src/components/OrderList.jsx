@@ -1883,13 +1883,14 @@ const OrderList = ({
                       }}>
                         {/* 1. Header (거래처명 · 전화 · 납품완료 · 수정/삭제) */}
                         <div className="loading-order-card-header" style={{
-                          padding: '12px 14px', 
+                          padding: '10px 12px', 
                           backgroundColor: isOrderFullyLoaded ? '#ecfdf5' : '#ffffff', 
                           borderBottom: isCollapsed ? 'none' : (isOrderFullyLoaded ? '1px solid #d1fae5' : '1px solid #f1f5f9'),
                           display: 'flex', 
                           alignItems: 'center', 
                           justifyContent: 'space-between',
-                          gap: '8px'
+                          flexWrap: 'nowrap',
+                          gap: '6px'
                         }}>
                           <div className="loading-order-card-identity"
                             onClick={(e) => toggleOrderCollapse(order.id, e)}
@@ -1927,8 +1928,9 @@ const OrderList = ({
                               fontSize: '1.04rem',
                               lineHeight: 1.25,
                               color: isOrderFullyLoaded ? '#065f46' : '#0f172a',
-                              wordBreak: 'keep-all',
-                              overflowWrap: 'anywhere'
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis'
                             }}>
                               {order.partner}
                             </span>
@@ -2830,9 +2832,9 @@ const OrderList = ({
         .loading-status-filters > button { white-space: nowrap; }
 
         @media (max-width: 390px) {
-          .loading-order-card-header { flex-wrap: wrap; }
-          .loading-order-card-identity { flex-basis: 100%; }
-          .loading-order-card-actions { margin-inline-start: auto; }
+          .loading-order-card-header { flex-wrap: nowrap; }
+          .loading-order-card-identity { flex: 1 1 auto; min-width: 0; }
+          .loading-order-card-actions { flex-shrink: 0; }
         }
 
         /* Mobile specific overrides for OrderList */
