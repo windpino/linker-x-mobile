@@ -1261,108 +1261,8 @@ const OrderList = ({
               overflow: isMobileView ? 'hidden' : undefined
             }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '8px', flexShrink: 0 }}>
-                <div style={{ fontSize: '0.9rem', fontWeight: 800, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ color: isMobileView ? '#1e293b' : '#fff', whiteSpace: 'nowrap' }}>카테고리별 품목 합계</span>
-                  <div style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '2px',
-                    padding: '2px 4px',
-                    borderRadius: '7px',
-                    backgroundColor: isMobileView ? '#f1f5f9' : 'rgba(15, 23, 42, 0.42)',
-                    border: isMobileView ? '1px solid #cbd5e1' : '1px solid rgba(147, 197, 253, 0.28)',
-                    flexShrink: 0
-                  }}>
-                    <button
-                      type="button"
-                      onClick={() => setDateStr(prev => addDays(prev, -1))}
-                      aria-label="이전 날짜"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        width: '20px',
-                        height: '20px',
-                        padding: 0,
-                        border: 'none',
-                        borderRadius: '4px',
-                        backgroundColor: 'transparent',
-                        color: isMobileView ? '#475569' : '#cbd5e1',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      <ChevronLeft size={14} />
-                    </button>
-                    <span
-                      onClick={openSummaryDatePicker}
-                      title="날짜 클릭 시 달력 열기"
-                      style={{
-                        position: 'relative',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        padding: '2px 4px',
-                        fontWeight: 700,
-                        fontSize: '0.72rem',
-                        color: isMobileView ? '#1e293b' : '#f8fafc',
-                        whiteSpace: 'nowrap',
-                        cursor: 'pointer',
-                        fontVariantNumeric: 'tabular-nums'
-                      }}
-                    >
-                      {dateStr}
-                      <input
-                        ref={summaryDateInputRef}
-                        type="date"
-                        value={dateStr}
-                        onChange={(e) => { if (e.target.value) setDateStr(e.target.value); }}
-                        aria-label="합계 기준 날짜 선택"
-                        style={{
-                          position: 'absolute',
-                          inset: 0,
-                          width: '100%',
-                          height: '100%',
-                          opacity: 0,
-                          cursor: 'pointer',
-                          border: 'none',
-                          padding: 0
-                        }}
-                      />
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setDateStr(prev => addDays(prev, 1))}
-                      aria-label="다음 날짜"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        width: '20px',
-                        height: '20px',
-                        padding: 0,
-                        border: 'none',
-                        borderRadius: '4px',
-                        backgroundColor: 'transparent',
-                        color: isMobileView ? '#475569' : '#cbd5e1',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      <ChevronRight size={14} />
-                    </button>
-                  </div>
-                </div>
-                <div style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  backgroundColor: isMobileView ? '#f8fafc' : 'rgba(255,255,255,0.08)',
-                  padding: '4px 8px',
-                  borderRadius: '7px',
-                  border: isMobileView ? '1px solid #cbd5e1' : '1px solid rgba(255,255,255,0.12)'
-                }}>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: isMobileView ? '#475569' : '#93c5fd', whiteSpace: 'nowrap', flexShrink: 0 }}>
-                    분류 기준:
-                  </span>
+                <div style={{ fontSize: '0.9rem', fontWeight: 800, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ color: isMobileView ? '#1e293b' : '#fff', whiteSpace: 'nowrap', flexShrink: 0 }}>카테고리별 품목 합계</span>
                   <select
                     value={categoryLevel}
                     onChange={(e) => {
@@ -1372,12 +1272,13 @@ const OrderList = ({
                       setSelectedCategory('all');
                     }}
                     style={{
-                      flex: 1,
+                      flex: '0 1 auto',
                       minWidth: 0,
-                      padding: '2px 6px',
-                      fontSize: '0.74rem',
+                      maxWidth: '150px',
+                      padding: '4px 8px',
+                      fontSize: '0.78rem',
                       fontWeight: 700,
-                      borderRadius: '5px',
+                      borderRadius: '6px',
                       border: isMobileView ? '1px solid #cbd5e1' : '1px solid rgba(255,255,255,0.25)',
                       backgroundColor: isMobileView ? '#ffffff' : 'rgba(0,0,0,0.3)',
                       color: isMobileView ? '#0f172a' : '#ffffff',
@@ -1388,47 +1289,6 @@ const OrderList = ({
                     <option value="medium">중분류별 집계</option>
                     <option value="small">소분류별 집계</option>
                   </select>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                  {activeCurrentWarehouse ? (
-                    <span style={{
-                      fontSize: '0.68rem',
-                      fontWeight: 700,
-                      padding: '2px 6px',
-                      borderRadius: '4px',
-                      backgroundColor: isMobileView ? '#eff6ff' : 'rgba(255,255,255,0.2)',
-                      color: isMobileView ? '#2563eb' : '#fff',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap'
-                    }}>
-                      창고: {activeCurrentWarehouse}
-                    </span>
-                  ) : <span />}
-                  {onOpenInventoryTransfer && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenInventoryTransfer(dateStr)}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '3px',
-                        padding: '3px 7px',
-                        borderRadius: '6px',
-                        border: '1px solid #2563eb',
-                        backgroundColor: '#eff6ff',
-                        color: '#1d4ed8',
-                        fontSize: '0.68rem',
-                        fontWeight: 800,
-                        cursor: 'pointer',
-                        whiteSpace: 'nowrap',
-                        flexShrink: 0
-                      }}
-                      title="재고이동 메뉴 열기"
-                    >
-                      <ArrowLeftRight size={11} /> 재고이동
-                    </button>
-                  )}
                 </div>
                 {availableCategories.length > 2 && (
                   <div style={{ display: 'flex', gap: '4px', alignItems: 'center', flexWrap: 'wrap', paddingTop: '2px' }}>
