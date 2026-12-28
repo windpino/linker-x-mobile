@@ -9402,18 +9402,19 @@ function App({ authSession }) {
       )}
       <PwaInstallPrompt />
 
-      {/* 모바일 최적화 하단 고정 네비게이션 바 (수주 / 상차 / 상차및배송 / 재고이동 / 메뉴) - 모든 메뉴 화면 하단에 상시 표시 */}
+      {/* 모바일 최적화 하단 고정 네비게이션 바 (수주 / 상차 / 상차및배송 / 상차요청 / 메뉴) - 모든 메뉴 화면 하단에 상시 표시 */}
       {currentUser && (
         <MobileBottomNav
           currentUser={currentUser}
           onOpenMenu={() => {
-            const hadOpenModal = isOrderListOpen || isSalesOrderOpen || isSalesInvoiceOpen || isPurchaseInvoiceOpen || isInventoryTransferOpen || isMobileSettingsOpen;
+            const hadOpenModal = isOrderListOpen || isSalesOrderOpen || isSalesInvoiceOpen || isPurchaseInvoiceOpen || isInventoryTransferOpen || isStockTransferRequestOpen || isMobileSettingsOpen;
             if (hadOpenModal) {
               setIsOrderListOpen(false);
               setIsSalesOrderOpen(false);
               setIsSalesInvoiceOpen(false);
               setIsPurchaseInvoiceOpen(false);
               setIsInventoryTransferOpen(false);
+              setIsStockTransferRequestOpen(false);
               setIsMobileSettingsOpen(false);
               window.dispatchEvent(new CustomEvent('linkerx_open_mobile_menu'));
             } else {
@@ -9424,7 +9425,7 @@ function App({ authSession }) {
             isSalesOrderOpen ? 'sales_order' :
             (isOrderListOpen && orderListInitialTab === 'summary') ? 'loading_check' :
             isOrderListOpen ? 'delivery_order' :
-            isInventoryTransferOpen ? 'inventory_transfer' : ''
+            (isStockTransferRequestOpen && stockTransferRequestMode === 'loading') ? 'loading_request' : ''
           }
           onOpenSalesOrder={() => {
             if (!hasMobileMenuPermission(currentUser, '모바일_수주')) {
@@ -9435,6 +9436,7 @@ function App({ authSession }) {
             setIsSalesInvoiceOpen(false);
             setIsPurchaseInvoiceOpen(false);
             setIsInventoryTransferOpen(false);
+            setIsStockTransferRequestOpen(false);
             window.dispatchEvent(new CustomEvent('linkerx_close_mobile_menu'));
             setEditingOrder(null);
             setOrderingPartner(null);
@@ -9449,6 +9451,7 @@ function App({ authSession }) {
             setIsSalesInvoiceOpen(false);
             setIsPurchaseInvoiceOpen(false);
             setIsInventoryTransferOpen(false);
+            setIsStockTransferRequestOpen(false);
             window.dispatchEvent(new CustomEvent('linkerx_close_mobile_menu'));
             openLoadingCheck();
           }}
@@ -9461,20 +9464,23 @@ function App({ authSession }) {
             setIsSalesInvoiceOpen(false);
             setIsPurchaseInvoiceOpen(false);
             setIsInventoryTransferOpen(false);
+            setIsStockTransferRequestOpen(false);
             window.dispatchEvent(new CustomEvent('linkerx_close_mobile_menu'));
             openOrderList(currentUser?.name || null, null, 'waiting', 'list');
           }}
-          onOpenInventoryTransfer={() => {
-            if (!hasMobileMenuPermission(currentUser, '모바일_재고이동')) {
-              alert('[재고이동] 메뉴에 대한 접근 권한이 없습니다.');
+          onOpenLoadingRequest={() => {
+            if (!currentUser || currentUser.role === 'partner') {
+              alert('[상차요청] 메뉴에 대한 접근 권한이 없습니다.');
               return;
             }
             setIsOrderListOpen(false);
             setIsSalesOrderOpen(false);
             setIsSalesInvoiceOpen(false);
             setIsPurchaseInvoiceOpen(false);
+            setIsInventoryTransferOpen(false);
+            setIsMobileSettingsOpen(false);
             window.dispatchEvent(new CustomEvent('linkerx_close_mobile_menu'));
-            openInventoryTransfer();
+            openLoadingRequest();
           }}
         />
       )}
