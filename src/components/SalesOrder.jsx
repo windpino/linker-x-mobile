@@ -86,7 +86,8 @@ const SalesOrder = ({
       orderData?.partner,
       specialPricesRef.current,
       partners,
-      products
+      products,
+      salesInvoices
     ).price;
   };
 

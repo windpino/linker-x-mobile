@@ -106,45 +106,145 @@ export function findPartnerSpecialPrice(specialPrices = [], partner, product, pa
   return best;
 }
 
-export function resolvePartnerProductPrice(product, partner, specialPrices = [], partners = [], products = []) {
+export function findPartnerLastInvoicePrice(salesInvoices = [], partner, product, partners = [], products = []) {
+  if (!Array.isArray(salesInvoices) || salesInvoices.length === 0) return null;
+  const { partnerId, partnerName } = resolvePartnerMeta(partner, partners);
+  if (!partnerId && !partnerName) return null;
+  const { productId, productName } = resolveProductMeta(product, products);
+  if (!productId && !productName) return null;
+
+  let best = null;
+  let bestDateKey = '';
+  let bestTs = -1;
+
+  for (const inv of salesInvoices) {
+    if (!inv || !Array.isArray(inv.items) || inv.items.length === 0) continue;
+    const invPartnerId = inv.partnerId !== undefined && inv.partnerId !== null ? String(inv.partnerId).trim() : '';
+    const invPartnerName = String(inv.partner || inv.partnerName || '').trim();
+    const partnerMatch = (partnerId && invPartnerId)
+      ? invPartnerId === partnerId
+      : Boolean(partnerName && invPartnerName && invPartnerName === partnerName);
+    if (!partnerMatch) continue;
+
+    // Scan items in reverse in case the same product appeared multiple times on the same invoice
+    let matchedItem = null;
+    for (let i = inv.items.length - 1; i >= 0; i--) {
+      const it = inv.items[i];
+      if (!it) continue;
+      const itProdId = it.productId !== undefined && it.productId !== null ? String(it.productId).trim() : '';
+      const itProdName = String(it.name || it.productName || '').trim();
+      const prodMatch = (productId && itProdId)
+        ? itProdId === productId
+        : Boolean(productName && itProdName && itProdName === productName);
+      if (!prodMatch) continue;
+      const numPrice = Number(it.price);
+      if (it.price !== '' && it.price !== null && it.price !== undefined && Number.isFinite(numPrice) && numPrice >= 0) {
+        matchedItem = { price: numPrice };
+        break;
+      }
+    }
+    if (!matchedItem) continue;
+
+    const dateKey = String(inv.date || '').slice(0, 10);
+    const ts = Date.parse(inv.updatedAt || inv.createdAt || '') || (Number.isFinite(Number(inv.id)) ? Number(inv.id) : 0);
+
+    if (
+      !best ||
+      dateKey > bestDateKey ||
+      (dateKey === bestDateKey && ts >= bestTs)
+    ) {
+      best = {
+        price: matchedItem.price,
+        date: dateKey,
+        updatedAt: inv.updatedAt || inv.createdAt || '',
+        ts,
+        invoiceId: inv.id
+      };
+      bestDateKey = dateKey;
+      bestTs = ts;
+    }
+  }
+
+  return best;
+}
+
+export function resolvePartnerProductPrice(product, partner, specialPrices = [], partners = [], products = [], salesInvoices = []) {
   const normalPrice = getProductNormalPrice(product);
   const record = findPartnerSpecialPrice(specialPrices, partner, product, partners, products);
-  if (
+  const hasValidSp = Boolean(
     record &&
     record.specialPrice !== undefined &&
     record.specialPrice !== null &&
     record.specialPrice !== '' &&
     !Number.isNaN(Number(record.specialPrice))
-  ) {
+  );
+  const lastInv = findPartnerLastInvoicePrice(salesInvoices, partner, product, partners, products);
+
+  if (hasValidSp && lastInv) {
+    const spTs = Date.parse(record.updatedAt || record.createdAt || '') || 0;
+    const invTs = lastInv.ts || (lastInv.date ? Date.parse(lastInv.date) : 0);
+    if (invTs > spTs) {
+      return {
+        price: Number(lastInv.price),
+        isSpecialPrice: Number(lastInv.price) !== normalPrice,
+        record: null,
+        fromLastInvoice: true,
+        normalPrice
+      };
+    }
+    return {
+      price: Number(record.specialPrice),
+      isSpecialPrice: Number(record.specialPrice) !== normalPrice || true,
+      record,
+      fromLastInvoice: false,
+      normalPrice
+    };
+  }
+
+  if (hasValidSp) {
     return {
       price: Number(record.specialPrice),
       isSpecialPrice: true,
       record,
+      fromLastInvoice: false,
       normalPrice
     };
   }
+
+  if (lastInv) {
+    return {
+      price: Number(lastInv.price),
+      isSpecialPrice: Number(lastInv.price) !== normalPrice,
+      record: null,
+      fromLastInvoice: true,
+      normalPrice
+    };
+  }
+
   return {
     price: normalPrice,
     isSpecialPrice: false,
     record: null,
+    fromLastInvoice: false,
     normalPrice
   };
 }
 
-export function resolveAutoItemPrice({ product, partner, specialPrices = [], partners = [], products = [], qty = 1, manualPrice = null }) {
-  const { price: defaultPrice, isSpecialPrice, record, normalPrice } = resolvePartnerProductPrice(
+export function resolveAutoItemPrice({ product, partner, specialPrices = [], partners = [], products = [], salesInvoices = [], qty = 1, manualPrice = null }) {
+  const { price: defaultPrice, isSpecialPrice, record, fromLastInvoice, normalPrice } = resolvePartnerProductPrice(
     product,
     partner,
     specialPrices,
     partners,
-    products
+    products,
+    salesInvoices
   );
 
   // If the user explicitly edited the price input away from the auto-loaded defaultPrice, honor the edited amount
   if (manualPrice !== null && manualPrice !== undefined && !Number.isNaN(Number(manualPrice)) && Number(manualPrice) !== defaultPrice) {
     return {
       price: Number(manualPrice),
-      isSpecialPrice: false,
+      isSpecialPrice: Number(manualPrice) !== normalPrice,
       isModified: true,
       isBoxApplied: false,
       record,
@@ -152,11 +252,11 @@ export function resolveAutoItemPrice({ product, partner, specialPrices = [], par
     };
   }
 
-  // Partner's remembered special price takes precedence over generic box discount
-  if (isSpecialPrice) {
+  // Partner's remembered special price or previous invoice price takes precedence over generic box discount
+  if (isSpecialPrice || fromLastInvoice) {
     return {
       price: defaultPrice,
-      isSpecialPrice: true,
+      isSpecialPrice,
       isModified: false,
       isBoxApplied: false,
       record,

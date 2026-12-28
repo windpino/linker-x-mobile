@@ -510,7 +510,8 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
       invoiceData?.partner,
       specialPricesRef.current,
       partners,
-      products
+      products,
+      salesInvoices
     ).price;
   };
 
@@ -1004,6 +1005,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
       specialPrices: specialPricesRef.current,
       partners,
       products,
+      salesInvoices,
       qty,
       manualPrice: price
     });
@@ -2068,8 +2070,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                         const rowProd = products?.find(p => String(p.id) === String(item.productId) || p.name === item.name);
                         const isSpRow = Boolean(
                           rowProd &&
-                          invoiceData.partner &&
-                          resolvePartnerProductPrice(rowProd, invoiceData.partner, specialPrices, partners, products).isSpecialPrice
+                          invoiceData.partner && (
+                            resolvePartnerProductPrice(rowProd, invoiceData.partner, specialPrices, partners, products, salesInvoices).isSpecialPrice ||
+                            Number(item.price) !== Number(rowProd.salesPriceSingle ?? rowProd.salesPrice ?? 0)
+                          )
                         );
                         return (
                           <>

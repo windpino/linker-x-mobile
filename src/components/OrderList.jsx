@@ -4,6 +4,7 @@ import WindowModal from './WindowModal';
 import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 import { addDays, DateNavButton, formatMonthDay } from '../utils/dateNavigationUtils';
 import { playMenuClickSound, playLoadSound, playUnloadSound } from '../utils/audio';
+import { resolvePartnerProductPrice, getProductNormalPrice } from '../utils/specialPriceUtils';
 import {
   getMainWarehouseName,
   isMainWarehouseName,
@@ -31,6 +32,7 @@ const OrderList = ({
   onClose, 
   salesOrders = [], 
   salesInvoices = [],
+  specialPrices = [],
   selectedDate, 
   staffList = [], 
   warehouses = [],
@@ -858,7 +860,21 @@ const OrderList = ({
 
     const invoiceItems = itemsToTransfer.map((item, idx) => {
       const product = products.find(p => p.name === item.name || p.abbreviation === item.name);
-      const price = item.price !== undefined ? item.price : (product?.salesPriceSingle || product?.salesPrice || 0);
+      const normalPrice = getProductNormalPrice(product);
+      const resolvedPartnerPrice = resolvePartnerProductPrice(
+        product || item,
+        order.partner,
+        specialPrices,
+        partners,
+        products,
+        salesInvoices
+      );
+      const hasExplicitItemPrice = item.price !== undefined && item.price !== null && Number(item.price) > 0;
+      const price = (hasExplicitItemPrice && Number(item.price) !== normalPrice)
+        ? Number(item.price)
+        : (resolvedPartnerPrice.isSpecialPrice || resolvedPartnerPrice.fromLastInvoice)
+          ? resolvedPartnerPrice.price
+          : (hasExplicitItemPrice ? Number(item.price) : resolvedPartnerPrice.price);
       const isTaxFree = product?.taxType === '면세';
       const qtyNum = Number(item.qty || 0);
       const itemTotal = qtyNum * price;

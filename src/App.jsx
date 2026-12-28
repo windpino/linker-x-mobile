@@ -7898,6 +7898,7 @@ function App({ authSession }) {
         }} 
         salesOrders={salesOrders} 
         salesInvoices={salesInvoices}
+        specialPrices={specialPrices}
         products={products}
         categories={categories}
         partners={partners}
