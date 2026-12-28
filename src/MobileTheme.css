@@ -241,6 +241,14 @@
   flex: 1 1 0;
   min-height: 0;
   overflow: hidden;
+  padding: 8px 10px !important;
+}
+.mobile-schedule-card > .sidebar {
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
 }
 .mobile-schedule-card .sidebar-header {
   flex-wrap: nowrap;
