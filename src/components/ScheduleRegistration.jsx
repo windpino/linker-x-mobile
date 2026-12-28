@@ -183,79 +183,84 @@ const ScheduleRegistration = ({ onClose, selectedDate, onSave, initialData = nul
             </button>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            {scheduleTypes.map(typeObj => {
-              const name = typeof typeObj === 'object' ? typeObj.name : typeObj;
-              const color = typeof typeObj === 'object' ? typeObj.color : '#64748b';
-              const isSelected = formData.type === name;
-              
-              return (
-                <div key={name} className="type-item-group" style={{ 
-                  display: 'flex', 
-                  alignItems: 'stretch', 
-                  backgroundColor: isSelected 
-                    ? `${color}15`
-                    : '#f8fafc',
-                  border: isSelected ? `1.5px solid ${color}` : '1px solid #e2e8f0',
-                  borderRadius: '20px',
-                  overflow: 'hidden',
-                  transition: 'all 0.2s',
-                  height: '32px'
+          {(() => {
+            const selectedTypeObj = scheduleTypes.find(t => (typeof t === 'object' ? t.name : t) === formData.type);
+            const selectedColor = (typeof selectedTypeObj === 'object' && selectedTypeObj?.color) ? selectedTypeObj.color : '#3b82f6';
+            return (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{
+                  flex: 1,
+                  minWidth: 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  height: '38px',
+                  padding: '0 10px',
+                  backgroundColor: '#ffffff',
+                  border: `1.5px solid ${selectedColor}`,
+                  borderRadius: '8px',
+                  boxSizing: 'border-box'
                 }}>
-                  <button
-                    type="button"
-                    onClick={() => setFormData(prev => ({ ...prev, type: name }))}
+                  <span style={{
+                    width: '10px',
+                    height: '10px',
+                    borderRadius: '50%',
+                    backgroundColor: selectedColor,
+                    border: '1px solid rgba(0,0,0,0.1)',
+                    flexShrink: 0
+                  }} />
+                  <select
+                    value={formData.type || ''}
+                    onChange={(e) => setFormData(prev => ({ ...prev, type: e.target.value }))}
+                    aria-label="일정 유형 선택"
                     style={{
-                      padding: '0 12px',
+                      flex: 1,
+                      minWidth: 0,
+                      height: '100%',
                       border: 'none',
-                      backgroundColor: 'transparent',
-                      color: isSelected 
-                        ? (color === '#ffffff' ? '#1e293b' : color) 
-                        : '#64748b',
-                      fontWeight: isSelected ? 700 : 500,
-                      fontSize: '0.85rem',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px'
+                      background: 'transparent',
+                      color: '#0f172a',
+                      fontWeight: 700,
+                      fontSize: '0.88rem',
+                      outline: 'none',
+                      cursor: 'pointer'
                     }}
                   >
-                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: color, border: '1px solid rgba(0,0,0,0.08)' }}></span>
-                    {name}
-                  </button>
+                    {scheduleTypes.map(typeObj => {
+                      const name = typeof typeObj === 'object' ? typeObj.name : typeObj;
+                      return (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      );
+                    })}
+                  </select>
                 </div>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() => onOpenTypeManagement && onOpenTypeManagement()}
-              style={{
-                padding: '0 12px',
-                backgroundColor: '#eff6ff',
-                border: '1px solid #3b82f6',
-                borderRadius: '20px',
-                color: '#3b82f6',
-                fontWeight: 700,
-                fontSize: '0.85rem',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-                height: '32px',
-                transition: 'all 0.2s'
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = '#dbeafe';
-                e.currentTarget.style.transform = 'scale(1.02)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = '#eff6ff';
-                e.currentTarget.style.transform = 'scale(1)';
-              }}
-            >
-              <Plus size={14} /> 유형 추가
-            </button>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenTypeManagement && onOpenTypeManagement()}
+                  style={{
+                    padding: '0 10px',
+                    height: '38px',
+                    backgroundColor: '#eff6ff',
+                    border: '1px solid #3b82f6',
+                    borderRadius: '8px',
+                    color: '#2563eb',
+                    fontWeight: 700,
+                    fontSize: '0.82rem',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0
+                  }}
+                >
+                  <Plus size={14} /> 유형 추가
+                </button>
+              </div>
+            );
+          })()}
         </div>
 
         {/* ── 시작/종료 일시 + 알람 설정: 아코디언 접기/펼치기 블록 ── */}
