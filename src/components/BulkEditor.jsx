@@ -3,6 +3,14 @@ import { flushSync } from 'react-dom';
 import { Save, Plus, Trash2, X, AlertCircle, Settings, Search, Undo2, Redo2, Edit3, Loader2 } from 'lucide-react';
 import WindowModal from './WindowModal';
 import { matchesInitialSound, convertEnToKo } from '../utils/koreanUtils';
+import {
+  QWERTY_TO_HANGUL,
+  CHO_LIST,
+  combineInitialAndVowel,
+  getChosung,
+  isChosungOnly,
+  normalizeBulkKoreanInput
+} from '../utils/bulkEditorKoreanUtils';
 import './BulkEditor.css';
 
 const PARTNER_COLUMNS = [
@@ -62,18 +70,6 @@ const getColumnAlign = (col) => {
   return isAmount ? 'right' : 'center';
 };
 
-const QWERTY_TO_HANGUL = {
-  'q': 'ㅂ', 'Q': 'ㅃ', 'w': 'ㅈ', 'W': 'ㅉ', 'e': 'ㄷ', 'E': 'ㄸ',
-  'r': 'ㄱ', 'R': 'ㄲ', 't': 'ㅅ', 'T': 'ㅆ', 'y': 'ㅛ', 'Y': 'ㅛ',
-  'u': 'ㅕ', 'U': 'ㅕ', 'i': 'ㅑ', 'I': 'ㅑ', 'o': 'ㅐ', 'O': 'ㅒ',
-  'p': 'ㅔ', 'P': 'ㅖ', 'a': 'ㅁ', 'A': 'ㅁ', 's': 'ㄴ', 'S': 'ㄴ',
-  'd': 'ㅇ', 'D': 'ㅇ', 'f': 'ㄹ', 'F': 'ㄹ', 'g': 'ㅎ', 'G': 'ㅎ',
-  'h': 'ㅗ', 'H': 'ㅗ', 'j': 'ㅓ', 'J': 'ㅓ', 'k': 'ㅏ', 'K': 'ㅏ',
-  'l': 'ㅣ', 'L': 'ㅣ', 'z': 'ㅋ', 'Z': 'ㅋ', 'x': 'ㅌ', 'X': 'ㅌ',
-  'c': 'ㅊ', 'C': 'ㅊ', 'v': 'ㅍ', 'V': 'ㅍ', 'b': 'ㅠ', 'B': 'ㅠ',
-  'n': 'ㅜ', 'N': 'ㅜ', 'm': 'ㅡ', 'M': 'ㅡ'
-};
-
 const parseBooleanValue = (val, defaultVal = true) => {
   if (val === undefined || val === null || val === '') return defaultVal;
   if (typeof val === 'boolean') return val;
@@ -84,198 +80,16 @@ const parseBooleanValue = (val, defaultVal = true) => {
   return Boolean(val);
 };
 
-const CHO_LIST = ['ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
-const JUNG_LIST = ['ㅏ', 'ㅐ', 'ㅑ', 'ㅒ', 'ㅓ', 'ㅔ', 'ㅕ', 'ㅖ', 'ㅗ', 'ㅘ', 'ㅙ', 'ㅚ', 'ㅛ', 'ㅜ', 'ㅝ', 'ㅞ', 'ㅟ', 'ㅠ', 'ㅡ', 'ㅢ', 'ㅣ'];
-const JONG_LIST = ['', 'ㄱ', 'ㄲ', 'ㄳ', 'ㄴ', 'ㄵ', 'ㄶ', 'ㄷ', 'ㄹ', 'ㄺ', 'ㄻ', 'ㄼ', 'ㄽ', 'ㄾ', 'ㄿ', 'ㅀ', 'ㅁ', 'ㅂ', 'ㅄ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
-
-const COMPLEX_VOWELS = {
-  'ㅗㅏ': 'ㅘ', 'ㅗㅐ': 'ㅙ', 'ㅗㅣ': 'ㅚ',
-  'ㅜㅓ': 'ㅝ', 'ㅜㅔ': 'ㅞ', 'ㅜㅣ': 'ㅟ',
-  'ㅡㅣ': 'ㅢ'
-};
-
-const COMPLEX_JONGS = {
-  'ㄱㅅ': 'ㄳ',
-  'ㄴㅈ': 'ㄵ', 'ㄴㅎ': 'ㄶ',
-  'ㄹㄱ': 'ㄺ', 'ㄹㅁ': 'ㄻ', 'ㄹㅂ': 'ㄼ', 'ㄹㅅ': 'ㄽ', 'ㄹㅌ': 'ㄾ', 'ㄹㅍ': 'ㄿ', 'ㄹㅎ': 'ㅀ',
-  'ㅂㅅ': 'ㅄ'
-};
-
-const DECOMPOSE_JONGS = {
-  'ㄳ': ['ㄱ', 'ㅅ'],
-  'ㄵ': ['ㄴ', 'ㅈ'], 'ㄶ': ['ㄴ', 'ㅎ'],
-  'ㄺ': ['ㄹ', 'ㄱ'], 'ㄻ': ['ㄹ', 'ㅁ'], 'ㄼ': ['ㄹ', 'ㅂ'], 'ㄽ': ['ㄹ', 'ㅅ'], 'ㄾ': ['ㄹ', 'ㅌ'], 'ㄿ': ['ㄹ', 'ㅍ'], 'ㅀ': ['ㄹ', 'ㅎ'],
-  'ㅄ': ['ㅂ', 'ㅅ']
-};
-
-const makeSyllable = (cho, jung, jong) => {
-  const choIdx = CHO_LIST.indexOf(cho);
-  const jungIdx = JUNG_LIST.indexOf(jung);
-  const jongIdx = JONG_LIST.indexOf(jong || '');
-  
-  if (choIdx !== -1 && jungIdx !== -1 && jongIdx !== -1) {
-    return String.fromCharCode(44032 + (choIdx * 588) + (jungIdx * 28) + jongIdx);
-  }
-  return cho + jung + (jong || '');
-};
-
-const decomposeHangul = (str) => {
-  let jamos = [];
-  for (let i = 0; i < str.length; i++) {
-    const code = str.charCodeAt(i);
-    if (code >= 44032 && code <= 55203) {
-      const offset = code - 44032;
-      const choIdx = Math.floor(offset / 588);
-      const jungIdx = Math.floor((offset % 588) / 28);
-      const jongIdx = offset % 28;
-      
-      jamos.push(CHO_LIST[choIdx]);
-      jamos.push(JUNG_LIST[jungIdx]);
-      
-      if (jongIdx > 0) {
-        const jong = JONG_LIST[jongIdx];
-        if (DECOMPOSE_JONGS[jong]) {
-          jamos.push(...DECOMPOSE_JONGS[jong]);
-        } else {
-          jamos.push(jong);
-        }
-      }
-    } else {
-      jamos.push(str[i]);
-    }
-  }
-  return jamos;
-};
-
-const assembleJamos = (jamos) => {
-  let result = '';
-  let i = 0;
-  let guard = 0;
-  
-  // [무한 루프 방지] guard 카운터 및 인덱스 정체 감지 가드
-  while (i < jamos.length && guard < 10000) {
-    guard++;
-    const prevI = i;
-    const char = jamos[i];
-    
-    if (CHO_LIST.indexOf(char) === -1) {
-      result += char;
-      i++;
-      continue;
-    }
-    
-    let cho = char;
-    i++;
-    
-    if (i >= jamos.length) {
-      result += cho;
-      break;
-    }
-    
-    let nextChar = jamos[i];
-    if (JUNG_LIST.indexOf(nextChar) === -1) {
-      result += cho;
-      continue;
-    }
-    
-    let jung = nextChar;
-    i++;
-    
-    if (i < jamos.length) {
-      const combinedVowel = COMPLEX_VOWELS[jung + jamos[i]];
-      if (combinedVowel) {
-        jung = combinedVowel;
-        i++;
-      }
-    }
-    
-    if (i >= jamos.length) {
-      result += makeSyllable(cho, jung, '');
-      break;
-    }
-    
-    let jongCandidate = jamos[i];
-    if (JONG_LIST.indexOf(jongCandidate) === -1) {
-      result += makeSyllable(cho, jung, '');
-      continue;
-    }
-    
-    let hasVowelFollowing = false;
-    if (i + 1 < jamos.length && JUNG_LIST.indexOf(jamos[i + 1]) !== -1) {
-      hasVowelFollowing = true;
-    }
-    
-    if (hasVowelFollowing) {
-      result += makeSyllable(cho, jung, '');
-      continue;
-    }
-    
-    let jong = jongCandidate;
-    i++;
-    
-    if (i < jamos.length) {
-      const secondJongCandidate = jamos[i];
-      if (JONG_LIST.indexOf(secondJongCandidate) !== -1) {
-        const combinedJong = COMPLEX_JONGS[jong + secondJongCandidate];
-        
-        let hasVowelFollowingSecond = false;
-        if (i + 1 < jamos.length && JUNG_LIST.indexOf(jamos[i + 1]) !== -1) {
-          hasVowelFollowingSecond = true;
-        }
-        
-        if (hasVowelFollowingSecond) {
-          result += makeSyllable(cho, jung, jong);
-          continue;
-        } else if (combinedJong) {
-          jong = combinedJong;
-          i++;
-        } else {
-          result += makeSyllable(cho, jung, jong);
-          continue;
-        }
-      }
-    }
-    
-    result += makeSyllable(cho, jung, jong);
-    if (i <= prevI) i++; // [무한 루프 방지] 인덱스 전진 보장
-  }
-  
-  return result;
-};
-
-const combineInitialAndVowel = (val) => {
-  const jamos = decomposeHangul(val);
-  return assembleJamos(jamos);
-};
-
-const getChosung = (str) => {
-  if (!str) return '';
-  let res = '';
-  for (let i = 0; i < str.length; i++) {
-    const code = str.charCodeAt(i);
-    if (code >= 44032 && code <= 55203) {
-      const choIdx = Math.floor((code - 44032) / 588);
-      res += CHO_LIST[choIdx];
-    } else {
-      res += str[i];
-    }
-  }
-  return res;
-};
-
-const isChosungOnly = (str) => {
-  if (!str) return false;
-  return str.split('').every(ch => CHO_LIST.includes(ch) || ch === ' ' || !isNaN(Number(ch)));
-};
-
 const EditableInput = ({ initialValue, onSave, onCancel, type, style, lang, inputMode, isDirectInput, pendingChar, onPaste, list, onToggleKoreanMode, cursorAtEnd, isKoreanMode = true }) => {
   const inputRef = React.useRef(null);
   const isComposing = React.useRef(false);
+  const prevValueRef = React.useRef(isDirectInput ? String(pendingChar || '') : String(initialValue ?? ''));
 
   // Synchronous focus & selection range setup via ref callback
   const setInputRef = React.useCallback((node) => {
     if (node) {
       inputRef.current = node;
+      prevValueRef.current = node.value;
       // Focus synchronously immediately during mount commit phase
       node.focus();
       if (isDirectInput || cursorAtEnd) {
@@ -315,7 +129,7 @@ const EditableInput = ({ initialValue, onSave, onCancel, type, style, lang, inpu
       return;
     }
     if (e.key === 'Enter') {
-      if (isComposing.current) return;
+      if (isComposing.current || e.nativeEvent?.isComposing || e.keyCode === 229) return;
       onSave(inputRef.current.value);
       return;
     } else if (e.key === 'Escape') {
@@ -323,7 +137,7 @@ const EditableInput = ({ initialValue, onSave, onCancel, type, style, lang, inpu
       return;
     } else if (e.key === 'Tab') {
       e.preventDefault();
-      if (isComposing.current) return;
+      if (isComposing.current || e.nativeEvent?.isComposing || e.keyCode === 229) return;
       onSave(inputRef.current.value, e.shiftKey ? 'ShiftTab' : 'Tab');
       return;
     }
@@ -332,23 +146,29 @@ const EditableInput = ({ initialValue, onSave, onCancel, type, style, lang, inpu
   const handleInput = (e) => {
     const input = e.target;
     const val = input.value;
-    
-    let nextVal = val;
-    if (isKoreanMode && type !== 'number' && type !== 'boolean' && /[a-zA-Z]/.test(val)) {
-      nextVal = convertEnToKo(val);
-    } else {
-      nextVal = combineInitialAndVowel(val);
+
+    if (isComposing.current || e.nativeEvent?.isComposing || type === 'number' || type === 'boolean') {
+      prevValueRef.current = val;
+      return;
     }
 
+    const { value: nextVal, selectionStart: nextPos } = normalizeBulkKoreanInput({
+      value: val,
+      prevValue: prevValueRef.current,
+      selectionStart: input.selectionStart,
+      insertedText: typeof e.nativeEvent?.data === 'string' ? e.nativeEvent.data : '',
+      isKoreanMode,
+      type,
+      convertEnToKoFn: convertEnToKo
+    });
+
     if (nextVal !== val) {
-      const diff = val.length - nextVal.length;
-      const newCursorPos = Math.max(0, input.selectionStart - diff);
-      
       input.value = nextVal;
-      input.setSelectionRange(newCursorPos, newCursorPos);
-      input.blur();
-      input.focus();
+      if (typeof nextPos === 'number') {
+        input.setSelectionRange(nextPos, nextPos);
+      }
     }
+    prevValueRef.current = input.value;
   };
 
   return (
@@ -363,19 +183,27 @@ const EditableInput = ({ initialValue, onSave, onCancel, type, style, lang, inpu
       onCompositionEnd={(e) => { 
         isComposing.current = false; 
         const input = e.currentTarget;
-        let nextVal = input.value;
-        if (isKoreanMode && type !== 'number' && type !== 'boolean' && /[a-zA-Z]/.test(nextVal)) {
-          nextVal = convertEnToKo(nextVal);
-        } else {
-          nextVal = combineInitialAndVowel(nextVal);
+        if (type === 'number' || type === 'boolean') {
+          prevValueRef.current = input.value;
+          return;
         }
-        if (nextVal !== input.value) {
-          const start = input.selectionStart;
+        const val = input.value;
+        const { value: nextVal, selectionStart: nextPos } = normalizeBulkKoreanInput({
+          value: val,
+          prevValue: prevValueRef.current,
+          selectionStart: input.selectionStart,
+          insertedText: '',
+          isKoreanMode,
+          type,
+          convertEnToKoFn: convertEnToKo
+        });
+        if (nextVal !== val) {
           input.value = nextVal;
-          input.setSelectionRange(start, start);
-          const event = new Event('input', { bubbles: true });
-          input.dispatchEvent(event);
+          if (typeof nextPos === 'number') {
+            input.setSelectionRange(nextPos, nextPos);
+          }
         }
+        prevValueRef.current = input.value;
       }}
       onInput={handleInput}
       onFocus={(e) => {
@@ -525,15 +353,28 @@ const BulkEditor = ({
   const handleSearchChange = (e) => {
     const rawVal = e.target.value;
     const input = e.target;
-    if (isKoreanMode && /[a-zA-Z]/.test(rawVal)) {
-      const converted = convertEnToKo(rawVal);
-      setSearchTerm(converted);
-      setTimeout(() => {
-        if (input && document.activeElement === input) {
-          const len = converted.length;
-          input.setSelectionRange(len, len);
-        }
-      }, 0);
+    if (e.nativeEvent?.isComposing) {
+      setSearchTerm(rawVal);
+      return;
+    }
+    if (isKoreanMode) {
+      const { value: nextVal, selectionStart: nextPos } = normalizeBulkKoreanInput({
+        value: rawVal,
+        prevValue: searchTerm,
+        selectionStart: input.selectionStart,
+        insertedText: typeof e.nativeEvent?.data === 'string' ? e.nativeEvent.data : '',
+        isKoreanMode: true,
+        type: 'string',
+        convertEnToKoFn: convertEnToKo
+      });
+      setSearchTerm(nextVal);
+      if (nextVal !== rawVal && typeof nextPos === 'number') {
+        setTimeout(() => {
+          if (input && document.activeElement === input) {
+            input.setSelectionRange(nextPos, nextPos);
+          }
+        }, 0);
+      }
     } else {
       setSearchTerm(rawVal);
     }

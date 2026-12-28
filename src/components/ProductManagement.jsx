@@ -14,7 +14,9 @@ import {
   hasProductWritePermission,
   buildSanitizedProductSavePayload,
   upsertProductInList,
-  persistProductsCollection
+  persistProductsCollection,
+  applyMallExposureOverrides,
+  createDebouncedCollectionPersister
 } from '../utils/productSaveUtils';
 import HelpTooltip from './common/HelpTooltip';
 import './Product.css';
@@ -41,6 +43,127 @@ const DEFAULT_COLUMNS = {
 const ProductManagement = ({ onClose, products, setProducts, categories, setCategories, onOpenBulk, currentUser, warehouses = [], onProductNameChanged }) => {
   const isMobile = true;
   const isSavingProductRef = useRef(false);
+  const [mallOverrides, setMallOverrides] = useState({});
+  const mallOverridesRef = useRef({});
+  const latestProductsRef = useRef(products);
+  const currentUserRef = useRef(currentUser);
+  const setProductsRef = useRef(setProducts);
+  const mallPersisterRef = useRef(null);
+
+  useEffect(() => {
+    latestProductsRef.current = products;
+  }, [products]);
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  useEffect(() => {
+    setProductsRef.current = setProducts;
+  }, [setProducts]);
+
+  if (!mallPersisterRef.current) {
+    mallPersisterRef.current = createDebouncedCollectionPersister({
+      debounceMs: 350,
+      persistFn: async () => {
+        const flushingEntries = { ...mallOverridesRef.current };
+        const entryKeys = Object.keys(flushingEntries);
+        if (entryKeys.length === 0) return;
+
+        const user = currentUserRef.current;
+        const companyId = user?.companyId;
+        const prevProducts = latestProductsRef.current;
+        const nowIso = new Date().toISOString();
+        const nextProducts = applyMallExposureOverrides(
+          prevProducts,
+          flushingEntries,
+          companyId,
+          nowIso,
+          withoutSecrets
+        );
+        const safeNextProducts = withoutSecrets(
+          filterBundleListForCompany(companyId, 'products', nextProducts)
+        );
+
+        latestProductsRef.current = safeNextProducts;
+        if (typeof setProductsRef.current === 'function') {
+          setProductsRef.current(safeNextProducts);
+        }
+        try {
+          setLocalBundle(companyId, 'products', safeNextProducts);
+        } catch {}
+        try {
+          localStorage.setItem(`products_${companyId}`, JSON.stringify(safeNextProducts));
+        } catch {}
+
+        try {
+          await persistProductsCollection({
+            companyId,
+            nextProducts: safeNextProducts,
+            setProducts: null,
+            currentUser: user,
+            saveBundleFn: saveBundle,
+            setLocalBundleFn: setLocalBundle,
+            canWriteBundleFn: canWriteBundle,
+            prepareSessionScopeFn: prepareSessionScope,
+            filterFn: filterBundleListForCompany,
+            sanitizer: withoutSecrets
+          });
+          const nextOverrides = { ...mallOverridesRef.current };
+          let changed = false;
+          for (const key of entryKeys) {
+            if (nextOverrides[key] === flushingEntries[key]) {
+              delete nextOverrides[key];
+              changed = true;
+            }
+          }
+          if (changed) {
+            mallOverridesRef.current = nextOverrides;
+            setMallOverrides(nextOverrides);
+          }
+        } catch (err) {
+          latestProductsRef.current = prevProducts;
+          if (typeof setProductsRef.current === 'function') {
+            setProductsRef.current(prevProducts);
+          }
+          try {
+            setLocalBundle(companyId, 'products', prevProducts);
+          } catch {}
+          try {
+            localStorage.setItem(`products_${companyId}`, JSON.stringify(prevProducts));
+          } catch {}
+          const nextOverrides = { ...mallOverridesRef.current };
+          for (const key of entryKeys) {
+            if (nextOverrides[key] === flushingEntries[key]) {
+              delete nextOverrides[key];
+            }
+          }
+          mallOverridesRef.current = nextOverrides;
+          setMallOverrides(nextOverrides);
+          console.error('Mall exposure update error:', err);
+          alert('몰 노출 상태 저장 중 오류가 발생했습니다: ' + (err?.message || ''));
+        }
+      }
+    });
+  }
+
+  useEffect(() => {
+    return () => {
+      mallPersisterRef.current?.flush();
+    };
+  }, []);
+
+  const getEffectiveShowInMall = useCallback((product) => {
+    const key = String(product?.id ?? '');
+    return Object.prototype.hasOwnProperty.call(mallOverrides, key)
+      ? Boolean(mallOverrides[key])
+      : product?.showInMall !== false;
+  }, [mallOverrides]);
+
+  const handleCloseModal = useCallback(() => {
+    mallPersisterRef.current?.flush();
+    if (typeof onClose === 'function') onClose();
+  }, [onClose]);
 
   const [colWidths, setColWidths] = useState({
     photo: 80,
@@ -141,6 +264,16 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
       alert('마스터 데이터의 수정/삭제 권한이 없습니다.');
       return;
     }
+    if (field === 'showInMall') {
+      const nextOverrides = {
+        ...mallOverridesRef.current,
+        [String(id)]: Boolean(value)
+      };
+      mallOverridesRef.current = nextOverrides;
+      setMallOverrides(nextOverrides);
+      mallPersisterRef.current?.schedule({ type: 'single', id: String(id) });
+      return;
+    }
     try {
       const product = (products || []).find(p => String(p.id) === String(id));
       if (!product) return;
@@ -237,7 +370,11 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
   };
 
   const handleEditProduct = (product) => {
-    setEditingProduct(product);
+    mallPersisterRef.current?.flush();
+    setEditingProduct({
+      ...product,
+      showInMall: getEffectiveShowInMall(product)
+    });
     setIsRegistrationOpen(true);
   };
 
@@ -339,7 +476,7 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
       '줄임말': p.abbreviation,
       '규격': p.spec,
       '내품수량': p.innerQty,
-      '몰노출': p.showInMall ? 'Y' : 'N',
+      '몰노출': getEffectiveShowInMall(p) ? 'Y' : 'N',
       '적정재고': p.optimalStock,
       '기초재고': p.initialStock || 0,
       '매출가': p.salesPrice,
@@ -452,38 +589,21 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
     return pages;
   }, [currentPage, totalPages]);
 
-  const allInMallChecked = filteredProducts.length > 0 && filteredProducts.every(p => p.showInMall !== false);
+  const allInMallChecked = filteredProducts.length > 0 && filteredProducts.every(p => getEffectiveShowInMall(p));
 
-  const handleToggleAllMallExposure = async (checked) => {
+  const handleToggleAllMallExposure = (checked) => {
     if (!hasWritePermission()) {
       alert('마스터 데이터의 수정/삭제 권한이 없습니다.');
       return;
     }
-    try {
-      const companyId = currentUser?.companyId;
-      const nowIso = new Date().toISOString();
-      const targetIds = new Set(filteredProducts.map(p => String(p.id)));
-      const nextProducts = (products || []).map(p =>
-        targetIds.has(String(p.id))
-          ? { ...p, showInMall: checked, companyId, updatedAt: nowIso }
-          : p
-      );
-      await persistProductsCollection({
-        companyId,
-        nextProducts,
-        setProducts,
-        currentUser,
-        saveBundleFn: saveBundle,
-        setLocalBundleFn: setLocalBundle,
-        canWriteBundleFn: canWriteBundle,
-        prepareSessionScopeFn: prepareSessionScope,
-        filterFn: filterBundleListForCompany,
-        sanitizer: withoutSecrets
-      });
-    } catch (err) {
-      console.error('Bulk mall exposure update error:', err);
-      alert('일괄 노출 변경 중 오류가 발생했습니다: ' + (err?.message || ''));
-    }
+    const nextVal = Boolean(checked);
+    const nextOverrides = { ...mallOverridesRef.current };
+    filteredProducts.forEach((p) => {
+      nextOverrides[String(p.id)] = nextVal;
+    });
+    mallOverridesRef.current = nextOverrides;
+    setMallOverrides(nextOverrides);
+    mallPersisterRef.current?.schedule({ type: 'bulk', count: filteredProducts.length });
   };
 
   const handleApplyAutoClassify = async (proposals) => {
@@ -529,7 +649,7 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
 
   return (
     <>
-      <WindowModal title="품목 등록/관리" onClose={onClose} width="1100px" contentPadding="0" noScroll>
+      <WindowModal title="품목 등록/관리" onClose={handleCloseModal} width="1100px" contentPadding="0" noScroll>
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%', flex: 1, minHeight: 0 }}>
           {/* Header & Filters Section */}
           <div style={{ padding: '12px 14px', borderBottom: '1px solid #e2e8f0', backgroundColor: '#fff', display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -1012,7 +1132,7 @@ const ProductManagement = ({ onClose, products, setProducts, categories, setCate
                             <td style={getCellStyle('showInMall', { textAlign: 'center' })}>
                               <input 
                                 type="checkbox" 
-                                checked={product.showInMall !== false} 
+                                checked={getEffectiveShowInMall(product)} 
                                 onChange={(e) => handleInlineUpdate(product.id, 'showInMall', e.target.checked)}
                                 style={{ width: '16px', height: '16px', cursor: 'pointer' }}
                               />

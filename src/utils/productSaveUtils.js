@@ -246,3 +246,124 @@ export async function persistCategoriesCollection({
     sanitizer
   });
 }
+
+/**
+ * Applies showInMall override entries (Map or plain object) to a product list.
+ */
+export function applyMallExposureOverrides(
+  products,
+  overrides,
+  companyId,
+  nowIso = new Date().toISOString(),
+  sanitizer = withoutSecrets
+) {
+  const overrideMap =
+    overrides instanceof Map
+      ? overrides
+      : new Map(Object.entries(overrides || {}));
+  if (overrideMap.size === 0) {
+    return Array.isArray(products) ? products : [];
+  }
+  const list = (Array.isArray(products) ? products : []).map((p) => {
+    const key = String(p?.id ?? '');
+    if (!overrideMap.has(key)) return p;
+    return sanitizer({
+      ...p,
+      showInMall: Boolean(overrideMap.get(key)),
+      ...(companyId ? { companyId } : {}),
+      updatedAt: nowIso
+    });
+  });
+  return list;
+}
+
+/**
+ * Coalesces rapid collection updates behind a debounce window and serializes
+ * in-flight async writes so fast checkbox toggles render instantly with minimal writes.
+ */
+export function createDebouncedCollectionPersister({
+  debounceMs = 350,
+  persistFn,
+  onError
+} = {}) {
+  let timer = null;
+  let hasPending = false;
+  let latestPayload = undefined;
+  let inFlightPromise = null;
+  let queuedAfterFlight = false;
+
+  const runPersist = async () => {
+    if (inFlightPromise) {
+      queuedAfterFlight = true;
+      return inFlightPromise;
+    }
+    if (!hasPending) return undefined;
+
+    hasPending = false;
+    const payload = latestPayload;
+    latestPayload = undefined;
+
+    inFlightPromise = (async () => {
+      try {
+        return await persistFn(payload);
+      } catch (err) {
+        if (typeof onError === 'function') {
+          onError(err, payload);
+        }
+        return undefined;
+      } finally {
+        inFlightPromise = null;
+        if (queuedAfterFlight || hasPending) {
+          queuedAfterFlight = false;
+          if (hasPending) {
+            void runPersist();
+          }
+        }
+      }
+    })();
+
+    return inFlightPromise;
+  };
+
+  const schedule = (payload) => {
+    latestPayload = payload;
+    hasPending = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    timer = setTimeout(() => {
+      timer = null;
+      void runPersist();
+    }, debounceMs);
+  };
+
+  const flush = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (inFlightPromise) {
+      if (hasPending) queuedAfterFlight = true;
+      return inFlightPromise;
+    }
+    if (!hasPending) return Promise.resolve(undefined);
+    return runPersist();
+  };
+
+  const cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    hasPending = false;
+    latestPayload = undefined;
+    queuedAfterFlight = false;
+  };
+
+  return {
+    schedule,
+    flush,
+    cancel,
+    hasPending: () => hasPending || timer !== null || inFlightPromise !== null
+  };
+}
