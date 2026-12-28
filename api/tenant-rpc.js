@@ -47,7 +47,8 @@ const READABLE_SETTINGS = [
   'physicalInventory',
   'cashBookData',
   'receivablesConfig',
-  'payablesConfig'
+  'payablesConfig',
+  'mobileSettingsPresets'
 ];
 
 const RESET_BUNDLE_COLLECTIONS = [
@@ -299,6 +300,9 @@ function checkAccess(ctx, parts, write = false) {
       if (!hasCapability(ctx.m, ['invoices', 'reports'])) {
         throw new RpcError(403, 'permission-denied', '회계 설정 권한이 없습니다.');
       }
+      return;
+    }
+    if (key === 'mobileSettingsPresets') {
       return;
     }
     if (write && ctx.m.role !== 'tenant_admin') {

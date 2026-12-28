@@ -9,7 +9,7 @@ import {
  updateLocalDoc,
  deleteLocalDoc
 } from '../utils/localOnlyStore.js';
-const safeSettings=new Set(['systemSettings','staffZones','staffJobTitles','recentActivity','favoriteMenus','dashboardConfig','licenseData','inventory','physicalInventory','cashBookData','receivablesConfig','payablesConfig']);
+const safeSettings=new Set(['systemSettings','staffZones','staffJobTitles','recentActivity','favoriteMenus','dashboardConfig','licenseData','inventory','physicalInventory','cashBookData','receivablesConfig','payablesConfig','mobileSettingsPresets']);
 function bridged(ref){
  const p=ref?.path?.split('/');
  if(!p||p[0]!=='companies')return null;

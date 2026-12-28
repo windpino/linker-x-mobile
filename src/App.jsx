@@ -9011,6 +9011,7 @@ function App({ authSession }) {
       )}
       {isMobileSettingsOpen && (
         <MobileSettingsManager 
+          currentUser={currentUser}
           onClose={() => setIsMobileSettingsOpen(false)} 
           showToast={showToast} 
         />

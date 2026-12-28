@@ -2,8 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { 
   Volume2, VolumeX, Smartphone, Sparkles, Sliders, 
   RotateCcw, Check, Info, Type, Play, Bot, CheckSquare,
-  Printer, Bluetooth, AlertTriangle, CheckCircle2, Trash2, Minus, Plus
+  Printer, Bluetooth, AlertTriangle, CheckCircle2, Trash2, Minus, Plus,
+  CloudUpload, CloudDownload, RefreshCw
 } from 'lucide-react';
+import { doc } from 'firebase/firestore';
+import { db } from '../firebase';
+import { getDoc, setDoc } from '../auth/tenantFirestore';
 import WindowModal from './WindowModal';
 import {
   getMobileSettings,
@@ -25,14 +29,118 @@ import {
 } from '../utils/thermalPrinter/bluetoothPrinter';
 import './MobileSettingsManager.css';
 
-export default function MobileSettingsManager({ onClose, showToast }) {
+export default function MobileSettingsManager({ currentUser, onClose, showToast }) {
   const [settings, setSettings] = useState(() => getMobileSettings());
   const [selectedPrinter, setSelectedPrinter] = useState(() => getMobileSettings().defaultReceiptPrinter || null);
   const [printerBusy, setPrinterBusy] = useState(''); // '' | 'selecting' | 'testing'
   const [printerError, setPrinterError] = useState(null);
   const [testTxResult, setTestTxResult] = useState(null);
   const [paperConfirmed, setPaperConfirmed] = useState(false);
+  const [sharedPresets, setSharedPresets] = useState([]);
+  const [selectedPresetId, setSelectedPresetId] = useState('');
+  const [presetBusy, setPresetBusy] = useState(''); // '' | 'loading' | 'saving'
   const printerEnv = getPrinterEnvironmentStatus();
+
+  const companyId = currentUser?.companyId || '';
+
+  const loadSharedPresets = async (silent = false) => {
+    if (!companyId || companyId === 'default' || companyId === 'linker_x_hq' || !db) return;
+    setPresetBusy('loading');
+    try {
+      const ref = doc(db, 'companies', companyId, 'settings', 'mobileSettingsPresets');
+      const snap = await getDoc(ref);
+      const raw = snap.exists() ? (snap.data()?.presets || {}) : {};
+      const list = Object.values(raw)
+        .filter(p => p && p.settings && typeof p.settings === 'object')
+        .sort((a, b) => (Date.parse(b.savedAt || '') || 0) - (Date.parse(a.savedAt || '') || 0));
+      setSharedPresets(list);
+      if (list.length > 0 && (!selectedPresetId || !list.some(p => p.id === selectedPresetId))) {
+        setSelectedPresetId(list[0].id);
+      }
+      if (!silent && list.length === 0 && showToast) {
+        showToast('저장된 공유 모바일 설정이 아직 없습니다.', 'info');
+      }
+    } catch (err) {
+      console.warn('[MobileSettings] Failed to load shared presets:', err?.message || err);
+      if (!silent && showToast) showToast('공유 설정 목록을 불러오지 못했습니다.', 'error');
+    } finally {
+      setPresetBusy('');
+    }
+  };
+
+  useEffect(() => {
+    loadSharedPresets(true);
+  }, [companyId]);
+
+  const handleSaveSharedPreset = async () => {
+    if (!companyId || companyId === 'default' || companyId === 'linker_x_hq' || !db) {
+      if (showToast) showToast('로그인된 회사 계정이 필요합니다.', 'error');
+      return;
+    }
+    setPresetBusy('saving');
+    try {
+      const ref = doc(db, 'companies', companyId, 'settings', 'mobileSettingsPresets');
+      let existingPresets = {};
+      try {
+        const snap = await getDoc(ref);
+        if (snap.exists() && snap.data()?.presets && typeof snap.data().presets === 'object') {
+          existingPresets = { ...snap.data().presets };
+        }
+      } catch {}
+
+      const actorName = String(currentUser?.name || currentUser?.userId || '사용자').trim();
+      const actorId = String(currentUser?.userId || currentUser?.id || currentUser?.authUid || actorName).trim();
+      const presetKey = `user_${actorId.replace(/[^A-Za-z0-9가-힣_-]/g, '_')}`;
+      const nowIso = new Date().toISOString();
+
+      // 기기 고유 블루투스 프린터 정보는 제외하고 공통 모바일 UI/소리/글자 설정만 공유 저장
+      const { defaultReceiptPrinter, ...shareableSettings } = settings;
+      const newPreset = {
+        id: presetKey,
+        savedBy: actorName,
+        savedById: actorId,
+        jobTitle: currentUser?.jobTitle || '',
+        savedAt: nowIso,
+        settings: {
+          ...shareableSettings,
+          fontScale: clampFontScale(shareableSettings.fontScale)
+        }
+      };
+
+      const nextPresets = { ...existingPresets, [presetKey]: newPreset };
+      await setDoc(ref, { presets: nextPresets, latestKey: presetKey, updatedAt: nowIso }, { merge: true });
+
+      const sorted = Object.values(nextPresets)
+        .filter(p => p && p.settings)
+        .sort((a, b) => (Date.parse(b.savedAt || '') || 0) - (Date.parse(a.savedAt || '') || 0));
+      setSharedPresets(sorted);
+      setSelectedPresetId(presetKey);
+      playButtonClickSound();
+      if (showToast) showToast(`[${actorName}]님의 모바일 설정을 저장했습니다. 다른 사용자도 불러올 수 있습니다.`, 'success');
+    } catch (err) {
+      console.error('[MobileSettings] Failed to save shared preset:', err);
+      if (showToast) showToast('모바일 설정 저장에 실패했습니다: ' + (err?.message || ''), 'error');
+    } finally {
+      setPresetBusy('');
+    }
+  };
+
+  const handleLoadSelectedPreset = () => {
+    const target = sharedPresets.find(p => p.id === selectedPresetId);
+    if (!target || !target.settings) {
+      if (showToast) showToast('불러올 설정을 먼저 선택해 주세요.', 'info');
+      return;
+    }
+    const merged = saveMobileSettings({
+      ...target.settings,
+      // 내 기기의 블루투스 프린터 설정은 그대로 유지
+      defaultReceiptPrinter: settings.defaultReceiptPrinter || null,
+      updatedAt: new Date().toISOString()
+    });
+    setSettings(merged);
+    playButtonClickSound();
+    if (showToast) showToast(`[${target.savedBy}]님의 모바일 설정을 불러와 적용했습니다.`, 'success');
+  };
 
   const updateSetting = (key, value) => {
     setSettings(prev => {
@@ -564,7 +672,122 @@ export default function MobileSettingsManager({ onClose, showToast }) {
           </div>
         </div>
 
-        {/* 4. 하단 액션 버튼 */}
+        {/* 4. 모바일 설정 저장 및 다른 사용자 설정 불러오기 */}
+        {companyId && companyId !== 'default' && companyId !== 'linker_x_hq' && (
+          <div className="mobile-settings-card" style={{ border: '1.5px solid #cbd5e1' }}>
+            <div className="mobile-settings-card-header" style={{ justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <CloudUpload size={18} color="#2563eb" />
+                <h4>모바일 설정 저장 / 불러오기</h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => loadSharedPresets(false)}
+                disabled={presetBusy === 'loading'}
+                title="저장 목록 새로고침"
+                style={{
+                  background: '#f1f5f9',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '6px',
+                  padding: '4px 8px',
+                  color: '#475569',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  cursor: 'pointer'
+                }}
+              >
+                <RefreshCw size={13} />
+              </button>
+            </div>
+
+            <div className="mobile-setting-item" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={handleSaveSharedPreset}
+                disabled={presetBusy === 'saving'}
+                style={{
+                  width: '100%',
+                  height: '38px',
+                  borderRadius: '8px',
+                  border: '1px solid #2563eb',
+                  backgroundColor: '#eff6ff',
+                  color: '#1d4ed8',
+                  fontWeight: 800,
+                  cursor: presetBusy === 'saving' ? 'wait' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px'
+                }}
+              >
+                <CloudUpload size={16} />
+                {presetBusy === 'saving' ? '저장 중...' : `내 설정 저장 (${currentUser?.name || '현재 사용자'})`}
+              </button>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <select
+                  value={selectedPresetId}
+                  onChange={(e) => setSelectedPresetId(e.target.value)}
+                  disabled={sharedPresets.length === 0 || presetBusy === 'loading'}
+                  aria-label="불러올 사용자 설정 선택"
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    height: '38px',
+                    padding: '0 8px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#ffffff',
+                    color: '#0f172a',
+                    fontWeight: 700,
+                    outline: 'none'
+                  }}
+                >
+                  {sharedPresets.length === 0 ? (
+                    <option value="">저장된 설정 없음</option>
+                  ) : (
+                    sharedPresets.map((p) => {
+                      const dt = p.savedAt ? new Date(p.savedAt) : null;
+                      const timeText = dt && !isNaN(dt.getTime())
+                        ? `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`
+                        : '';
+                      return (
+                        <option key={p.id} value={p.id}>
+                          {p.savedBy}{p.jobTitle ? ` ${p.jobTitle}` : ''} · 글자 {clampFontScale(p.settings?.fontScale)}%{timeText ? ` (${timeText})` : ''}
+                        </option>
+                      );
+                    })
+                  )}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleLoadSelectedPreset}
+                  disabled={sharedPresets.length === 0 || !selectedPresetId}
+                  style={{
+                    height: '38px',
+                    padding: '0 12px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    backgroundColor: sharedPresets.length > 0 ? '#059669' : '#cbd5e1',
+                    color: '#ffffff',
+                    fontWeight: 800,
+                    cursor: sharedPresets.length > 0 ? 'pointer' : 'not-allowed',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0
+                  }}
+                >
+                  <CloudDownload size={15} /> 불러오기
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 5. 하단 액션 버튼 */}
         <div className="mobile-settings-footer">
           <button className="btn-reset" onClick={handleReset}>
             <RotateCcw size={16} /> 초기화
