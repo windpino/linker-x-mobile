@@ -1226,7 +1226,7 @@ const OrderList = ({
       </div>
 
       <div className="purchase-modal-body" style={{ 
-        padding: isMobileView ? '8px 8px 0 8px' : '20px', 
+        padding: isMobileView ? '6px 4px 0 4px' : '20px', 
         display: isMobileView ? 'flex' : 'grid', 
         flexDirection: isMobileView ? 'column' : undefined,
         flex: isMobileView ? '1 1 0%' : undefined,
@@ -1249,15 +1249,15 @@ const OrderList = ({
             overflow: isMobileView ? 'hidden' : undefined
           }}>
             <div style={{ 
-              backgroundColor: isMobileView ? '#ffffff' : '#1e3a8a', 
+              backgroundColor: isMobileView ? 'transparent' : '#1e3a8a', 
               color: isMobileView ? '#1e293b' : 'white', 
-              padding: isMobileView ? '12px' : '20px', 
-              borderRadius: '16px', 
+              padding: isMobileView ? '2px 2px 0 2px' : '20px', 
+              borderRadius: isMobileView ? 0 : '16px', 
               height: isMobileView ? '100%' : 'fit-content', 
               display: isMobileView ? 'flex' : 'block',
               flexDirection: isMobileView ? 'column' : undefined,
-              boxShadow: '0 2px 8px rgba(0, 0, 0, 0.04)',
-              border: isMobileView ? '1px solid #e2e8f0' : 'none',
+              boxShadow: isMobileView ? 'none' : '0 2px 8px rgba(0, 0, 0, 0.04)',
+              border: 'none',
               overflow: isMobileView ? 'hidden' : undefined
             }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '8px', flexShrink: 0 }}>
