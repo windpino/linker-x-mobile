@@ -9407,12 +9407,18 @@ function App({ authSession }) {
         <MobileBottomNav
           currentUser={currentUser}
           onOpenMenu={() => {
-            setIsOrderListOpen(false);
-            setIsSalesOrderOpen(false);
-            setIsSalesInvoiceOpen(false);
-            setIsPurchaseInvoiceOpen(false);
-            setIsInventoryTransferOpen(false);
-            window.dispatchEvent(new CustomEvent('linkerx_toggle_mobile_menu'));
+            const hadOpenModal = isOrderListOpen || isSalesOrderOpen || isSalesInvoiceOpen || isPurchaseInvoiceOpen || isInventoryTransferOpen || isMobileSettingsOpen;
+            if (hadOpenModal) {
+              setIsOrderListOpen(false);
+              setIsSalesOrderOpen(false);
+              setIsSalesInvoiceOpen(false);
+              setIsPurchaseInvoiceOpen(false);
+              setIsInventoryTransferOpen(false);
+              setIsMobileSettingsOpen(false);
+              window.dispatchEvent(new CustomEvent('linkerx_open_mobile_menu'));
+            } else {
+              window.dispatchEvent(new CustomEvent('linkerx_toggle_mobile_menu'));
+            }
           }}
           activeTab={
             isSalesOrderOpen ? 'sales_order' :

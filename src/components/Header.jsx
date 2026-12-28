@@ -483,7 +483,6 @@ const Header = ({
       if (selectedItem && selectedItem.action) {
         playMenuClickSound();
         selectedItem.action();
-        setIsMobileMenuOpen(false);
         setSearchQuery('');
         setIsSearchFocused(false);
       }
@@ -676,7 +675,6 @@ const Header = ({
   };
 
   const openDrawerItem = item => {
-    setIsMobileMenuOpen(false);
     handleSearchResultClick(item);
   };
 
