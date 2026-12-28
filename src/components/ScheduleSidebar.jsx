@@ -171,6 +171,33 @@ const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedu
             )}
           </div>
 
+          {onDateSelect && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                playMenuClickSound();
+                onDateSelect(new Date());
+              }}
+              style={{
+                padding: '5px 8px',
+                borderRadius: '8px',
+                border: isSameDay(selectedDate, new Date()) ? '1px solid #cbd5e1' : '1px solid #93c5fd',
+                backgroundColor: isSameDay(selectedDate, new Date()) ? '#ffffff' : '#eff6ff',
+                color: isSameDay(selectedDate, new Date()) ? '#475569' : '#1d4ed8',
+                fontSize: '0.76rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+                lineHeight: 1.1
+              }}
+              title="오늘 날짜로 이동"
+            >
+              오늘
+            </button>
+          )}
+
           {dailySchedules.length > 0 && (
             <span style={{ fontSize: '0.72rem', color: '#007aff', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', padding: '2px 7px', borderRadius: '10px', fontWeight: 800, flexShrink: 0, whiteSpace: 'nowrap' }}>
               {dailySchedules.length}건

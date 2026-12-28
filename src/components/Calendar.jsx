@@ -324,34 +324,6 @@ const Calendar = ({
               <Plus size={11} /> 일정
             </button>
           )}
-          {onToggleDashboardLock && (
-            <button
-              type="button"
-              onClick={() => { playMenuClickSound(); onToggleDashboardLock(); }}
-              title={isDashboardLocked ? '잠금 상태 — 클릭하여 달력·위젯 크기 및 배치 수정' : '수정 가능 상태 — 크기·배치 조정 후 클릭하여 최종 상태 저장 및 잠금'}
-              style={{
-                padding: '3px 7px',
-                fontSize: '0.68rem',
-                fontWeight: 800,
-                borderRadius: '6px',
-                border: `1px solid ${isDashboardLocked ? '#cbd5e1' : '#3b82f6'}`,
-                backgroundColor: isDashboardLocked ? '#ffffff' : '#eff6ff',
-                color: isDashboardLocked ? '#475569' : '#2563eb',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '3px',
-                whiteSpace: 'nowrap'
-              }}
-            >
-              {isDashboardLocked ? <Lock size={11} /> : (
-                <>
-                  <Unlock size={11} />
-                  <span>잠가서 저장</span>
-                </>
-              )}
-            </button>
-          )}
         </div>
         {!isDashboardLocked && onChangeHeight && (
           <div style={{
