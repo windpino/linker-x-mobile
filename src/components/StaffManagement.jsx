@@ -518,6 +518,14 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
         }
       }
 
+      const preLinkEmail = String(finalData.email || finalData.invitationEmail || '').trim().toLowerCase();
+      const shouldAutoInvite = Boolean(
+        !pendingLinkingApplicant &&
+        !finalData.linkedUid &&
+        preLinkEmail &&
+        /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(preLinkEmail)
+      );
+
       if (pendingLinkingApplicant) {
         try {
           await callAuth('connectStaffAccount', {
@@ -538,6 +546,37 @@ const StaffManagement = ({ onClose, staffList = [], setStaffList, warehouses = [
         } catch (linkErr) {
           console.warn('Auto connect staff account warning:', linkErr);
           alert('직원 저장은 완료되었으나 계정 연결 중 오류가 발생했습니다: ' + (linkErr.message || ''));
+        }
+      } else if (shouldAutoInvite) {
+        try {
+          await callAuth('createStaffInvitation', {
+            companyId,
+            companyName: companyInfo?.name || currentUser?.companyName || companyId,
+            targetEmail: preLinkEmail,
+            staffName: finalData.name,
+            staffId: finalData.id ?? targetDocId,
+            docId: targetDocId,
+            phone: finalData.phone || '',
+            targetRole: isCompanyAdminIdentity(finalData, companyInfo) ? 'tenant_admin' : 'tenant_staff',
+            permissions: finalData.permissions || {}
+          });
+          finalData.accountStatus = 'invited';
+          finalData.email = preLinkEmail;
+          finalData.invitationEmail = preLinkEmail;
+          const invitedList = safeNextStaffList.map(s =>
+            isSameStaff(s) ? { ...s, accountStatus: 'invited', email: preLinkEmail, invitationEmail: preLinkEmail } : s
+          );
+          if (setStaffList) setStaffList(invitedList);
+          setLocalBundle(companyId, 'staffList', invitedList);
+          localStorage.setItem(`staffList_${companyId}`, JSON.stringify(invitedList));
+          fetchSeatSummary();
+          alert(
+            `직원 정보가 저장되었으며 [${preLinkEmail}] 자동 연결이 예약되었습니다.\n` +
+            '해당 이메일로 회원가입 후 이메일 인증을 완료하면 자동으로 회사에 연결되어 바로 로그인됩니다.'
+          );
+        } catch (invErr) {
+          console.warn('Auto staff invitation warning:', invErr);
+          alert(`직원 정보는 저장되었으나 이메일 자동 연결 예약에 실패했습니다: ${invErr?.message || ''}`);
         }
       } else if (!staffDocSaved && !bundleSaved) {
         alert('현재 화면에는 반영되었으나 서버 동기화에 실패했습니다: ' + (remoteSyncErrMsg || '네트워크 또는 권한을 확인해 주세요.') + '\n재로그인 시 복원되므로 연결을 확인한 뒤 다시 저장해 주세요.');

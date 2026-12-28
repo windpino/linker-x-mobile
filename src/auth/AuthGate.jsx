@@ -693,6 +693,55 @@ export default function AuthGate({children}) {
     }
   };
 
+  // Pre-registered staff auto-connection: automatically accept pending staff invitations matching the verified email
+  const tryAutoConnectPreRegisteredStaff = useCallback(async (targetUser, prefetchedWorkspacesRes = null) => {
+    const u = targetUser || auth.currentUser;
+    if (!u || u.emailVerified !== true) return null;
+    const myEmail = String(u.email || '').toLowerCase().trim();
+    if (!myEmail) return null;
+
+    try {
+      const wsRes = prefetchedWorkspacesRes || await callAuth('getMyWorkspaces');
+      const existingWs = Array.isArray(wsRes?.workspaces) ? wsRes.workspaces : [];
+      const pendingInvs = Array.isArray(wsRes?.pendingInvitations) ? wsRes.pendingInvitations : [];
+      const matchingStaffInvs = pendingInvs.filter(inv =>
+        inv &&
+        inv.id &&
+        (!inv.type || inv.type === 'staff') &&
+        String(inv.targetEmail || '').toLowerCase().trim() === myEmail
+      );
+      if (matchingStaffInvs.length === 0) return null;
+
+      const acceptedCompanyIds = [];
+      for (const inv of matchingStaffInvs) {
+        try {
+          const accepted = await callAuth('acceptInvitation', { invitationId: inv.id });
+          const cid = accepted?.companyId || inv.companyId;
+          if (cid && !acceptedCompanyIds.includes(cid)) {
+            acceptedCompanyIds.push(cid);
+          }
+        } catch (invErr) {
+          console.warn('[tryAutoConnectPreRegisteredStaff] acceptInvitation warning:', invErr?.message || invErr);
+        }
+      }
+
+      if (acceptedCompanyIds.length === 0) return null;
+
+      clearPendingSignupFlow();
+      setViewMode('login');
+      setVerifyEmailStatus(null);
+      if (existingWs.length === 0 && acceptedCompanyIds.length === 1) {
+        const targetCompanyId = acceptedCompanyIds[0];
+        const entered = await enter(targetCompanyId, { retryOnce: true });
+        return { autoEntered: Boolean(entered), companyId: targetCompanyId, acceptedCount: acceptedCompanyIds.length };
+      }
+      return { autoEntered: false, companyId: acceptedCompanyIds[0], acceptedCount: acceptedCompanyIds.length };
+    } catch (err) {
+      console.warn('[tryAutoConnectPreRegisteredStaff] lookup warning:', err?.message || err);
+      return null;
+    }
+  }, []);
+
   // Load user's accessible workspaces and pending invitations
   const loadUserWorkspacesAndInvites = useCallback(async (targetUser, options = {}) => {
     const u = targetUser || auth.currentUser;
@@ -704,7 +753,17 @@ export default function AuthGate({children}) {
     try {
       let res = await callAuth('getMyWorkspaces');
       let ws = res.workspaces || [];
-      const invs = res.pendingInvitations || [];
+      let invs = res.pendingInvitations || [];
+
+      if (!options?.skipAutoEnter && invs.length > 0) {
+        const autoRes = await tryAutoConnectPreRegisteredStaff(u, res);
+        if (autoRes?.autoEntered) return;
+        if (autoRes?.acceptedCount > 0) {
+          res = await callAuth('getMyWorkspaces');
+          ws = res.workspaces || [];
+          invs = res.pendingInvitations || [];
+        }
+      }
 
       // windpino@naver.com 마스터 계정이 기기 이동(데스크탑/모바일) 등으로 로컬 소속이 비어있는 경우, 동명크릴 자동 복구 및 입장 보장
       if (ws.length === 0 && (u.email || '').toLowerCase().trim() === 'windpino@naver.com') {
@@ -902,6 +961,15 @@ export default function AuthGate({children}) {
       return true;
     }
 
+    const autoRes = await tryAutoConnectPreRegisteredStaff(u);
+    if (autoRes?.autoEntered) {
+      return true;
+    }
+    if (autoRes?.acceptedCount > 0) {
+      await loadUserWorkspacesAndInvites(u, { silent: Boolean(options.silent) });
+      return true;
+    }
+
     if (target === 'existing_tenant') {
       const repEmail = (formRef.current.representativeEmail || '').trim();
       if (repEmail) {
@@ -966,6 +1034,12 @@ export default function AuthGate({children}) {
         if (!active) return;
         const activeUser = refreshed || auth.currentUser;
         if (activeUser?.emailVerified) {
+          const autoRes = await tryAutoConnectPreRegisteredStaff(activeUser);
+          if (autoRes?.autoEntered) return;
+          if (autoRes?.acceptedCount > 0) {
+            await loadUserWorkspacesAndInvites(activeUser);
+            return;
+          }
           savePendingSignupFlow(activeUser.email, signupTargetRef.current, true);
           setMessage('');
           setVerifiedTargetEmail(activeUser.email || '');
@@ -1054,6 +1128,15 @@ export default function AuthGate({children}) {
           if (!mounted) return;
 
           const activeUser = refreshed || auth.currentUser;
+          if (activeUser?.emailVerified) {
+            const autoRes = await tryAutoConnectPreRegisteredStaff(activeUser);
+            if (!mounted) return;
+            if (autoRes?.autoEntered) return;
+            if (autoRes?.acceptedCount > 0) {
+              await loadUserWorkspacesAndInvites(activeUser);
+              return;
+            }
+          }
           const emailForFlow = checkedEmail || activeUser?.email || readPendingSignupFlow()?.email || '';
           const flowTarget = urlParams.get('signupTarget') === 'existing_tenant'
             ? 'existing_tenant'
@@ -1096,6 +1179,14 @@ export default function AuthGate({children}) {
         autoVerifyHandledRef.current = true;
         const refreshed = await refreshIdentity();
         const activeUser = refreshed || auth.currentUser;
+        if (activeUser?.emailVerified) {
+          const autoRes = await tryAutoConnectPreRegisteredStaff(activeUser);
+          if (autoRes?.autoEntered) return;
+          if (autoRes?.acceptedCount > 0) {
+            await loadUserWorkspacesAndInvites(activeUser);
+            return;
+          }
+        }
         const emailForFlow = activeUser?.email || readPendingSignupFlow()?.email || '';
         if (emailForFlow) {
           setVerifiedTargetEmail(emailForFlow);

@@ -1,6 +1,6 @@
 import { withoutSecrets } from '../auth/sanitize';
 import React, { useState, useEffect } from 'react';
-import { UserPlus, User, Lock, Phone, Building2, Check, Edit, Eye, EyeOff, Copy, Trash2, Plus, X, Calendar, Shield } from 'lucide-react';
+import { UserPlus, Mail, Lock, Phone, Building2, Check, Edit, Copy, Trash2, Plus, X, Calendar, Shield } from 'lucide-react';
 import WindowModal from './WindowModal';
 import { MENU_PERMISSIONS, MOBILE_CORE_MENUS, normalizeMenuPermissions, enrichMenuPermissions } from '../utils/menuPermissions';
 import {
@@ -22,11 +22,10 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
     return isInitialSignupRepresentative(user, companyInfo) || isCompanyAdminIdentity(user, companyInfo);
   };
 
-  const [showPassword, setShowPassword] = useState(false);
   const [isCloning, setIsCloning] = useState(false);
   const [formData, setFormData] = useState({
     userId: '',
-    password: '',
+    email: isEditing ? (initialData?.linkedEmail || initialData?.invitationEmail || initialData?.email || '') : '',
     name: '',
     phone: '',
     sequence: isEditing ? '' : (nextSequence || ''),
@@ -98,8 +97,8 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
         hireDate: initialData.hireDate || '',
         address: initialData.address || '',
         zone: initialData.zone || '',
-        userId: initialData.userId || '', 
-        password: initialData.password || '',
+        userId: initialData.userId || '',
+        email: initialData.linkedEmail || initialData.invitationEmail || initialData.email || '',
         viewAllInventoryMovements: initialData.viewAllInventoryMovements || false,
         allowSpecialPriceSave: initialData.allowSpecialPriceSave || false,
         allowAllEditDelete: initialData.allowAllEditDelete || false,
@@ -117,7 +116,7 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
     } else {
       setFormData({
         userId: '',
-        password: '',
+        email: '',
         name: '',
         phone: '',
         sequence: nextSequence || '',
@@ -323,22 +322,30 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
         });
       }
 
+      const cleanEmail = String(formData.email || '').trim().toLowerCase();
+      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        alert('올바른 이메일 주소 형식으로 입력해 주세요. (예: staff@company.com)');
+        return;
+      }
+
       const resolvedJobTitle = isInitialRep
         ? (isRepTitle(formData.jobTitle) ? formData.jobTitle : '대표')
         : formData.jobTitle;
       const resolvedAccountStatus = formData.linkedUid
         ? 'linked'
-        : (formData.accountStatus === 'invited' || formData.invitationEmail ? 'invited' : (formData.accountStatus || 'unlinked'));
+        : (cleanEmail ? 'invited' : 'unlinked');
 
       if (isCloning) {
-        const { _docId, ...cleanForm } = formData;
+        const { _docId, linkedUid, linkedEmail, linkedAt, ...cleanForm } = formData;
         const saved = await onSave(withoutSecrets({
-          ...cleanForm, 
+          ...cleanForm,
           userId: String(formData.userId || '').trim(),
+          email: cleanEmail,
+          invitationEmail: cleanEmail,
           jobTitle: resolvedJobTitle,
           role: isRepAdmin ? 'admin' : 'staff',
           authRole: isRepAdmin ? 'tenant_admin' : 'tenant_staff',
-          accountStatus: 'unlinked',
+          accountStatus: cleanEmail ? 'invited' : 'unlinked',
           isCompanyAdmin: isRepAdmin,
           isMasterAdmin: isRepAdmin,
           isRepresentative: false,
@@ -348,13 +355,15 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
           allowPastDateSlip: isAllowPastDateSlip,
           allowPastDateDeposit: isAllowPastDateDeposit,
           permissions: enrichedPermissions,
-          id: Date.now() 
+          id: Date.now()
         }), true);
         if (saved !== false) onClose();
       } else {
         const payload = {
           ...formData,
           userId: String(formData.userId || '').trim(),
+          email: formData.linkedUid ? (formData.linkedEmail || cleanEmail) : cleanEmail,
+          invitationEmail: formData.linkedUid ? (formData.invitationEmail || formData.linkedEmail || cleanEmail) : cleanEmail,
           jobTitle: resolvedJobTitle,
           role: isRepAdmin ? 'admin' : 'staff',
           authRole: isRepAdmin ? 'tenant_admin' : 'tenant_staff',
@@ -372,9 +381,9 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
           viewAllInventoryMovements: isRepAdmin ? true : Boolean(formData.viewAllInventoryMovements),
           viewOtherWarehouseOrders: isRepAdmin ? true : Boolean(formData.viewOtherWarehouseOrders),
           restrictPartnerSearch: isRepAdmin ? false : Boolean(formData.restrictPartnerSearch),
-          password: formData.password || initialData?.password || '',
           permissions: enrichedPermissions
         };
+        delete payload.password;
         const saved = await onSave(withoutSecrets(payload), false);
         if (saved !== false) onClose();
       }
@@ -385,12 +394,14 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
 
   const handleCloneToNew = () => {
     setFormData(prev => {
-      const { _docId, ...rest } = prev;
+      const { _docId, linkedUid, linkedEmail, linkedAt, ...rest } = prev;
       return {
         ...rest,
         id: Date.now(),
         userId: '',
-        password: '',
+        email: '',
+        invitationEmail: '',
+        accountStatus: 'unlinked',
         name: '',
         phone: '',
         sequence: nextSequence || '',
@@ -399,7 +410,6 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
       };
     });
     setIsCloning(true);
-    setShowPassword(false);
   };
 
   return (
@@ -425,7 +435,7 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
             fontWeight: 600
           }}
         >
-          로그인 아이디·패스워드 없이 성명만으로 직원 카드를 먼저 등록할 수 있습니다. 등록 후 [계정 초대] 또는 연결 요청 승인으로 인증된 이메일 계정을 나중에 연결하세요.
+          연결할 이메일을 미리 입력해 두면, 직원이 해당 이메일로 회원가입 후 이메일 인증을 완료하는 즉시 이 직원 카드에 자동 연결되어 바로 로그인됩니다.
         </div>
 
         {/* Basic Info */}
@@ -437,33 +447,29 @@ const StaffRegistration = ({ onClose, initialData, onSave, warehouses = [], next
             </div>
           </div>
           <div className="staff-input-group" style={{ flex: 1 }}>
-            <label>아이디 <span style={{ color: '#64748b', fontWeight: 500, fontSize: '0.75rem' }}>(선택)</span></label>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <span>연결할 이메일</span>
+              {formData.linkedUid && !isCloning ? (
+                <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '1px 6px', borderRadius: '999px', background: '#dcfce7', color: '#15803d', border: '1px solid #86efac' }}>
+                  연결 완료
+                </span>
+              ) : (
+                <span style={{ color: '#64748b', fontWeight: 500, fontSize: '0.73rem' }}>(인증 즉시 자동 연결)</span>
+              )}
+            </label>
             <div className="staff-input-wrapper">
-              <User size={16} className="staff-input-icon" />
-              <input type="text" name="userId" value={formData.userId} onChange={handleChange} placeholder="비워두면 미연결 카드 등록" className="staff-input" autoComplete="off" />
-            </div>
-          </div>
-          <div className="staff-input-group">
-            <label>패스워드 <span style={{ color: '#64748b', fontWeight: 500, fontSize: '0.75rem' }}>(선택)</span></label>
-            <div className="staff-input-wrapper">
-              <Lock size={16} className="staff-input-icon" />
-              <input 
-                type={showPassword ? "text" : "password"} 
-                name="password" 
-                value={formData.password} 
-                onChange={handleChange} 
-                placeholder={isEditing && !isCloning ? "이메일 로그인 사용 시 불필요" : "비워두면 추후 이메일로 연결"} 
-                className="staff-input pr-10" 
-                autoComplete="new-password"
+              <Mail size={16} className="staff-input-icon" />
+              <input
+                type="email"
+                name="email"
+                value={formData.email || ''}
+                onChange={handleChange}
+                readOnly={Boolean(formData.linkedUid && !isCloning)}
+                placeholder="예: staff@company.com"
+                className="staff-input"
+                autoComplete="off"
+                style={formData.linkedUid && !isCloning ? { backgroundColor: '#f0fdf4', borderColor: '#86efac', color: '#166534', fontWeight: 600 } : undefined}
               />
-              <button 
-                type="button" 
-                onClick={() => setShowPassword(!showPassword)}
-                className="password-toggle-btn"
-                tabIndex="-1"
-              >
-                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
             </div>
           </div>
         </div>
