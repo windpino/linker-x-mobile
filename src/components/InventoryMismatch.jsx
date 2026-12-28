@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { Package, Search, AlertTriangle, CheckCircle2, RefreshCw, X, ChevronRight, Info, Layers, ClipboardCheck, ArrowUpDown, Filter } from 'lucide-react';
 import WindowModal from './WindowModal';
 import { matchesInitialSound } from '../utils/koreanUtils';
+import { resolveDefaultOutboundWarehouse } from '../utils/orderWarehouseUtils';
 import { DateNavButton, DateRangeWithArrows, addDays } from '../utils/dateNavigationUtils';
 import './InventoryMismatch.css';
 
@@ -21,7 +22,8 @@ const InventoryMismatch = ({
   onTransferLossToReturn
 }) => {
   // Filters state
-  const [selectedWarehouse, setSelectedWarehouse] = useState(initialWarehouse || warehouses[0]?.name || '');
+  const defaultMainWH = resolveDefaultOutboundWarehouse({ warehouses });
+  const [selectedWarehouse, setSelectedWarehouse] = useState(initialWarehouse || defaultMainWH || '');
   const [searchTerm, setSearchTerm] = useState(initialSearchTerm || '');
   const [showCategories, setShowCategories] = useState(false); // Default hidden as requested
   const [categoryLarge, setCategoryLarge] = useState('전체');
@@ -264,7 +266,7 @@ const InventoryMismatch = ({
 
   const handleTransferLossToReturn = () => {
     if (!onTransferLossToReturn || lossAdjustmentsList.length === 0) return;
-    const wh = selectedWarehouse || warehouses[0]?.name || '기본 창고';
+    const wh = selectedWarehouse || defaultMainWH || '기본 창고';
     const sessionId = `AUDIT-${endDate}-${wh}`;
     const prodMap = new Map(uniqueProducts.map((p) => [p.name, p]));
     onTransferLossToReturn({

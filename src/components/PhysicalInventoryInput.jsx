@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import WindowModal from './WindowModal';
 import { matchesInitialSound } from '../utils/koreanUtils';
+import { resolveDefaultOutboundWarehouse } from '../utils/orderWarehouseUtils';
 import {
   buildAllowedCategoryNamesSet,
   matchesProductCategoryHierarchy
@@ -25,7 +26,8 @@ const PhysicalInventoryInput = ({
   physicalInventory = {},
   onUpdatePhysicalCount
 }) => {
-  const [selectedWarehouse, setSelectedWarehouse] = useState(initialWarehouse || warehouses[0]?.name || '');
+  const defaultMainWH = resolveDefaultOutboundWarehouse({ warehouses });
+  const [selectedWarehouse, setSelectedWarehouse] = useState(initialWarehouse || defaultMainWH || '');
   const [searchTerm, setSearchTerm] = useState(initialSearchTerm || '');
   const [categoryLarge, setCategoryLarge] = useState('전체');
   const [categoryMedium, setCategoryMedium] = useState('전체');
@@ -34,7 +36,7 @@ const PhysicalInventoryInput = ({
 
   // Search triggered state (default true so entered items show immediately on open)
   const [hasSearched, setHasSearched] = useState(true);
-  const [appliedWarehouse, setAppliedWarehouse] = useState(initialWarehouse || warehouses[0]?.name || '');
+  const [appliedWarehouse, setAppliedWarehouse] = useState(initialWarehouse || defaultMainWH || '');
   const [appliedSearchTerm, setAppliedSearchTerm] = useState(initialSearchTerm || '');
   const [appliedCategoryLarge, setAppliedCategoryLarge] = useState('전체');
   const [appliedCategoryMedium, setAppliedCategoryMedium] = useState('전체');

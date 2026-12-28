@@ -3,11 +3,13 @@ import { Package, Trash2, Camera, Save, X, AlertTriangle, FileText, Calendar as 
 import WindowModal from './WindowModal';
 import PartnerSearchInput from './PartnerSearchInput';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
+import { resolveDefaultOutboundWarehouse } from '../utils/orderWarehouseUtils';
 
 const InventoryAdjustment = ({ onClose, products, partners, warehouses, onSave, currentUser }) => {
+  const defaultMainWH = resolveDefaultOutboundWarehouse({ warehouses });
   const [formData, setFormData] = useState({
     date: new Date().toISOString().split('T')[0],
-    warehouse: warehouses[0]?.name || '',
+    warehouse: defaultMainWH || '',
     partnerName: '',
     productId: '',
     productName: '',

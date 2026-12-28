@@ -7,6 +7,10 @@ import { exportToExcel } from '../utils/excelUtils';
 import { addDays, DateNavButton, DateRangeWithArrows, formatMonthDay } from '../utils/dateNavigationUtils';
 import { getProductWarehouseInitialStock } from '../utils/productStockUtils';
 import { canAccessDirectInventoryTransfer } from '../utils/logisticsReturnUtils';
+import {
+  resolveDefaultOutboundWarehouse,
+  resolveDefaultInboundWarehouse
+} from '../utils/orderWarehouseUtils';
 import './InventoryTransfer.css';
 
 const InventoryTransfer = ({ 
@@ -29,7 +33,8 @@ const InventoryTransfer = ({
   onOpenPurchaseInvoice,
   initialDate, 
   initialRecord = null, 
-  staffList = []
+  staffList = [],
+  vehicles = []
 }) => {
   const isDirectTransferAllowed = canAccessDirectInventoryTransfer(currentUser);
   const { confirmDialogProps, openConfirm } = useConfirmDialog();
@@ -59,30 +64,34 @@ const InventoryTransfer = ({
     return getTodayStr();
   });
 
-  // 메인 창고 & 기본 입고창고
-  const mainWarehouseName = useMemo(() => {
-    const mainWh = warehouses.find(w => w.isMain) || 
-      warehouses.find(w => (w.name || '').includes('메인') || (w.name || '').includes('본사')) || 
-      warehouses[0];
-    return mainWh?.name || '본사창고';
-  }, [warehouses]);
+  // 메인 창고(출고) & 로그인 사용자 담당 창고(입고)
+  const mainWarehouseName = useMemo(
+    () => resolveDefaultOutboundWarehouse({ warehouses }),
+    [warehouses]
+  );
 
-  const defaultToWarehouse = useMemo(() => {
-    if (currentUser?.warehouse && currentUser.warehouse !== '-' && currentUser.warehouse !== mainWarehouseName) {
-      return currentUser.warehouse;
-    }
-    const otherWh = warehouses.find(w => w.name !== mainWarehouseName && w.name !== '전체창고');
-    return otherWh ? otherWh.name : (warehouses[1]?.name || '통영창고');
-  }, [warehouses, currentUser, mainWarehouseName]);
+  const defaultToWarehouse = useMemo(
+    () => resolveDefaultInboundWarehouse({ currentUser, staffList, warehouses, vehicles }),
+    [warehouses, currentUser, staffList, vehicles]
+  );
 
-  const [fromWarehouse, setFromWarehouse] = useState(mainWarehouseName);
-  const [toWarehouse, setToWarehouse] = useState(defaultToWarehouse);
+  const userChangedFromRef = useRef(Boolean(initialRecord?.from));
+  const userChangedToRef = useRef(Boolean(initialRecord?.to));
+
+  const [fromWarehouse, setFromWarehouse] = useState(() => initialRecord?.from || mainWarehouseName);
+  const [toWarehouse, setToWarehouse] = useState(() => initialRecord?.to || defaultToWarehouse);
 
   useEffect(() => {
-    if (mainWarehouseName && !fromWarehouse) {
+    if (!initialRecord && !userChangedFromRef.current && mainWarehouseName) {
       setFromWarehouse(mainWarehouseName);
     }
-  }, [mainWarehouseName, fromWarehouse]);
+  }, [initialRecord, mainWarehouseName]);
+
+  useEffect(() => {
+    if (!initialRecord && !userChangedToRef.current && defaultToWarehouse) {
+      setToWarehouse(defaultToWarehouse);
+    }
+  }, [initialRecord, defaultToWarehouse]);
 
   // 상품 검색 및 입력 상태
   const [searchCriterion, setSearchCriterion] = useState('상품명');
@@ -565,9 +574,15 @@ const InventoryTransfer = ({
                     <span style={{ minWidth: '72px', flexShrink: 0, whiteSpace: 'nowrap', fontSize: '0.82rem', fontWeight: 700, color: '#475569' }}>출고창고:</span>
                     <select
                       value={fromWarehouse}
-                      onChange={e => setFromWarehouse(e.target.value)}
+                      onChange={e => {
+                        userChangedFromRef.current = true;
+                        setFromWarehouse(e.target.value);
+                      }}
                       style={{ flex: 1, minWidth: 0, padding: '6px 8px', fontSize: '0.82rem', fontWeight: 700, border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff' }}
                     >
+                      {fromWarehouse && !warehouses.some(w => w.name === fromWarehouse) && (
+                        <option value={fromWarehouse}>{fromWarehouse}</option>
+                      )}
                       {warehouses.filter(w => w.name !== '전체창고').map((w, idx) => (
                         <option key={w.id || idx} value={w.name}>[{idx + 1}] {w.name}</option>
                       ))}
@@ -577,9 +592,15 @@ const InventoryTransfer = ({
                     <span style={{ minWidth: '72px', flexShrink: 0, whiteSpace: 'nowrap', fontSize: '0.82rem', fontWeight: 700, color: '#475569' }}>입고창고:</span>
                     <select
                       value={toWarehouse}
-                      onChange={e => setToWarehouse(e.target.value)}
+                      onChange={e => {
+                        userChangedToRef.current = true;
+                        setToWarehouse(e.target.value);
+                      }}
                       style={{ flex: 1, minWidth: 0, padding: '6px 8px', fontSize: '0.82rem', fontWeight: 700, border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff' }}
                     >
+                      {toWarehouse && !warehouses.some(w => w.name === toWarehouse) && (
+                        <option value={toWarehouse}>{toWarehouse}</option>
+                      )}
                       {warehouses.filter(w => w.name !== '전체창고').map((w, idx) => (
                         <option key={w.id || idx} value={w.name}>[{idx + 1}] {w.name}</option>
                       ))}

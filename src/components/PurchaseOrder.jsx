@@ -5,10 +5,11 @@ import PartnerSearchInput from './PartnerSearchInput';
 import { matchesInitialSound } from '../utils/koreanUtils';
 import { exportToExcel } from '../utils/excelUtils';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
+import { resolveDefaultInboundWarehouse } from '../utils/orderWarehouseUtils';
 import HelpTooltip from './common/HelpTooltip';
 import './PurchaseInvoice.css';
 
-const PurchaseOrder = ({ onClose, partners, products, onSave, onTransferToInvoice, purchaseOrders = [], currentUser, staffList = [], warehouses = [], themeColor: propThemeColor }) => {
+const PurchaseOrder = ({ onClose, partners, products, onSave, onTransferToInvoice, purchaseOrders = [], currentUser, staffList = [], warehouses = [], vehicles = [], themeColor: propThemeColor }) => {
   const isSim = new URLSearchParams(window.location.search).get('mode') === 'sim';
   const isMobileView = true;
 
@@ -21,7 +22,7 @@ const PurchaseOrder = ({ onClose, partners, products, onSave, onTransferToInvoic
            '본사';
   };
 
-  const defaultWH = getMainWH(warehouses);
+  const defaultWH = resolveDefaultInboundWarehouse({ currentUser, staffList, warehouses, vehicles });
 
   const themeColor = propThemeColor || '#f97316';
 
@@ -63,13 +64,10 @@ const PurchaseOrder = ({ onClose, partners, products, onSave, onTransferToInvoic
   const userChangedWarehouseRef = useRef(false);
 
   useEffect(() => {
-    if (warehouses && warehouses.length > 0 && !userChangedWarehouseRef.current) {
-      const targetMain = getMainWH(warehouses);
-      if (targetMain && orderData.warehouse !== targetMain) {
-        setOrderData(prev => ({ ...prev, warehouse: targetMain }));
-      }
+    if (!userChangedWarehouseRef.current && defaultWH && orderData.warehouse !== defaultWH) {
+      setOrderData(prev => ({ ...prev, warehouse: defaultWH }));
     }
-  }, [warehouses]);
+  }, [defaultWH, orderData.warehouse]);
 
   const [activeMobileTab, setActiveMobileTab] = useState('input');
   const [isBasicInfoCollapsed, setIsBasicInfoCollapsed] = useState(false);

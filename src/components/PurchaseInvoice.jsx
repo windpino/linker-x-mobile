@@ -5,10 +5,12 @@ import PartnerSearchInput from './PartnerSearchInput';
 import { matchesInitialSound, convertEnToKo } from '../utils/koreanUtils';
 import './PurchaseInvoice.css';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
+import { resolveDefaultInboundWarehouse } from '../utils/orderWarehouseUtils';
 import HelpTooltip from './common/HelpTooltip';
 import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
 
-const PurchaseInvoice = ({ onClose, products, partners, staffList, onSave, purchaseInvoices = [], editingInvoice = null, onOpenLedger, onDeleteInvoice, selectedDate, themeColor: propThemeColor, warehouses = [], currentUser }) => {
+const PurchaseInvoice = ({ onClose, products, partners, staffList, onSave, purchaseInvoices = [], editingInvoice = null, onOpenLedger, onDeleteInvoice, selectedDate, themeColor: propThemeColor, warehouses = [], vehicles = [], currentUser }) => {
+  const defaultInboundWH = resolveDefaultInboundWarehouse({ currentUser, staffList, warehouses, vehicles });
   const themeColor = propThemeColor || '#3b82f6';
   const { confirm: openConfirm, dialogProps: confirmDialogProps } = useConfirmDialog();
 
@@ -62,8 +64,8 @@ const PurchaseInvoice = ({ onClose, products, partners, staffList, onSave, purch
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     })(),
     partner: '',
-    warehouse: warehouses.find(w => w.isMain)?.name || warehouses.find(w => w.name.includes('메인'))?.name || warehouses[0]?.name || '통영',
-    manager: staffList[0]?.name || '',
+    warehouse: defaultInboundWH,
+    manager: currentUser?.name || staffList[0]?.name || '',
     items: [],
     paidAmount: 0,
     discount: 0,
@@ -484,6 +486,9 @@ const PurchaseInvoice = ({ onClose, products, partners, staffList, onSave, purch
                 }}
                 style={{ width: '100%', padding: '6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.75rem', fontWeight: 600, outline: 'none', backgroundColor: '#fff' }}
               >
+                {invoiceData.warehouse && !warehouses.some(w => w.name === invoiceData.warehouse) && (
+                  <option value={invoiceData.warehouse}>{invoiceData.warehouse}</option>
+                )}
                 {warehouses.length > 0 ? (
                   warehouses.map(w => (
                     <option key={w.id || w.name} value={w.name}>{w.name}</option>

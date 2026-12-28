@@ -14,7 +14,8 @@ import {
   isInvoiceOwnedByUser,
   isOtherStaffInvoiceLocked,
   resolveInvoiceIssuerMeta,
-  resolveInvoiceForDateNavigation
+  resolveInvoiceForDateNavigation,
+  resolveDefaultOutboundWarehouse
 } from '../utils/orderWarehouseUtils';
 import './PurchaseInvoice.css';
 import './SalesManagementCommon.css';
@@ -80,11 +81,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     } catch (e) {}
     return {};
   })();
-  const mainWH = warehouses.find(w => w.isMain)?.name || 
-                 warehouses.find(w => w.name.includes('메인'))?.name || 
-                 warehouses.find(w => w.name.includes('main'))?.name || 
-                 warehouses[0]?.name || 
-                 '메인창고';
+  const mainWH = resolveDefaultOutboundWarehouse({ warehouses });
   
   // Resolve user's assigned warehouse (vehicle or warehouse) safely
   const userWH = getStaffWarehouse(currentUser?.name, staffList, warehouses, currentUser);
@@ -202,7 +199,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       })(),
       partner: '',
-      warehouse: userWH,
+      warehouse: mainWH,
       manager: currentUser?.name || staffList[0]?.name || '',
       items: [],
       receivedAmount: 0,
@@ -776,7 +773,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
         creatorUid: currentUser?.authUid || '',
         creatorUserId: currentUser?.userId || '',
         manager: currentUser?.name || staffList[0]?.name || '',
-        warehouse: userWH
+        warehouse: mainWH
       };
       setPendingNewInvoice(freshDraft);
       setInvoiceData(freshDraft);
@@ -798,7 +795,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
         creatorUid: currentUser?.authUid || '',
         creatorUserId: currentUser?.userId || '',
         manager: currentUser?.name || staffList[0]?.name || '',
-        warehouse: userWH
+        warehouse: mainWH
       });
       setCurrentIndex(-1);
     }
@@ -1560,7 +1557,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                         creatorUid: currentUser?.authUid || '',
                         creatorUserId: currentUser?.userId || '',
                         manager: currentUser?.name || staffList[0]?.name || '',
-                        warehouse: userWH
+                        warehouse: mainWH
                       }));
                       return;
                     }
@@ -1594,7 +1591,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                         id: allocateUniqueNumericId(salesInvoices, Date.now()),
                         partner: partner.name,
                         manager: targetMgr,
-                        warehouse: getStaffWarehouse(targetMgr, staffList, warehouses, currentUser),
+                        warehouse: mainWH,
                         items: [],
                         receivedAmount: 0,
                         payments: { cash: 0, account: 0, card: 0, bill: 0 },

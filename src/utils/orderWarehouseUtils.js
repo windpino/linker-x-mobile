@@ -114,9 +114,46 @@ export function resolveUserOwnWarehouse({ currentUser = null, staffList = [], wa
       );
     });
     if (matchedWh?.name) return matchedWh.name;
+
+    const mainWH = getMainWarehouseName(list);
+    const nonMainMatchedWh = list.find(w => {
+      const name = String(w?.name || '').trim();
+      if (!name || name === mainWH) return false;
+      return (
+        name === userName ||
+        String(w?.manager || '').trim() === userName ||
+        name.includes(userName)
+      );
+    });
+    if (nonMainMatchedWh?.name) return nonMainMatchedWh.name;
+
+    const anyMatchedWh = list.find(w => {
+      const name = String(w?.name || '').trim();
+      if (!name) return false;
+      return (
+        name === userName ||
+        String(w?.manager || '').trim() === userName ||
+        name.includes(userName)
+      );
+    });
+    if (anyMatchedWh?.name) return anyMatchedWh.name;
   }
 
   return getMainWarehouseName(list);
+}
+
+/**
+ * Unified default outbound/source warehouse resolver (출고창고/출발창고 = 메인창고).
+ */
+export function resolveDefaultOutboundWarehouse({ warehouses = [] } = {}) {
+  return getMainWarehouseName(warehouses);
+}
+
+/**
+ * Unified default inbound/target warehouse resolver (입고창고/도착창고 = 로그인 사용자 담당 창고/차량).
+ */
+export function resolveDefaultInboundWarehouse({ currentUser = null, staffList = [], warehouses = [], vehicles = [] } = {}) {
+  return resolveUserOwnWarehouse({ currentUser, staffList, warehouses, vehicles });
 }
 
 export function resolveOrderTargetWarehouse({ order = null, item = null, currentUser = null, staffList = [], warehouses = [], vehicles = [] } = {}) {

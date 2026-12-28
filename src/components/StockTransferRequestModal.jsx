@@ -2,7 +2,10 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { ArrowLeftRight, Truck, PackageCheck, Plus, Trash2, CheckCircle2, XCircle, Search, Zap } from 'lucide-react';
 import WindowModal from './WindowModal';
 import { convertEnToKo, matchesInitialSound } from '../utils/koreanUtils';
-import { getMainWarehouseName, resolveUserOwnWarehouse } from '../utils/orderWarehouseUtils';
+import {
+  resolveDefaultOutboundWarehouse,
+  resolveDefaultInboundWarehouse
+} from '../utils/orderWarehouseUtils';
 import {
   STOCK_TRANSFER_REQUEST_TYPES,
   REQUEST_STATUS,
@@ -11,17 +14,11 @@ import {
   parseQuickStockInputTokens
 } from '../utils/logisticsReturnUtils';
 
-const SELECT_CHEVRON_BG = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")`;
 const SELECT_STYLE = {
-  appearance: 'none',
-  WebkitAppearance: 'none',
-  MozAppearance: 'none',
-  display: 'inline-block',
   flex: 1,
   minWidth: 0,
   height: '36px',
-  lineHeight: 'normal',
-  padding: '0 26px 0 10px',
+  padding: '0 8px',
   borderRadius: '7px',
   border: '1px solid #cbd5e1',
   fontSize: '0.82rem',
@@ -29,15 +26,7 @@ const SELECT_STYLE = {
   fontFamily: 'inherit',
   backgroundColor: '#ffffff',
   color: '#0f172a',
-  boxSizing: 'border-box',
-  verticalAlign: 'middle',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  backgroundImage: SELECT_CHEVRON_BG,
-  backgroundRepeat: 'no-repeat',
-  backgroundPosition: 'right 8px center',
-  backgroundSize: '12px 12px'
+  boxSizing: 'border-box'
 };
 
 const fmtDateTime = (iso) => {
@@ -67,15 +56,16 @@ const StockTransferRequestModal = ({
   zIndex
 }) => {
   const isAdmin = isLogisticsManager(currentUser);
-  const mainWH = useMemo(() => getMainWarehouseName(warehouses), [warehouses]);
+  const mainWH = useMemo(() => resolveDefaultOutboundWarehouse({ warehouses }), [warehouses]);
   const myVehicle = useMemo(
-    () => resolveUserOwnWarehouse({ currentUser, staffList, warehouses, vehicles }),
+    () => resolveDefaultInboundWarehouse({ currentUser, staffList, warehouses, vehicles }),
     [currentUser, staffList, warehouses, vehicles]
   );
 
   const warehouseNames = useMemo(() => {
     const set = new Set();
     if (mainWH) set.add(mainWH);
+    if (myVehicle) set.add(myVehicle);
     (warehouses || []).forEach((w) => {
       const n = typeof w === 'string' ? w : w?.name;
       if (n && String(n).trim()) set.add(String(n).trim());
@@ -85,12 +75,7 @@ const StockTransferRequestModal = ({
       if (label) set.add(`[차량] ${String(label).trim()}`);
     });
     return Array.from(set);
-  }, [warehouses, vehicles, mainWH]);
-
-  const firstVehicleWh = useMemo(
-    () => warehouseNames.find((n) => n.startsWith('[차량]')) || (myVehicle !== mainWH ? myVehicle : (warehouseNames[1] || mainWH)),
-    [warehouseNames, myVehicle, mainWH]
-  );
+  }, [warehouses, vehicles, mainWH, myVehicle]);
 
   const [activeTab, setActiveTab] = useState('create');
   const [requestType, setRequestType] = useState(
@@ -100,10 +85,10 @@ const StockTransferRequestModal = ({
   );
   const [reqDate, setReqDate] = useState(getTodayStr);
   const [fromWh, setFromWh] = useState(() =>
-    initialMode === STOCK_TRANSFER_REQUEST_TYPES.UNLOADING ? (myVehicle || firstVehicleWh) : mainWH
+    initialMode === STOCK_TRANSFER_REQUEST_TYPES.UNLOADING ? myVehicle : mainWH
   );
   const [toWh, setToWh] = useState(() =>
-    initialMode === STOCK_TRANSFER_REQUEST_TYPES.UNLOADING ? mainWH : (myVehicle !== mainWH ? myVehicle : firstVehicleWh)
+    initialMode === STOCK_TRANSFER_REQUEST_TYPES.UNLOADING ? mainWH : myVehicle
   );
   const [memo, setMemo] = useState('');
   const [itemSearch, setItemSearch] = useState('');
@@ -125,22 +110,22 @@ const StockTransferRequestModal = ({
       : STOCK_TRANSFER_REQUEST_TYPES.LOADING;
     setRequestType(nextType);
     if (nextType === STOCK_TRANSFER_REQUEST_TYPES.UNLOADING) {
-      setFromWh(myVehicle !== mainWH ? myVehicle : firstVehicleWh);
+      setFromWh(myVehicle);
       setToWh(mainWH);
     } else {
       setFromWh(mainWH);
-      setToWh(myVehicle !== mainWH ? myVehicle : firstVehicleWh);
+      setToWh(myVehicle);
     }
-  }, [initialMode, mainWH, myVehicle, firstVehicleWh]);
+  }, [initialMode, mainWH, myVehicle]);
 
   const switchRequestType = (nextType) => {
     setRequestType(nextType);
     if (nextType === STOCK_TRANSFER_REQUEST_TYPES.UNLOADING) {
-      setFromWh(myVehicle !== mainWH ? myVehicle : firstVehicleWh);
+      setFromWh(myVehicle);
       setToWh(mainWH);
     } else {
       setFromWh(mainWH);
-      setToWh(myVehicle !== mainWH ? myVehicle : firstVehicleWh);
+      setToWh(myVehicle);
     }
   };
 
