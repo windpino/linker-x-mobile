@@ -2079,25 +2079,7 @@ const OrderList = ({
                                       {originalIdx + 1}
                                     </span>
 
-                                    {/* 2) 상차 체크 원형 아이콘 / 미상차 점 */}
-                                    <span style={{
-                                      width: '18px',
-                                      height: '18px',
-                                      borderRadius: '50%',
-                                      backgroundColor: isProcessed ? '#10b981' : 'transparent',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'center',
-                                      flexShrink: 0
-                                    }}>
-                                      {isProcessed ? (
-                                        <Check size={12} color="#ffffff" strokeWidth={3.2} />
-                                      ) : (
-                                        <span style={{ width: '4px', height: '4px', borderRadius: '50%', backgroundColor: '#cbd5e1' }} />
-                                      )}
-                                    </span>
-
-                                    {/* 3) 카테고리 배지 */}
+                                    {/* 2) 카테고리 배지 */}
                                     <span style={{
                                       padding: '3px 9px',
                                       borderRadius: '7px',
