@@ -1073,12 +1073,12 @@ const OrderList = ({
                 {canSelectOtherStaff && <option value="all">전체 직원</option>}
                 {currentUser?.name && !staffList.some(s => s.name === currentUser.name) && (
                   <option value={currentUser.name}>
-                    {currentUser.name}{loggedInWarehouse ? ` (${loggedInWarehouse})` : ''}
+                    {currentUser.name}
                   </option>
                 )}
                 {staffList.filter(s => canSelectOtherStaff || s.name === currentUser?.name).map(s => (
                   <option key={s.id} value={s.name}>
-                    {s.name}{s.warehouse && s.warehouse !== '-' ? ` (${s.warehouse})` : ''}
+                    {s.name}
                   </option>
                 ))}
               </select>
@@ -1152,12 +1152,12 @@ const OrderList = ({
                 {canSelectOtherStaff && <option value="all">전체 직원</option>}
                 {currentUser?.name && !staffList.some(s => s.name === currentUser.name) && (
                   <option value={currentUser.name}>
-                    {currentUser.name}{loggedInWarehouse ? ` (${loggedInWarehouse})` : ''}
+                    {currentUser.name}
                   </option>
                 )}
                 {staffList.filter(s => canSelectOtherStaff || s.name === currentUser?.name).map(s => (
                   <option key={s.id} value={s.name}>
-                    {s.name}{s.warehouse && s.warehouse !== '-' ? ` (${s.warehouse})` : ''}
+                    {s.name}
                   </option>
                 ))}
               </select>
