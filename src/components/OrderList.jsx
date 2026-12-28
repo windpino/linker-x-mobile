@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { List, ShoppingCart, Users, Search, Trash2, Edit3, CheckCircle2, FileText, Calendar, Phone, Check, ArrowLeftRight, ChevronLeft, ChevronRight, Lock } from 'lucide-react';
 import WindowModal from './WindowModal';
 import ConfirmDialogModal, { useConfirmDialog } from './common/ConfirmDialogModal';
@@ -181,6 +181,19 @@ const OrderList = ({
   const summaryDateInputRef = React.useRef(null);
   const openSummaryDatePicker = () => {
     const el = summaryDateInputRef.current;
+    if (!el) return;
+    if (typeof el.showPicker === 'function') {
+      try {
+        el.showPicker();
+        return;
+      } catch {}
+    }
+    el.focus();
+    el.click();
+  };
+  const mobileDateInputRef = useRef(null);
+  const openMobileDatePicker = () => {
+    const el = mobileDateInputRef.current;
     if (!el) return;
     if (typeof el.showPicker === 'function') {
       try {
@@ -1016,13 +1029,20 @@ const OrderList = ({
               border: '1px solid #cbd5e1'
             }}>
               <DateNavButton direction="prev" onClick={() => setDateStr(addDays(dateStr, -1))} size={11} style={{ width: '18px', height: '18px', background: '#ffffff', border: '1px solid #cbd5e1', color: '#1e293b' }} />
-              <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: '45px', padding: '0 4px' }}>
+              <div
+                onClick={openMobileDatePicker}
+                style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', minWidth: '62px', padding: '0 4px', cursor: 'pointer' }}
+                title="날짜 선택 (달력)"
+              >
+                <Calendar size={14} color="#2563eb" style={{ flexShrink: 0, pointerEvents: 'none' }} />
                 <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#1e293b', pointerEvents: 'none', userSelect: 'none' }}>
                   {formatMonthDay(dateStr)}
                 </span>
                 <input
+                  ref={mobileDateInputRef}
                   type="date"
                   value={dateStr}
+                  aria-label="날짜 선택"
                   onChange={(e) => e.target.value && setDateStr(e.target.value)}
                   style={{
                     position: 'absolute',

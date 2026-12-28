@@ -197,12 +197,6 @@ const ScheduleSidebar = ({ selectedDate, onDateSelect, schedules = [], setSchedu
               오늘
             </button>
           )}
-
-          {dailySchedules.length > 0 && (
-            <span style={{ fontSize: '0.72rem', color: '#007aff', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', padding: '2px 7px', borderRadius: '10px', fontWeight: 800, flexShrink: 0, whiteSpace: 'nowrap' }}>
-              {dailySchedules.length}건
-            </span>
-          )}
         </div>
 
         {hasMenuPermission(currentUser, '일정') && (
