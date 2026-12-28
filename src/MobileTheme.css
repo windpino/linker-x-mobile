@@ -281,6 +281,8 @@
 }
 
 .mobile-workspace .mobile-bottom-nav {
+  position: relative;
+  z-index: 9900;
   display: flex;
   flex: none;
   min-height: 63px;

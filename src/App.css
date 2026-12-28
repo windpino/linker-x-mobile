@@ -1006,14 +1006,17 @@ body {
   max-width: 100%;
 }
 
-/* Modal adjustments for mobile */
+/* Modal adjustments for mobile (leave bottom navigation bar visible) */
 .mobile-view-active .window-overlay {
   padding: 0 !important;
+  height: calc(100dvh - 63px - env(safe-area-inset-bottom, 0px)) !important;
+  max-height: calc(100dvh - 63px - env(safe-area-inset-bottom, 0px)) !important;
 }
 
 .mobile-view-active .window-container {
   width: 100vw !important;
-  height: 100vh !important;
+  height: calc(100dvh - 63px - env(safe-area-inset-bottom, 0px)) !important;
+  max-height: calc(100dvh - 63px - env(safe-area-inset-bottom, 0px)) !important;
   top: 0 !important;
   left: 0 !important;
   transform: none !important;
@@ -1021,7 +1024,7 @@ body {
 }
 
 .mobile-view-active .window-content-area {
-  height: calc(100vh - 40px) !important;
+  height: calc(100% - 40px) !important;
   padding: 12px !important;
 }
 
@@ -1108,24 +1111,24 @@ body {
   }
   .window-overlay {
     padding: 0 !important;
-    /* 실제 모바일 전체 화면 */
-    height: 100dvh !important;
-    height: 100vh !important; /* fallback */
+    /* 하단 고정 네비게이션 바(63px)가 항상 보이도록 상단 영역만 사용 */
+    height: calc(100vh - 63px) !important; /* fallback */
+    height: calc(100dvh - 63px - env(safe-area-inset-bottom, 0px)) !important;
+    max-height: calc(100dvh - 63px - env(safe-area-inset-bottom, 0px)) !important;
   }
   .window-container {
     width: 100dvw !important;
     width: 100vw !important; /* fallback */
-    height: 100dvh !important;
-    height: 100vh !important; /* fallback */
+    height: calc(100vh - 63px) !important; /* fallback */
+    height: calc(100dvh - 63px - env(safe-area-inset-bottom, 0px)) !important;
+    max-height: calc(100dvh - 63px - env(safe-area-inset-bottom, 0px)) !important;
     top: 0 !important;
     left: 0 !important;
     transform: none !important;
     border-radius: 0 !important;
   }
   .window-content-area {
-    /* dvh 미지원 브라우저 fallback */
-    height: calc(100vh - 40px) !important;
-    height: calc(100dvh - 40px) !important;
+    height: calc(100% - 40px) !important;
     padding: 12px !important;
   }
 }

@@ -321,14 +321,18 @@ const WindowModal = ({ title, onClose, children, width, height, zIndex, contentP
     ? (desktopOnly ? (windowSize.height / 2) - 20 - 20 : 300) 
     : position.y;
 
+  // 모바일 하단 고정 네비게이션 바(63px)가 항상 노출되도록 모달 가용 높이 확보
+  const mobileBottomBarHeight = !desktopOnly && isMobileSize ? 63 : 0;
+  const effectiveViewportHeight = viewportHeight ? Math.max(240, viewportHeight - mobileBottomBarHeight) : null;
+
   const modalContent = (
     <div 
       className={`window-overlay ${desktopOnly ? 'desktop-only' : 'mobile-modal'} ${isMaximized ? 'maximized' : ''} ${isMinimized ? 'minimized' : ''}`} 
       style={{ 
         zIndex: localZIndex,
-        ...(viewportHeight && (isMobileSize || isMaximized) ? {
-          height: `${viewportHeight}px`,
-          maxHeight: `${viewportHeight}px`,
+        ...(effectiveViewportHeight && (isMobileSize || isMaximized) ? {
+          height: `${effectiveViewportHeight}px`,
+          maxHeight: `${effectiveViewportHeight}px`,
           top: `${viewportTop}px`
         } : {})
       }}
@@ -345,9 +349,9 @@ const WindowModal = ({ title, onClose, children, width, height, zIndex, contentP
             ? (desktopOnly ? '100vw' : '100%') 
             : (isMinimized ? (desktopOnly ? '280px' : '120px') : (savedData?.width ? `${savedData.width}px` : defaultWidth)),
           height: isMaximized 
-            ? (viewportHeight && isMobileSize ? `${viewportHeight}px` : (desktopOnly ? '100vh' : '100%')) 
+            ? (effectiveViewportHeight && isMobileSize ? `${effectiveViewportHeight}px` : (desktopOnly ? '100vh' : '100%')) 
             : (isMinimized ? (desktopOnly ? '40px' : '36px') : (savedData?.height ? `${savedData.height}px` : defaultHeight)),
-          maxHeight: (viewportHeight && isMobileSize) ? `${viewportHeight}px` : undefined,
+          maxHeight: (effectiveViewportHeight && isMobileSize) ? `${effectiveViewportHeight}px` : undefined,
           top: isMaximized ? 0 : undefined,
           left: isMaximized ? 0 : undefined,
           borderRadius: isMaximized ? 0 : undefined,

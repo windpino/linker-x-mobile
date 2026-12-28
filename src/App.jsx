@@ -9359,11 +9359,18 @@ function App({ authSession }) {
       )}
       <PwaInstallPrompt />
 
-      {/* 모바일 최적화 하단 고정 네비게이션 바 (수주 / 상차 / 배송순서 / 재고이동 / 메뉴) */}
-      {currentUser && !isSalesOrderOpen && !isSalesInvoiceOpen && !isPurchaseInvoiceOpen && (
+      {/* 모바일 최적화 하단 고정 네비게이션 바 (수주 / 상차 / 상차및배송 / 재고이동 / 메뉴) - 모든 메뉴 화면 하단에 상시 표시 */}
+      {currentUser && (
         <MobileBottomNav
           currentUser={currentUser}
-          onOpenMenu={() => window.dispatchEvent(new CustomEvent('linkerx_toggle_mobile_menu'))}
+          onOpenMenu={() => {
+            setIsOrderListOpen(false);
+            setIsSalesOrderOpen(false);
+            setIsSalesInvoiceOpen(false);
+            setIsPurchaseInvoiceOpen(false);
+            setIsInventoryTransferOpen(false);
+            window.dispatchEvent(new CustomEvent('linkerx_toggle_mobile_menu'));
+          }}
           activeTab={
             isSalesOrderOpen ? 'sales_order' :
             (isOrderListOpen && orderListInitialTab === 'summary') ? 'loading_check' :
@@ -9377,6 +9384,7 @@ function App({ authSession }) {
             }
             setIsOrderListOpen(false);
             setIsSalesInvoiceOpen(false);
+            setIsPurchaseInvoiceOpen(false);
             setIsInventoryTransferOpen(false);
             window.dispatchEvent(new CustomEvent('linkerx_close_mobile_menu'));
             setEditingOrder(null);
@@ -9390,17 +9398,19 @@ function App({ authSession }) {
             }
             setIsSalesOrderOpen(false);
             setIsSalesInvoiceOpen(false);
+            setIsPurchaseInvoiceOpen(false);
             setIsInventoryTransferOpen(false);
             window.dispatchEvent(new CustomEvent('linkerx_close_mobile_menu'));
             openLoadingCheck();
           }}
           onOpenDeliveryOrder={() => {
             if (!hasMobileMenuPermission(currentUser, '모바일_상차') && !hasMenuPermission(currentUser, '수주목록')) {
-              alert('[배송순서] 메뉴에 대한 접근 권한이 없습니다.');
+              alert('[상차및배송] 메뉴에 대한 접근 권한이 없습니다.');
               return;
             }
             setIsSalesOrderOpen(false);
             setIsSalesInvoiceOpen(false);
+            setIsPurchaseInvoiceOpen(false);
             setIsInventoryTransferOpen(false);
             window.dispatchEvent(new CustomEvent('linkerx_close_mobile_menu'));
             openOrderList(currentUser?.name || null, null, 'waiting', 'list');
@@ -9413,6 +9423,7 @@ function App({ authSession }) {
             setIsOrderListOpen(false);
             setIsSalesOrderOpen(false);
             setIsSalesInvoiceOpen(false);
+            setIsPurchaseInvoiceOpen(false);
             window.dispatchEvent(new CustomEvent('linkerx_close_mobile_menu'));
             openInventoryTransfer();
           }}
