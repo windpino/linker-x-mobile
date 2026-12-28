@@ -9,7 +9,7 @@ const MobileBottomNav = ({
   const items = [
     { id: 'sales_order', label: '수주', icon: ShoppingCart, action: onOpenSalesOrder, perm: hasMobileMenuPermission(currentUser, '모바일_수주') },
     { id: 'loading_check', label: '상차', icon: Truck, action: onOpenLoadingCheck, perm: hasMobileMenuPermission(currentUser, '모바일_상차') },
-    { id: 'delivery_order', label: '배송순서', icon: ClipboardList, action: onOpenDeliveryOrder, perm: hasMobileMenuPermission(currentUser, '모바일_상차') || hasMenuPermission(currentUser, '수주목록') },
+    { id: 'delivery_order', label: '상차및배송', icon: ClipboardList, action: onOpenDeliveryOrder, perm: hasMobileMenuPermission(currentUser, '모바일_상차') || hasMenuPermission(currentUser, '수주목록') },
     { id: 'inventory_transfer', label: '재고이동', icon: ArrowLeftRight, action: onOpenInventoryTransfer, perm: hasMobileMenuPermission(currentUser, '모바일_재고이동') },
     { id: 'menu', label: '메뉴', icon: LayoutGrid, action: onOpenMenu, perm: true },
   ].filter(item => item.perm);
