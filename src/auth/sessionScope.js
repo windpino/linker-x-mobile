@@ -12,6 +12,7 @@ const PRESERVED_GLOBAL_KEYS = new Set([
   'lx_last_login_email',
   'linkerx_sidebar_collapsed',
   'linkerx_dashboard_mode',
+  'linkerx_mobile_standalone_settings',
   'currentUser'
 ]);
 
@@ -52,6 +53,7 @@ export function purgeTenantLocalCaches(keepCompanyId = null, revokedCompanyId = 
       !key.startsWith('firebase:') &&
       !key.startsWith('dev_') &&
       !key.startsWith('lx_dash_layout_') &&
+      !key.startsWith('lx_mobile_settings_') &&
       !key.startsWith('lx_sales_ledger_cols_') &&
       !PRESERVED_GLOBAL_KEYS.has(key)
     ) {
@@ -124,6 +126,7 @@ export async function prepareSessionScope(session) {
           !key.startsWith('firebase:') &&
           !key.startsWith('dev_') &&
           !key.startsWith('lx_dash_layout_') &&
+          !key.startsWith('lx_mobile_settings_') &&
           !PRESERVED_GLOBAL_KEYS.has(key) &&
           !key.endsWith(`_${session.companyId}`)
         ) {

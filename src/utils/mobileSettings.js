@@ -36,6 +36,34 @@ export const DEFAULT_MOBILE_SETTINGS = {
 };
 
 const STORAGE_KEY = 'linkerx_mobile_standalone_settings';
+const USER_CACHE_PREFIX = 'lx_mobile_settings_';
+
+export const saveUserMobileSettingsCache = (userKey, settings) => {
+  if (!userKey || !settings || typeof settings !== 'object') return;
+  try {
+    const merged = { ...DEFAULT_MOBILE_SETTINGS, ...settings };
+    merged.fontScale = clampFontScale(merged.fontScale);
+    localStorage.setItem(`${USER_CACHE_PREFIX}${userKey}`, JSON.stringify(merged));
+  } catch (e) {
+    console.warn('[MobileSettings] Failed to save user cache:', e);
+  }
+};
+
+export const loadUserMobileSettingsCache = (userKey) => {
+  if (!userKey) return null;
+  try {
+    const raw = localStorage.getItem(`${USER_CACHE_PREFIX}${userKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const merged = { ...DEFAULT_MOBILE_SETTINGS, ...parsed };
+    merged.fontScale = clampFontScale(merged.fontScale);
+    return merged;
+  } catch (e) {
+    console.warn('[MobileSettings] Failed to load user cache:', e);
+    return null;
+  }
+};
 
 export const getMobileSettings = () => {
   try {
@@ -54,7 +82,9 @@ export const getMobileSettings = () => {
 export const saveMobileSettings = (newSettings, options = {}) => {
   try {
     const current = getMobileSettings();
-    const nowIso = newSettings?.updatedAt || new Date().toISOString();
+    const nowIso = (options?.preserveUpdatedAt || options?.skipRemoteSync) && newSettings?.updatedAt
+      ? newSettings.updatedAt
+      : new Date().toISOString();
     const merged = { ...current, ...newSettings, updatedAt: nowIso };
     merged.fontScale = clampFontScale(merged.fontScale);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));

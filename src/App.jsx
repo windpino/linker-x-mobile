@@ -25,7 +25,7 @@ import {
 import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, isSameMonth, isSameDay, addDays, addMonths, subMonths } from 'date-fns';
 import { ko } from 'date-fns/locale';
 import { playMenuClickSound, initGlobalButtonSound } from './utils/audio';
-import { getMobileSettings, saveMobileSettings, subscribeMobileSettings, applyMobileFontScale } from './utils/mobileSettings';
+import { getMobileSettings, saveMobileSettings, subscribeMobileSettings, applyMobileFontScale, saveUserMobileSettingsCache, loadUserMobileSettingsCache } from './utils/mobileSettings';
 import MobileSettingsManager from './components/MobileSettingsManager';
 import Header from './components/Header';
 import DashboardBanner from './components/DashboardBanner';
@@ -1268,6 +1268,12 @@ function App({ authSession }) {
     const handleUserEditedMobileSettings = (ev) => {
       const nextSettings = ev?.detail;
       if (!nextSettings) return;
+      const uNow = currentUserRef.current;
+      const cidNow = uNow?.companyId;
+      const docIdNow = resolveDashboardUserId(uNow);
+      if (cidNow && cidNow !== 'default' && cidNow !== 'linker_x_hq' && docIdNow) {
+        saveUserMobileSettingsCache(`${cidNow}_${docIdNow}`, nextSettings);
+      }
       if (remoteSyncTimer) clearTimeout(remoteSyncTimer);
       remoteSyncTimer = setTimeout(() => {
         const u = currentUserRef.current;
@@ -1573,9 +1579,29 @@ function App({ authSession }) {
   const handleLogout = async () => {
     const logoutUser = currentUserRef.current || currentUser;
     if (logoutUser?.companyId && logoutUser.companyId !== 'linker_x_hq' && currentView !== 'super_admin' && currentView !== 'login') {
+      const logoutDocId = resolveDashboardUserId(logoutUser);
+      const latestMobileSettings = getMobileSettings();
+      if (logoutDocId) {
+        saveUserMobileSettingsCache(`${logoutUser.companyId}_${logoutDocId}`, latestMobileSettings);
+      }
+      const flushTasks = [commitMobileDashboardLayoutLock(logoutUser)];
+      if (logoutDocId) {
+        flushTasks.push(
+          setDoc(
+            doc(db, 'companies', logoutUser.companyId, 'userDashboardConfig', String(logoutDocId)),
+            cleanForFirestore({
+              mobileStandaloneSettings: latestMobileSettings,
+              mobileSettingsUpdatedAt: latestMobileSettings?.updatedAt || new Date().toISOString()
+            }),
+            { merge: true }
+          ).catch((err) => {
+            console.warn('Final mobile settings save before logout warning:', err?.message || err);
+          })
+        );
+      }
       try {
         await Promise.race([
-          commitMobileDashboardLayoutLock(logoutUser),
+          Promise.allSettled(flushTasks),
           new Promise((resolve) => setTimeout(resolve, 1500))
         ]);
       } catch (e) {
@@ -1605,6 +1631,14 @@ function App({ authSession }) {
       return;
     }
     const companyId = currentUser.companyId;
+    const settingsDocId = resolveDashboardUserId(currentUser);
+    if (companyId !== 'default' && companyId !== 'linker_x_hq' && settingsDocId) {
+      const userCachedMobile = loadUserMobileSettingsCache(`${companyId}_${settingsDocId}`);
+      if (userCachedMobile) {
+        const mergedCached = saveMobileSettings(userCachedMobile, { skipRemoteSync: true, preserveUpdatedAt: true });
+        applyMobileFontScale(mergedCached?.fontScale ?? 100);
+      }
+    }
     hydratedCompanyRef.current = null;
     setSyncedCollections({});
     const defaultZones = ['서울', '경기', '인천', '부산', '대구', '대전', '광주', '울산', '세종', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'];
@@ -2132,21 +2166,40 @@ function App({ authSession }) {
           }
 
           // 모바일 전용 환경설정(글자 크기·효과음·진동·전표 서명·프린터 등) 자동 복원/동기화
-          const remoteMobileSettings = remoteRaw?.mobileStandaloneSettings;
+          const mobileUserKey = canonicalDocId ? `${companyId}_${canonicalDocId}` : '';
+          const cachedUserMobileSettings = mobileUserKey ? loadUserMobileSettingsCache(mobileUserKey) : null;
           const localMobileSettings = getMobileSettings();
+          const cachedUserTs = Date.parse(cachedUserMobileSettings?.updatedAt || '') || 0;
+          const localGlobalTs = Date.parse(localMobileSettings?.updatedAt || '') || 0;
+          const effectiveLocal = (cachedUserMobileSettings && cachedUserTs >= localGlobalTs)
+            ? cachedUserMobileSettings
+            : localMobileSettings;
+          const remoteMobileSettings = remoteRaw?.mobileStandaloneSettings;
           const remoteMobTs = Date.parse(remoteRaw?.mobileSettingsUpdatedAt || remoteMobileSettings?.updatedAt || '') || 0;
-          const localMobTs = Date.parse(localMobileSettings?.updatedAt || '') || 0;
-          if (remoteMobileSettings && typeof remoteMobileSettings === 'object' && remoteMobTs >= localMobTs) {
-            saveMobileSettings(remoteMobileSettings, { skipRemoteSync: true });
+          const localMobTs = Date.parse(effectiveLocal?.updatedAt || '') || 0;
+          if (remoteMobileSettings && typeof remoteMobileSettings === 'object' && remoteMobTs > localMobTs) {
+            const merged = saveMobileSettings(
+              { ...remoteMobileSettings, updatedAt: remoteRaw?.mobileSettingsUpdatedAt || remoteMobileSettings.updatedAt },
+              { skipRemoteSync: true, preserveUpdatedAt: true }
+            );
+            if (mobileUserKey) saveUserMobileSettingsCache(mobileUserKey, merged);
+            applyMobileFontScale(merged?.fontScale ?? 100);
           } else if (localMobTs > remoteMobTs && canonicalDocId) {
+            const merged = saveMobileSettings(effectiveLocal, { skipRemoteSync: true, preserveUpdatedAt: true });
+            if (mobileUserKey) saveUserMobileSettingsCache(mobileUserKey, merged);
+            applyMobileFontScale(merged?.fontScale ?? 100);
             setDoc(
               doc(db, 'companies', companyId, 'userDashboardConfig', String(canonicalDocId)),
               cleanForFirestore({
-                mobileStandaloneSettings: localMobileSettings,
-                mobileSettingsUpdatedAt: localMobileSettings.updatedAt
+                mobileStandaloneSettings: effectiveLocal,
+                mobileSettingsUpdatedAt: effectiveLocal.updatedAt
               }),
               { merge: true }
             ).catch(() => {});
+          } else if (effectiveLocal) {
+            const merged = saveMobileSettings(effectiveLocal, { skipRemoteSync: true, preserveUpdatedAt: true });
+            if (mobileUserKey) saveUserMobileSettingsCache(mobileUserKey, merged);
+            applyMobileFontScale(merged?.fontScale ?? 100);
           }
 
           const localBundle = loadLocalDashboardLayout(activeUser);
