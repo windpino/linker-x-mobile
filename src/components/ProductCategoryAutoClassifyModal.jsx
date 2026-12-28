@@ -5,6 +5,8 @@ import {
   classifyProductsToCategories
 } from '../utils/productCategoryClassifier';
 
+const PAGE_SIZE = 50;
+
 const ProductCategoryAutoClassifyModal = ({
   isOpen = false,
   onClose,
@@ -12,9 +14,11 @@ const ProductCategoryAutoClassifyModal = ({
   categories = [],
   onApply
 }) => {
-  const [mode, setMode] = useState('unclassified');
+  const [mode, setMode] = useState('needs_review');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
   const [proposals, setProposals] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -37,8 +41,14 @@ const ProductCategoryAutoClassifyModal = ({
   useEffect(() => {
     if (isOpen) {
       setProposals(classification.proposals);
+      setCategoryFilter('');
+      setCurrentPage(1);
     }
   }, [isOpen, classification.proposals]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [mode, statusFilter, categoryFilter, searchTerm]);
 
   const largeOptions = useMemo(() => {
     const names = Array.from(new Set(categoryPaths.map((cp) => cp.categoryLarge).filter(Boolean)));
@@ -103,6 +113,10 @@ const ProductCategoryAutoClassifyModal = ({
     return proposals.filter((p) => {
       if (statusFilter === 'matched' && !p.suggested) return false;
       if (statusFilter === 'unmatched' && p.suggested) return false;
+      if (categoryFilter) {
+        const bucket = p.suggested?.fullPath || '미매칭';
+        if (bucket !== categoryFilter) return false;
+      }
       if (q) {
         const hitName = p.name.toLowerCase().includes(q);
         const hitSpec = p.spec.toLowerCase().includes(q);
@@ -112,7 +126,14 @@ const ProductCategoryAutoClassifyModal = ({
       }
       return true;
     });
-  }, [proposals, statusFilter, searchTerm]);
+  }, [proposals, statusFilter, categoryFilter, searchTerm]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProposals.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedProposals = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredProposals.slice(start, start + PAGE_SIZE);
+  }, [filteredProposals, safePage]);
 
   const updateProposalCategory = (productId, field, value) => {
     setProposals((prev) =>
@@ -218,6 +239,9 @@ const ProductCategoryAutoClassifyModal = ({
     }
     if (reason === '키워드 매칭') {
       return { bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' };
+    }
+    if (reason === '유사품목 추론') {
+      return { bg: '#fefce8', color: '#a16207', border: '#fde047' };
     }
     if (reason === '기타 일괄지정') {
       return { bg: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe' };
@@ -340,8 +364,9 @@ const ProductCategoryAutoClassifyModal = ({
             >
               <div style={{ display: 'flex', gap: '6px', backgroundColor: '#f1f5f9', padding: '3px', borderRadius: '8px' }}>
                 {[
-                  { id: 'unclassified', label: '미분류 품목만' },
-                  { id: 'all', label: '전체 품목 재분류' }
+                  { id: 'needs_review', label: '미분류·기타' },
+                  { id: 'unclassified', label: '미분류만' },
+                  { id: 'all', label: '전체 재분류' }
                 ].map((opt) => (
                   <button
                     key={opt.id}
@@ -409,6 +434,51 @@ const ProductCategoryAutoClassifyModal = ({
                 )}
               </div>
 
+              {summaryStats.byCategory.length > 0 && (
+                <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', paddingBottom: '2px', WebkitOverflowScrolling: 'touch' }}>
+                  {summaryStats.byCategory.slice(0, 12).map((item) => {
+                    const isActive = categoryFilter === item.label;
+                    const isUnmatched = item.label === '미매칭';
+                    return (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() => setCategoryFilter(isActive ? '' : item.label)}
+                        style={{
+                          flexShrink: 0,
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          padding: '2px 7px',
+                          borderRadius: '6px',
+                          cursor: 'pointer',
+                          backgroundColor: isActive
+                            ? (isUnmatched ? '#dc2626' : '#4f46e5')
+                            : (isUnmatched ? '#fef2f2' : '#f8fafc'),
+                          color: isActive
+                            ? '#ffffff'
+                            : (isUnmatched ? '#b91c1c' : '#334155'),
+                          border: `1px solid ${isActive ? (isUnmatched ? '#dc2626' : '#4f46e5') : (isUnmatched ? '#fecaca' : '#e2e8f0')}`
+                        }}
+                      >
+                        {item.label}: {item.count}
+                      </button>
+                    );
+                  })}
+                  {categoryFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setCategoryFilter('')}
+                      style={{
+                        flexShrink: 0, fontSize: '0.68rem', fontWeight: 700, padding: '2px 7px',
+                        borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#fff', color: '#64748b', cursor: 'pointer'
+                      }}
+                    >
+                      해제
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div style={{ position: 'relative', width: '100%' }}>
                 <Search
                   size={14}
@@ -435,7 +505,7 @@ const ProductCategoryAutoClassifyModal = ({
             <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 10px' }}>
               {filteredProposals.length === 0 ? (
                 <div style={{ padding: '36px 12px', textAlign: 'center', color: '#94a3b8', fontSize: '0.82rem' }}>
-                  {mode === 'unclassified' && summaryStats.total === 0
+                  {(mode === 'unclassified' || mode === 'needs_review') && summaryStats.total === 0
                     ? '모든 품목이 이미 카테고리에 분류되어 있습니다.'
                     : '조건에 해당하는 품목이 없습니다.'}
                 </div>
@@ -461,7 +531,7 @@ const ProductCategoryAutoClassifyModal = ({
                     />
                     매칭 항목 전체 선택 ({allVisibleSelectable.length}건)
                   </label>
-                  {filteredProposals.map((p) => {
+                  {paginatedProposals.map((p) => {
                     const badge = getReasonBadgeStyle(p.reason);
                     const medOpts = getMediumOptions(p.suggested?.categoryLarge || '');
                     const smallOpts = getSmallOptions(p.suggested?.categoryLarge || '', p.suggested?.categoryMedium || '');
@@ -561,11 +631,42 @@ const ProductCategoryAutoClassifyModal = ({
                 borderTop: '1px solid #e2e8f0',
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'flex-end',
-                gap: '8px',
+                justifyContent: 'space-between',
+                gap: '6px',
+                flexWrap: 'wrap',
                 flexShrink: 0
               }}
             >
+              {totalPages > 1 ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.73rem', color: '#475569' }}>
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                    style={{
+                      padding: '4px 8px', borderRadius: '6px', border: '1px solid #cbd5e1',
+                      backgroundColor: '#fff', color: '#334155', fontWeight: 700,
+                      opacity: safePage <= 1 ? 0.45 : 1
+                    }}
+                  >
+                    이전
+                  </button>
+                  <span style={{ fontWeight: 700 }}>{safePage}/{totalPages}</span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                    style={{
+                      padding: '4px 8px', borderRadius: '6px', border: '1px solid #cbd5e1',
+                      backgroundColor: '#fff', color: '#334155', fontWeight: 700,
+                      opacity: safePage >= totalPages ? 0.45 : 1
+                    }}
+                  >
+                    다음
+                  </button>
+                </div>
+              ) : <span />}
+              <div style={{ display: 'flex', gap: '6px' }}>
               <button
                 type="button"
                 disabled={isSaving}
@@ -601,6 +702,7 @@ const ProductCategoryAutoClassifyModal = ({
               >
                 {isSaving ? '저장 중...' : `일괄 저장 (${summaryStats.selected}건)`}
               </button>
+              </div>
             </div>
           </>
         )}

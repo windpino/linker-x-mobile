@@ -11,6 +11,13 @@ import {
   isChosungOnly,
   normalizeBulkKoreanInput
 } from '../utils/bulkEditorKoreanUtils';
+import {
+  BULK_ROW_HEIGHT,
+  BULK_OVERSCAN,
+  computeVirtualWindow,
+  buildRowIndexMap,
+  filterBulkSearchRows
+} from '../utils/bulkEditorPerfUtils';
 import './BulkEditor.css';
 
 const PARTNER_COLUMNS = [
@@ -235,6 +242,139 @@ const EditableInput = ({ initialValue, onSave, onCancel, type, style, lang, inpu
   );
 };
 
+const BulkTableRow = React.memo(({
+  row,
+  rIdx,
+  selStartCol,
+  selEndCol,
+  editingCol,
+  isEditingDirect,
+  editingCursorAtEnd,
+  editingPendingChar,
+  bulkFirstCol,
+  bulkInputValue,
+  activeColumns,
+  colWidths,
+  canAddDeleteRows,
+  isKoreanMode,
+  onToggleKoreanMode,
+  onCellSave,
+  onCellCancel,
+  onCellPaste,
+  onBulkSave,
+  onBulkCancel,
+  onBulkPaste,
+  onRemoveRow
+}) => {
+  return (
+    <tr>
+      <td className="row-no">{rIdx + 1}</td>
+      {activeColumns.map((col, cIdx) => {
+        const isSelected = selStartCol >= 0 && cIdx >= selStartCol && cIdx <= selEndCol;
+        const isEditing = editingCol === cIdx;
+        const isFirstSelected = bulkFirstCol === cIdx;
+        const isReadOnly = !!col.readOnly;
+        const align = getColumnAlign(col);
+        const textAlign = align === 'right' ? 'right' : (align === 'left' ? 'left' : 'center');
+        const listId = col.field === 'warehouse'
+          ? 'bulk-editor-warehouse-options'
+          : (col.field === 'manager' ? 'bulk-editor-manager-options' : (col.field === 'taxType' ? 'bulk-editor-taxtype-options' : undefined));
+
+        return (
+          <td
+            key={col.field}
+            data-row={rIdx}
+            data-col={cIdx}
+            className={`editable-cell ${isSelected ? 'selected' : ''} ${isEditing ? 'active-cell' : ''} ${isReadOnly ? 'read-only-cell' : ''}`}
+            style={{
+              width: `${colWidths[col.field]}px`,
+              backgroundColor: isReadOnly ? (col.field === 'totalInitialStock' ? '#eff6ff' : '#f8fafc') : undefined,
+              cursor: isReadOnly ? 'default' : undefined
+            }}
+          >
+            {isEditing ? (
+              <EditableInput
+                initialValue={col.type === 'boolean' ? (row[col.field] !== false ? '1' : '0') : (row[col.field] || '')}
+                isDirectInput={isEditingDirect}
+                cursorAtEnd={editingCursorAtEnd}
+                pendingChar={editingPendingChar}
+                list={listId}
+                isKoreanMode={isKoreanMode}
+                onToggleKoreanMode={onToggleKoreanMode}
+                onSave={(val, key) => onCellSave(rIdx, cIdx, col, val, key)}
+                onCancel={onCellCancel}
+                onPaste={(e) => onCellPaste(e, rIdx, cIdx)}
+                type={col.type}
+                lang="ko"
+                inputMode={col.type === 'number' || col.type === 'boolean' ? 'numeric' : 'text'}
+                style={{ textAlign, imeMode: 'active' }}
+              />
+            ) : isFirstSelected ? (
+              <EditableInput
+                initialValue={bulkInputValue}
+                isDirectInput={true}
+                pendingChar={bulkInputValue}
+                list={listId}
+                isKoreanMode={isKoreanMode}
+                onToggleKoreanMode={onToggleKoreanMode}
+                onSave={onBulkSave}
+                onCancel={onBulkCancel}
+                onPaste={onBulkPaste}
+                type={col.type}
+                lang="ko"
+                inputMode={col.type === 'number' || col.type === 'boolean' ? 'numeric' : 'text'}
+                style={{
+                  width: '100%',
+                  border: 'none',
+                  background: '#fff',
+                  boxShadow: '0 0 0 2px #3b82f6',
+                  outline: 'none',
+                  zIndex: 30,
+                  textAlign,
+                  imeMode: 'active'
+                }}
+              />
+            ) : (
+              <div
+                className="cell-display"
+                style={{
+                  justifyContent: align === 'right' ? 'flex-end' : (align === 'left' ? 'flex-start' : 'center'),
+                  textAlign,
+                  fontWeight: col.field === 'totalInitialStock' ? 800 : (col.field === 'name' ? 600 : undefined),
+                  color: col.field === 'totalInitialStock' ? '#1d4ed8' : (isReadOnly ? '#475569' : undefined)
+                }}
+              >
+                {col.type === 'boolean' ? (
+                  <span style={{
+                    fontWeight: 700,
+                    fontSize: '0.9rem',
+                    color: row[col.field] !== false ? '#1e293b' : '#64748b',
+                    width: '100%',
+                    textAlign: 'center'
+                  }}>
+                    {row[col.field] !== false ? '1' : '0'}
+                  </span>
+                ) : col.type === 'number' ? (
+                  Number(row[col.field] || 0).toLocaleString()
+                ) : (
+                  row[col.field] || ''
+                )}
+              </div>
+            )}
+          </td>
+        );
+      })}
+      {canAddDeleteRows && (
+        <td className="action-cell">
+          <button type="button" className="btn-delete-row" onClick={() => onRemoveRow(rIdx)}>
+            <Trash2 size={14} />
+          </button>
+        </td>
+      )}
+    </tr>
+  );
+});
+
 const BulkEditor = ({ 
   type, 
   data: initialDataProp, 
@@ -265,6 +405,9 @@ const BulkEditor = ({
   const [data, setData] = useState([...initialData]);
   const [history, setHistory] = useState([]);
   const [redoHistory, setRedoHistory] = useState([]);
+  const [dirtyCount, setDirtyCount] = useState(0);
+
+  const rowIndexById = useMemo(() => buildRowIndexMap(data), [data]);
 
   const recalcRow = useCallback((row) => {
     if (isWarehouseStock || row.totalInitialStock !== undefined) {
@@ -282,6 +425,7 @@ const BulkEditor = ({
       // Record snapshot to undo history
       setHistory(prevHist => [...prevHist.slice(-50), prevData]);
       setRedoHistory([]); // Reset redo on new modification
+      setDirtyCount(prev => prev + 1);
       return nextData;
     });
   }, []);
@@ -296,6 +440,7 @@ const BulkEditor = ({
         setRedoHistory(prevRedo => [...prevRedo.slice(-50), currentData]);
         return previousData;
       });
+      setDirtyCount(prev => Math.max(0, prev - 1));
       return newHist;
     });
   }, []);
@@ -310,6 +455,7 @@ const BulkEditor = ({
         setHistory(prevHist => [...prevHist.slice(-50), currentData]);
         return nextData;
       });
+      setDirtyCount(prev => prev + 1);
       return newRedo;
     });
   }, []);
@@ -399,6 +545,50 @@ const BulkEditor = ({
   const [selectedMediumId, setSelectedMediumId] = useState('전체');
   const [selectedSmallId, setSelectedSmallId] = useState('전체');
 
+  // Column Visibility State
+  const isCustomColumns = !!columnsProp;
+  const visibilityKey = isPartner ? 'partnerVisibleColumns' : `bulk_col_visibility_${type || 'default'}_${title.replace(/\s+/g, '_')}${isCustomColumns ? '_custom' : ''}`;
+  const [visibleFields, setVisibleFields] = useState(() => {
+    const saved = localStorage.getItem(visibilityKey);
+    const allFields = columns.map(c => c.field);
+    if (saved) {
+      try {
+        let savedFields;
+        if (saved.startsWith('[')) {
+          savedFields = JSON.parse(saved);
+        } else {
+          savedFields = saved.split(',').map(s => s.trim()).filter(Boolean);
+        }
+        if (Array.isArray(savedFields)) {
+          const filtered = savedFields.filter(f => allFields.includes(f));
+          if (filtered.length > 0) {
+            return filtered;
+          }
+        }
+      } catch (e) {
+        console.error('Error parsing visible fields from localStorage:', e);
+      }
+    }
+    if (isPartner) {
+      const defaultPartnerVisible = ['type', 'name', 'ceo', 'mobile', 'manager'];
+      return defaultPartnerVisible.filter(f => allFields.includes(f));
+    }
+    return allFields;
+  });
+
+  // [불필요한 렌더링 폭탄 방지] activeColumns 배열 참조 메모이제이션
+  const activeColumns = React.useMemo(() => {
+    return columns.filter(col => visibleFields.includes(col.field));
+  }, [columns, visibleFields]);
+
+  const searchableFields = useMemo(() => {
+    const base = activeColumns.map(c => c.field);
+    const extra = isProductOrWarehouseStock
+      ? ['name', 'abbreviation', 'code', 'spec', 'manufacturer', 'categoryLarge', 'categoryMedium', 'categorySmall', 'singleBarcode', 'boxBarcode']
+      : ['name', 'abbreviation'];
+    return [...new Set([...base, ...extra])];
+  }, [activeColumns, isProductOrWarehouseStock]);
+
   // Memoized visible rows after category filtering and search
   const visibleData = React.useMemo(() => {
     let result = data;
@@ -450,63 +640,73 @@ const BulkEditor = ({
       }
     }
 
-    // 2. Search Query Filtering
-    const term = searchTerm.trim().toLowerCase();
-    if (term) {
-      const isChosung = isChosungOnly(term);
-      const convertedTerm = convertEnToKo(term).toLowerCase();
-      result = result.filter(item => {
-        return Object.entries(item).some(([key, val]) => {
-          if (val === undefined || val === null || key === 'id' || key === 'companyId') return false;
-          const valStr = String(val).toLowerCase();
-          if (valStr.includes(term)) return true;
-          if (convertedTerm && valStr.includes(convertedTerm)) return true;
-          if (matchesInitialSound(valStr, term)) return true;
-          if (convertedTerm && matchesInitialSound(valStr, convertedTerm)) return true;
-          if (isChosung) {
-            const chosungVal = getChosung(valStr).toLowerCase();
-            if (chosungVal.includes(term)) return true;
-          }
-          return false;
-        });
-      });
+    // 2. Fast Search Query Filtering (skips base64 photos, arrays, metadata)
+    return filterBulkSearchRows({
+      rows: result,
+      searchTerm,
+      activeColumnFields: searchableFields,
+      isChosungOnlyFn: isChosungOnly,
+      convertEnToKoFn: convertEnToKo,
+      matchesInitialSoundFn: matchesInitialSound,
+      getChosungFn: getChosung
+    });
+  }, [data, selectedLargeId, selectedMediumId, selectedSmallId, categories, isProductOrWarehouseStock, searchTerm, searchableFields]);
+
+  // Row Virtualization state & scroll helpers
+  const [virtualScroll, setVirtualScroll] = useState({ scrollTop: 0, viewportHeight: 650 });
+  const scrollRafRef = useRef(null);
+
+  useEffect(() => {
+    const el = tableWrapperRef.current;
+    if (!el) return undefined;
+    const syncViewport = () => {
+      const h = el.clientHeight || 650;
+      setVirtualScroll(prev => (prev.viewportHeight === h ? prev : { ...prev, viewportHeight: h }));
+    };
+    syncViewport();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncViewport);
+      ro.observe(el);
+      return () => ro.disconnect();
     }
+    window.addEventListener('resize', syncViewport);
+    return () => window.removeEventListener('resize', syncViewport);
+  }, []);
 
-    return result;
-  }, [data, selectedLargeId, selectedMediumId, selectedSmallId, categories, isProductOrWarehouseStock, searchTerm]);
+  useEffect(() => {
+    if (tableWrapperRef.current) {
+      tableWrapperRef.current.scrollTop = 0;
+    }
+    setVirtualScroll(prev => (prev.scrollTop === 0 ? prev : { ...prev, scrollTop: 0 }));
+  }, [searchTerm, selectedLargeId, selectedMediumId, selectedSmallId]);
 
-  // Column Visibility State
-  const isCustomColumns = !!columnsProp;
-  const visibilityKey = isPartner ? 'partnerVisibleColumns' : `bulk_col_visibility_${type || 'default'}_${title.replace(/\s+/g, '_')}${isCustomColumns ? '_custom' : ''}`;
-  const [visibleFields, setVisibleFields] = useState(() => {
-    const saved = localStorage.getItem(visibilityKey);
-    const allFields = columns.map(c => c.field);
-    if (saved) {
-      try {
-        let savedFields;
-        if (saved.startsWith('[')) {
-          savedFields = JSON.parse(saved);
-        } else {
-          savedFields = saved.split(',').map(s => s.trim()).filter(Boolean);
-        }
-        if (Array.isArray(savedFields)) {
-          // Filter out fields that no longer exist in the columns list
-          const filtered = savedFields.filter(f => allFields.includes(f));
-          if (filtered.length > 0) {
-            return filtered;
-          }
-        }
-      } catch (e) {
-        console.error('Error parsing visible fields from localStorage:', e);
+  const handleTableScroll = useCallback((e) => {
+    const top = e.currentTarget.scrollTop;
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      setVirtualScroll(prev => (prev.scrollTop === top ? prev : { ...prev, scrollTop: top }));
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
       }
-    }
-    // Default columns matching PartnerManagement default visible columns if type is partner
-    if (isPartner) {
-      const defaultPartnerVisible = ['type', 'name', 'ceo', 'mobile', 'manager'];
-      return defaultPartnerVisible.filter(f => allFields.includes(f));
-    }
-    return allFields;
-  });
+    };
+  }, []);
+
+  const virtualWindow = useMemo(
+    () => computeVirtualWindow({
+      scrollTop: virtualScroll.scrollTop,
+      viewportHeight: virtualScroll.viewportHeight,
+      totalRows: visibleData.length,
+      rowHeight: BULK_ROW_HEIGHT,
+      overscan: BULK_OVERSCAN
+    }),
+    [virtualScroll.scrollTop, virtualScroll.viewportHeight, visibleData.length]
+  );
 
   const toggleColumn = (field) => {
     const newFields = visibleFields.includes(field)
@@ -515,10 +715,8 @@ const BulkEditor = ({
     setVisibleFields(newFields);
     
     if (isPartner) {
-      // In PartnerManagement.jsx, the 'sequence' (순번) column is optional but part of partnerVisibleColumns.
-      // We should check if 'sequence' was in the saved storage, and if so, preserve it so it doesn't get lost.
       const saved = localStorage.getItem('partnerVisibleColumns');
-      let hasSequence = true; // default to true to preserve it
+      let hasSequence = true;
       if (saved) {
         try {
           let parsed;
@@ -538,11 +736,6 @@ const BulkEditor = ({
       localStorage.setItem(visibilityKey, JSON.stringify(newFields));
     }
   };
-
-  // [불필요한 렌더링 폭탄 방지] activeColumns 배열 참조 메모이제이션
-  const activeColumns = React.useMemo(() => {
-    return columns.filter(col => visibleFields.includes(col.field));
-  }, [columns, visibleFields]);
 
   const handlePaste = React.useCallback((e, rowIndex, colIndex) => {
     e.preventDefault();
@@ -597,8 +790,9 @@ const BulkEditor = ({
       }
       
       let targetIdxInOriginal = -1;
-      if (targetRowId !== null) {
-        targetIdxInOriginal = newData.findIndex(d => d.id === targetRowId);
+      if (targetRowId !== null && targetRowId !== undefined) {
+        const mapped = rowIndexById.get(String(targetRowId));
+        targetIdxInOriginal = mapped !== undefined ? mapped : newData.findIndex(d => d.id === targetRowId);
       } else {
         const newRow = activeColumns.reduce((acc, col) => {
           acc[col.field] = col.type === 'number' ? 0 : '';
@@ -647,18 +841,56 @@ const BulkEditor = ({
     }
     
     updateData(newData);
-  }, [data, visibleData, activeColumns, isPartner, selection, updateData, recalcRow]);
+  }, [data, visibleData, activeColumns, isPartner, selection, updateData, recalcRow, rowIndexById]);
 
-  const handleEnterNavigation = (r, c) => {
+  const scrollToCell = useCallback((targetRow, targetCol) => {
+    const wrapper = tableWrapperRef.current;
+    if (!wrapper) return;
+
+    const headerHeight = 44;
+    const rowTop = targetRow * BULK_ROW_HEIGHT;
+    const rowBottom = rowTop + BULK_ROW_HEIGHT;
+    const viewTop = wrapper.scrollTop;
+    const viewBottom = viewTop + Math.max(BULK_ROW_HEIGHT, wrapper.clientHeight - headerHeight);
+
+    let nextTop = viewTop;
+    if (rowTop < viewTop) {
+      nextTop = rowTop;
+    } else if (rowBottom > viewBottom) {
+      nextTop = rowBottom - Math.max(BULK_ROW_HEIGHT, wrapper.clientHeight - headerHeight);
+    }
+    if (nextTop !== viewTop) {
+      wrapper.scrollTop = Math.max(0, nextTop);
+      setVirtualScroll(prev => (prev.scrollTop === wrapper.scrollTop ? prev : { ...prev, scrollTop: wrapper.scrollTop }));
+    }
+
+    if (targetCol !== undefined && targetCol >= 0) {
+      let colLeft = 50;
+      for (let i = 0; i < targetCol; i++) {
+        colLeft += Number(colWidths[activeColumns[i]?.field]) || 120;
+      }
+      const colWidth = Number(colWidths[activeColumns[targetCol]?.field]) || 120;
+      const colRight = colLeft + colWidth;
+      if (colLeft < wrapper.scrollLeft) {
+        wrapper.scrollLeft = Math.max(0, colLeft);
+      } else if (colRight > wrapper.scrollLeft + wrapper.clientWidth) {
+        wrapper.scrollLeft = Math.max(0, colRight - wrapper.clientWidth);
+      }
+    }
+  }, [activeColumns, colWidths]);
+
+  const handleEnterNavigation = useCallback((r, c) => {
     if (enterDirection === 'vertical') {
       const nextRow = Math.min(r + 1, visibleData.length - 1);
       setSelection({ r1: nextRow, c1: c, r2: nextRow, c2: c });
+      scrollToCell(nextRow, c);
     } else {
       const nextCol = Math.min(c + 1, activeColumns.length - 1);
       setSelection({ r1: r, c1: nextCol, r2: r, c2: nextCol });
+      scrollToCell(r, nextCol);
     }
     setEditingCell(null);
-  };
+  }, [enterDirection, visibleData.length, activeColumns.length, scrollToCell]);
 
   // Column Resizing State
   const storageKey = `bulk_col_widths_${title.replace(/\s+/g, '_')}${isCustomColumns ? '_custom' : ''}`;
@@ -678,26 +910,31 @@ const BulkEditor = ({
   });
 
   const [resizing, setResizing] = useState(null); // { field, startX, startWidth }
+  const colWidthsRef = useRef(colWidths);
+  useEffect(() => { colWidthsRef.current = colWidths; }, [colWidths]);
 
-  // [성능 저하 및 렌더링 루프 방지] resizing 활성화 시에만 리스너 등록 & colWidths 의존성 제거
+  // [성능 저하 및 렌더링 루프 방지] resizing/isSelecting 활성화 시에만 리스너 등록 & colWidths 의존성 제거
   React.useEffect(() => {
-    if (!resizing) return;
+    if (!resizing && !isSelecting) return undefined;
 
     const handleMouseMove = (e) => {
-      const deltaX = e.clientX - resizing.startX;
-      const newWidth = Math.max(50, resizing.startWidth + deltaX);
-      setColWidths(prev => ({ ...prev, [resizing.field]: newWidth }));
+      if (resizing) {
+        const deltaX = e.clientX - resizing.startX;
+        const newWidth = Math.max(50, resizing.startWidth + deltaX);
+        setColWidths(prev => (prev[resizing.field] === newWidth ? prev : { ...prev, [resizing.field]: newWidth }));
+      }
     };
 
     const handleMouseUp = () => {
-      setColWidths(latest => {
+      if (resizing) {
         try {
-          localStorage.setItem(storageKey, JSON.stringify(latest));
+          localStorage.setItem(storageKey, JSON.stringify(colWidthsRef.current));
         } catch (e) {}
-        return latest;
-      });
-      setResizing(null);
-      setIsSelecting(false);
+        setResizing(null);
+      }
+      if (isSelecting) {
+        setIsSelecting(false);
+      }
     };
 
     window.addEventListener('mousemove', handleMouseMove);
@@ -706,7 +943,7 @@ const BulkEditor = ({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [resizing, storageKey]);
+  }, [resizing, isSelecting, storageKey]);
 
   // Auto-scroll on Drag Selection
   React.useEffect(() => {
@@ -772,7 +1009,7 @@ const BulkEditor = ({
             const c = parseInt(cell.getAttribute('data-col'), 10);
             if (!isNaN(r) && !isNaN(c)) {
               setSelection(prev => {
-                if (!prev) return null;
+                if (!prev || (prev.r2 === r && prev.c2 === c)) return prev;
                 return { ...prev, r2: r, c2: c };
               });
             }
@@ -792,9 +1029,31 @@ const BulkEditor = ({
     };
   }, [isSelecting]);
 
-  // Handle Global Keydown and Paste for Bulk Edit Activation
+  // Handle Global Keydown and Paste for Bulk Edit Activation (registered ONCE via latestRef)
+  const latestKeyRef = useRef({});
+  latestKeyRef.current = {
+    selection,
+    editingCell,
+    isBulkInputActive,
+    data,
+    visibleData,
+    activeColumns,
+    handlePaste,
+    isPartner,
+    isKoreanMode,
+    handleUndo,
+    handleRedo,
+    updateData,
+    recalcRow,
+    toggleKoreanMode,
+    rowIndexById,
+    handleChange,
+    scrollToCell
+  };
+
   React.useEffect(() => {
     const handleKeyDown = (e) => {
+      const ctx = latestKeyRef.current;
       // Ignore if user is focused on search/filter fields
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') {
         if (!e.target.closest('td.editable-cell')) {
@@ -804,14 +1063,16 @@ const BulkEditor = ({
 
       // Handle Han/Eng key toggle (한/영 키 전환)
       if (e.key === 'HangulMode' || e.code === 'Lang1' || e.code === 'Lang2' || e.key === 'Hanja' || e.code === 'Hanja') {
-        toggleKoreanMode();
+        ctx.toggleKoreanMode();
         return;
       }
 
-      if (!selection || editingCell || isBulkInputActive) return;
+      if (!ctx.selection || ctx.editingCell || ctx.isBulkInputActive) return;
       
-      const { r1, c1, r2, c2 } = selection;
+      const { r1, c1, r2, c2 } = ctx.selection;
       const isRange = r1 !== r2 || c1 !== c2;
+      const activeCols = ctx.activeColumns;
+      const visData = ctx.visibleData;
 
       // Tab key navigation
       if (e.key === 'Tab') {
@@ -821,21 +1082,15 @@ const BulkEditor = ({
         let nextR = r1;
         
         if (nextC < 0) {
-          nextC = activeColumns.length - 1;
+          nextC = activeCols.length - 1;
           nextR = Math.max(0, r1 - 1);
-        } else if (nextC >= activeColumns.length) {
+        } else if (nextC >= activeCols.length) {
           nextC = 0;
-          nextR = Math.min(visibleData.length - 1, r1 + 1);
+          nextR = Math.min(visData.length - 1, r1 + 1);
         }
         
         setSelection({ r1: nextR, c1: nextC, r2: nextR, c2: nextC });
-        
-        setTimeout(() => {
-          const activeCellEl = tableWrapperRef.current?.querySelector(`td.editable-cell[data-row="${nextR}"][data-col="${nextC}"]`);
-          if (activeCellEl) {
-            activeCellEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-          }
-        }, 10);
+        ctx.scrollToCell(nextR, nextC);
         return;
       }
 
@@ -859,9 +1114,9 @@ const BulkEditor = ({
           }
         } else if (e.key === 'ArrowDown') {
           if (shift) {
-            nextR2 = Math.min(visibleData.length - 1, r2 + 1);
+            nextR2 = Math.min(visData.length - 1, r2 + 1);
           } else {
-            nextR1 = Math.min(visibleData.length - 1, r1 + 1);
+            nextR1 = Math.min(visData.length - 1, r1 + 1);
             nextR2 = nextR1;
             nextC2 = nextC1;
           }
@@ -875,31 +1130,25 @@ const BulkEditor = ({
           }
         } else if (e.key === 'ArrowRight') {
           if (shift) {
-            nextC2 = Math.min(activeColumns.length - 1, c2 + 1);
+            nextC2 = Math.min(activeCols.length - 1, c2 + 1);
           } else {
-            nextC1 = Math.min(activeColumns.length - 1, c1 + 1);
+            nextC1 = Math.min(activeCols.length - 1, c1 + 1);
             nextC2 = nextC1;
             nextR2 = nextR1;
           }
         }
         
         setSelection({ r1: nextR1, c1: nextC1, r2: nextR2, c2: nextC2 });
-        
-        setTimeout(() => {
-          const activeCellEl = tableWrapperRef.current?.querySelector(`td.editable-cell[data-row="${shift ? nextR2 : nextR1}"][data-col="${shift ? nextC2 : nextC1}"]`);
-          if (activeCellEl) {
-            activeCellEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-          }
-        }, 10);
+        ctx.scrollToCell(shift ? nextR2 : nextR1, shift ? nextC2 : nextC1);
         return;
       }
 
       // Space key to toggle boolean checkbox directly
-      if (e.key === ' ' && !isRange && activeColumns[c1]?.type === 'boolean' && !activeColumns[c1]?.readOnly) {
+      if (e.key === ' ' && !isRange && activeCols[c1]?.type === 'boolean' && !activeCols[c1]?.readOnly) {
         e.preventDefault();
-        const field = activeColumns[c1].field;
-        const currentVal = visibleData[r1]?.[field] !== false;
-        handleChange(r1, field, !currentVal);
+        const field = activeCols[c1].field;
+        const currentVal = visData[r1]?.[field] !== false;
+        ctx.handleChange(r1, field, !currentVal);
         return;
       }
 
@@ -907,10 +1156,10 @@ const BulkEditor = ({
       if (e.key === 'Enter') {
         e.preventDefault();
         if (isRange) return;
-        const colDef = activeColumns[c1];
+        const colDef = activeCols[c1];
         if (colDef?.readOnly) return;
         const field = colDef?.field;
-        if (isPartner && field === 'receivables') return;
+        if (ctx.isPartner && field === 'receivables') return;
         
         flushSync(() => {
           setEditingCell({ r: r1, c: c1, isDirectInput: false });
@@ -918,14 +1167,14 @@ const BulkEditor = ({
         return;
       }
 
-      // F2 key to start editing with cursor placed at the end of text (선택 블럭 수정 모드 및 커서 맨 뒤)
+      // F2 key to start editing with cursor placed at the end of text
       if (e.key === 'F2') {
         e.preventDefault();
         if (isRange) return;
-        const colDef = activeColumns[c1];
+        const colDef = activeCols[c1];
         if (colDef?.readOnly) return;
         const field = colDef?.field;
-        if (isPartner && field === 'receivables') return;
+        if (ctx.isPartner && field === 'receivables') return;
         
         flushSync(() => {
           setEditingCell({ r: r1, c: c1, isDirectInput: false, cursorAtEnd: true });
@@ -937,9 +1186,9 @@ const BulkEditor = ({
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault();
         if (e.shiftKey) {
-          handleRedo();
+          ctx.handleRedo();
         } else {
-          handleUndo();
+          ctx.handleUndo();
         }
         return;
       }
@@ -947,7 +1196,7 @@ const BulkEditor = ({
       // Ctrl+Y Redo handler
       if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
         e.preventDefault();
-        handleRedo();
+        ctx.handleRedo();
         return;
       }
 
@@ -961,11 +1210,11 @@ const BulkEditor = ({
         
         let rowsStr = [];
         for (let r = startRow; r <= endRow; r++) {
-          const rowData = visibleData[r];
+          const rowData = visData[r];
           if (!rowData) continue;
           let rowCells = [];
           for (let c = startCol; c <= endCol; c++) {
-            const col = activeColumns[c];
+            const col = activeCols[c];
             if (!col) continue;
             const val = rowData[col.field];
             if (col.type === 'boolean') {
@@ -986,22 +1235,21 @@ const BulkEditor = ({
       // Start edit on printable character keys (including space) - only for single cell selection
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        if (isRange) return; // 영역 선택(다중 셀) 시 타이핑으로 인한 데이터 변경 방지
+        if (isRange) return;
 
-        const col = activeColumns[c1];
+        const col = activeCols[c1];
         if (col?.readOnly) return;
 
         let mappedKey = e.key;
-        if (col?.type !== 'number' && isKoreanMode) {
+        if (col?.type !== 'number' && ctx.isKoreanMode) {
           if (QWERTY_TO_HANGUL[e.key]) {
             mappedKey = QWERTY_TO_HANGUL[e.key];
           }
         }
 
-        const field = activeColumns[c1]?.field;
-        if (isPartner && field === 'receivables') return;
+        const field = col?.field;
+        if (ctx.isPartner && field === 'receivables') return;
 
-        // Render cell input synchronously so it instantly mounts and registers further keypresses
         flushSync(() => {
           setEditingCell({ r: r1, c: c1, isDirectInput: true, pendingChar: mappedKey });
         });
@@ -1014,21 +1262,22 @@ const BulkEditor = ({
         const startCol = Math.min(c1, c2);
         const endCol = Math.max(c1, c2);
 
-        let newData = [...data];
+        let newData = [...ctx.data];
         let hasChanges = false;
         for (let r = startRow; r <= endRow; r++) {
-          const visibleRow = visibleData[r];
+          const visibleRow = visData[r];
           if (!visibleRow) continue;
-          const idx = newData.findIndex(d => (d.id ? d.id === visibleRow.id : d === visibleRow));
+          const mapped = visibleRow.id !== undefined && visibleRow.id !== null ? ctx.rowIndexById.get(String(visibleRow.id)) : undefined;
+          const idx = mapped !== undefined ? mapped : newData.findIndex(d => (d.id ? d.id === visibleRow.id : d === visibleRow));
           if (idx < 0) continue;
 
           for (let c = startCol; c <= endCol; c++) {
-            const colDef = activeColumns[c];
+            const colDef = activeCols[c];
             if (!colDef || colDef.readOnly) continue;
             const field = colDef.field;
-            if (isPartner && field === 'receivables') continue;
+            if (ctx.isPartner && field === 'receivables') continue;
             
-            if (isPartner && field === 'receivableBase') {
+            if (ctx.isPartner && field === 'receivableBase') {
               const oldBase = Number(newData[idx].receivableBase) || 0;
               const newBase = 0;
               const delta = newBase - oldBase;
@@ -1048,23 +1297,24 @@ const BulkEditor = ({
             }
           }
           if (hasChanges) {
-            newData[idx] = recalcRow(newData[idx]);
+            newData[idx] = ctx.recalcRow(newData[idx]);
           }
         }
         if (hasChanges) {
-          updateData(newData);
+          ctx.updateData(newData);
         }
       }
     };
 
     const handleGlobalPaste = (e) => {
-      if (!selection || editingCell || isBulkInputActive) return;
+      const ctx = latestKeyRef.current;
+      if (!ctx.selection || ctx.editingCell || ctx.isBulkInputActive) return;
       
-      const { r1, c1, r2, c2 } = selection;
+      const { r1, c1, r2, c2 } = ctx.selection;
       const startRow = Math.min(r1, r2);
       const startCol = Math.min(c1, c2);
       
-      handlePaste(e, startRow, startCol);
+      ctx.handlePaste(e, startRow, startCol);
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -1073,7 +1323,7 @@ const BulkEditor = ({
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('paste', handleGlobalPaste);
     };
-  }, [selection, editingCell, isBulkInputActive, data, columns, visibleData, activeColumns, handlePaste, isPartner, isKoreanMode, handleUndo, handleRedo, updateData, recalcRow, toggleKoreanMode]);
+  }, []);
 
   const handleBulkInputChange = (val) => {
     setBulkInputValue(val);
@@ -1089,7 +1339,8 @@ const BulkEditor = ({
     for (let r = startRow; r <= endRow; r++) {
       const visibleRow = visibleData[r];
       if (!visibleRow) continue;
-      const idx = newData.findIndex(d => d.id === visibleRow.id);
+      const mapped = visibleRow.id !== undefined && visibleRow.id !== null ? rowIndexById.get(String(visibleRow.id)) : undefined;
+      const idx = mapped !== undefined ? mapped : newData.findIndex(d => d.id === visibleRow.id);
       if (idx < 0) continue;
 
       for (let c = startCol; c <= endCol; c++) {
@@ -1169,7 +1420,8 @@ const BulkEditor = ({
     const colDef = activeColumns.find(c => c.field === field);
     if (colDef?.readOnly) return;
     if (isPartner && field === 'receivables') return;
-    const idx = data.findIndex(d => d.id === visibleRow.id);
+    const mapped = visibleRow.id !== undefined && visibleRow.id !== null ? rowIndexById.get(String(visibleRow.id)) : undefined;
+    const idx = mapped !== undefined ? mapped : data.findIndex(d => d.id === visibleRow.id);
     if (idx >= 0) {
       const newData = [...data];
       let finalVal = value;
@@ -1201,7 +1453,7 @@ const BulkEditor = ({
 
   const handleCellMouseEnter = (r, c) => {
     if (isSelecting) {
-      setSelection(prev => ({ ...prev, r2: r, c2: c }));
+      setSelection(prev => (!prev || (prev.r2 === r && prev.c2 === c) ? prev : { ...prev, r2: r, c2: c }));
     }
   };
 
@@ -1253,6 +1505,99 @@ const BulkEditor = ({
     updateData(newData);
   };
 
+  const rowHandlersRef = useRef({});
+  rowHandlersRef.current = {
+    handleChange,
+    handleEnterNavigation,
+    handlePaste,
+    handleBulkInputChange,
+    handleRemoveRow,
+    activeColumns,
+    visibleData,
+    selection,
+    scrollToCell
+  };
+
+  const onCellSaveStable = useCallback((rIdx, cIdx, col, val, key) => {
+    const h = rowHandlersRef.current;
+    h.handleChange(rIdx, col.field, col.type === 'boolean' ? parseBooleanValue(val) : (col.type === 'number' ? Number(val) || 0 : val));
+    if (key === 'Tab' || key === 'ShiftTab') {
+      const shift = key === 'ShiftTab';
+      let nextC = shift ? cIdx - 1 : cIdx + 1;
+      let nextR = rIdx;
+      if (nextC < 0) {
+        nextC = h.activeColumns.length - 1;
+        nextR = Math.max(0, rIdx - 1);
+      } else if (nextC >= h.activeColumns.length) {
+        nextC = 0;
+        nextR = Math.min(h.visibleData.length - 1, rIdx + 1);
+      }
+      setSelection({ r1: nextR, c1: nextC, r2: nextR, c2: nextC });
+      setEditingCell(null);
+      h.scrollToCell(nextR, nextC);
+    } else {
+      h.handleEnterNavigation(rIdx, cIdx);
+    }
+  }, []);
+
+  const onCellCancelStable = useCallback(() => {
+    setEditingCell(null);
+  }, []);
+
+  const onCellPasteStable = useCallback((e, rIdx, cIdx) => {
+    setEditingCell(null);
+    rowHandlersRef.current.handlePaste(e, rIdx, cIdx);
+  }, []);
+
+  const onBulkSaveStable = useCallback((val) => {
+    rowHandlersRef.current.handleBulkInputChange(val);
+    setIsBulkInputActive(false);
+  }, []);
+
+  const onBulkCancelStable = useCallback(() => {
+    setIsBulkInputActive(false);
+  }, []);
+
+  const onBulkPasteStable = useCallback((e) => {
+    setIsBulkInputActive(false);
+    const sel = rowHandlersRef.current.selection;
+    if (sel) {
+      rowHandlersRef.current.handlePaste(e, Math.min(sel.r1, sel.r2), Math.min(sel.c1, sel.c2));
+    }
+  }, []);
+
+  const onRemoveRowStable = useCallback((rIdx) => {
+    rowHandlersRef.current.handleRemoveRow(rIdx);
+  }, []);
+
+  const handleTbodyMouseDown = useCallback((e) => {
+    const td = e.target.closest('td.editable-cell');
+    if (!td) return;
+    const r = Number(td.getAttribute('data-row'));
+    const c = Number(td.getAttribute('data-col'));
+    if (Number.isNaN(r) || Number.isNaN(c)) return;
+    handleCellMouseDown(r, c);
+  }, []);
+
+  const handleTbodyMouseOver = useCallback((e) => {
+    if (!isSelecting) return;
+    const td = e.target.closest('td.editable-cell');
+    if (!td) return;
+    const r = Number(td.getAttribute('data-row'));
+    const c = Number(td.getAttribute('data-col'));
+    if (Number.isNaN(r) || Number.isNaN(c)) return;
+    setSelection(prev => (!prev || (prev.r2 === r && prev.c2 === c) ? prev : { ...prev, r2: r, c2: c }));
+  }, [isSelecting]);
+
+  const handleTbodyDoubleClick = useCallback((e) => {
+    const td = e.target.closest('td.editable-cell');
+    if (!td) return;
+    const r = Number(td.getAttribute('data-row'));
+    const c = Number(td.getAttribute('data-col'));
+    if (Number.isNaN(r) || Number.isNaN(c)) return;
+    handleCellDoubleClick(r, c);
+  }, [activeColumns, isPartner]);
+
   const handleSave = async () => {
     if (isSaving) return;
     setIsSaving(true);
@@ -1273,6 +1618,7 @@ const BulkEditor = ({
         });
       }
       if (progressTimer) clearInterval(progressTimer);
+      setDirtyCount(0);
       setSaveProgress({ percent: 100, message: '저장 완료!' });
 
       await new Promise(r => setTimeout(r, 600));
@@ -1554,7 +1900,7 @@ const BulkEditor = ({
           </div>
         )}
 
-        <div ref={tableWrapperRef} className="bulk-table-wrapper">
+        <div ref={tableWrapperRef} onScroll={handleTableScroll} className="bulk-table-wrapper">
           <table className="bulk-table">
             <thead>
               <tr>
@@ -1592,151 +1938,67 @@ const BulkEditor = ({
                 {canAddDeleteRows && <th width="50px">삭제</th>}
               </tr>
             </thead>
-            <tbody>
-              {visibleData.map((row, rIdx) => (
-                <tr key={row.id || rIdx}>
-                  <td className="row-no">{rIdx + 1}</td>
-                  {activeColumns.map((col, cIdx) => {
-                    const isSelected = isCellSelected(rIdx, cIdx);
-                    const isEditing = editingCell?.r === rIdx && editingCell?.c === cIdx;
-                    
-                    const { r1, c1, r2, c2 } = selection || {};
-                    const startRow = Math.min(r1, r2);
-                    const startCol = Math.min(c1, c2);
-                    const isFirstSelected = isBulkInputActive && rIdx === startRow && cIdx === startCol;
-                    const isReadOnly = !!col.readOnly;
+            <tbody
+              onMouseDown={handleTbodyMouseDown}
+              onMouseOver={handleTbodyMouseOver}
+              onDoubleClick={handleTbodyDoubleClick}
+            >
+              {(() => {
+                const totalColSpan = activeColumns.length + 1 + (canAddDeleteRows ? 1 : 0);
+                const selMinR = selection ? Math.min(selection.r1, selection.r2) : -1;
+                const selMaxR = selection ? Math.max(selection.r1, selection.r2) : -1;
+                const selMinC = selection ? Math.min(selection.c1, selection.c2) : -1;
+                const selMaxC = selection ? Math.max(selection.c1, selection.c2) : -1;
+                const slice = visibleData.slice(virtualWindow.startIndex, virtualWindow.endIndex);
 
-                    return (
-                      <td 
-                        key={col.field} 
-                        data-row={rIdx}
-                        data-col={cIdx}
-                        className={`editable-cell ${isSelected ? 'selected' : ''} ${isEditing ? 'active-cell' : ''} ${isReadOnly ? 'read-only-cell' : ''}`}
-                        style={{ 
-                          width: `${colWidths[col.field]}px`,
-                          backgroundColor: isReadOnly ? (col.field === 'totalInitialStock' ? '#eff6ff' : '#f8fafc') : undefined,
-                          cursor: isReadOnly ? 'default' : undefined
-                        }}
-                        onMouseDown={() => handleCellMouseDown(rIdx, cIdx)}
-                        onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
-                        onDoubleClick={() => handleCellDoubleClick(rIdx, cIdx)}
-                      >
-                        {isEditing ? (
-                          <EditableInput
-                            initialValue={col.type === 'boolean' ? (row[col.field] !== false ? '1' : '0') : (row[col.field] || '')}
-                            isDirectInput={editingCell?.isDirectInput}
-                            cursorAtEnd={editingCell?.cursorAtEnd}
-                            pendingChar={editingCell?.pendingChar}
-                            list={col.field === 'warehouse' ? 'bulk-editor-warehouse-options' : (col.field === 'manager' ? 'bulk-editor-manager-options' : (col.field === 'taxType' ? 'bulk-editor-taxtype-options' : undefined))}
-                            isKoreanMode={isKoreanMode}
-                            onToggleKoreanMode={toggleKoreanMode}
-                            onSave={(val, key) => {
-                              handleChange(rIdx, col.field, col.type === 'boolean' ? parseBooleanValue(val) : (col.type === 'number' ? Number(val) || 0 : val));
-                              if (key === 'Tab' || key === 'ShiftTab') {
-                                const shift = key === 'ShiftTab';
-                                let nextC = shift ? cIdx - 1 : cIdx + 1;
-                                let nextR = rIdx;
-                                if (nextC < 0) {
-                                  nextC = activeColumns.length - 1;
-                                  nextR = Math.max(0, rIdx - 1);
-                                } else if (nextC >= activeColumns.length) {
-                                  nextC = 0;
-                                  nextR = Math.min(visibleData.length - 1, rIdx + 1);
-                                }
-                                setSelection({ r1: nextR, c1: nextC, r2: nextR, c2: nextC });
-                                setEditingCell(null);
-                                setTimeout(() => {
-                                  const activeCellEl = tableWrapperRef.current?.querySelector(`td.editable-cell[data-row="${nextR}"][data-col="${nextC}"]`);
-                                  if (activeCellEl) {
-                                    activeCellEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                                  }
-                                }, 10);
-                              } else {
-                                handleEnterNavigation(rIdx, cIdx);
-                              }
-                            }}
-                            onCancel={() => {
-                              setEditingCell(null);
-                            }}
-                            onPaste={(e) => {
-                              setEditingCell(null);
-                              handlePaste(e, rIdx, cIdx);
-                            }}
-                            type={col.type}
-                            lang="ko"
-                            inputMode={col.type === 'number' || col.type === 'boolean' ? 'numeric' : 'text'}
-                            style={{ 
-                              textAlign: getColumnAlign(col) === 'right' ? 'right' : (getColumnAlign(col) === 'left' ? 'left' : 'center'),
-                              imeMode: 'active'
-                            }}
-                          />
-                        ) : isFirstSelected ? (
-                          <EditableInput
-                            initialValue={bulkInputValue}
-                            isDirectInput={true}
-                            pendingChar={bulkInputValue}
-                            list={col.field === 'warehouse' ? 'bulk-editor-warehouse-options' : (col.field === 'manager' ? 'bulk-editor-manager-options' : (col.field === 'taxType' ? 'bulk-editor-taxtype-options' : undefined))}
-                            isKoreanMode={isKoreanMode}
-                            onToggleKoreanMode={toggleKoreanMode}
-                            onSave={(val) => {
-                              handleBulkInputChange(val);
-                              setIsBulkInputActive(false);
-                            }}
-                            onCancel={() => setIsBulkInputActive(false)}
-                            onPaste={(e) => {
-                              setIsBulkInputActive(false);
-                              if (selection) {
-                                const { r1, c1, r2, c2 } = selection;
-                                handlePaste(e, Math.min(r1, r2), Math.min(c1, c2));
-                              }
-                            }}
-                            type={col.type}
-                            lang="ko"
-                            inputMode={col.type === 'number' || col.type === 'boolean' ? 'numeric' : 'text'}
-                            style={{ 
-                              width: '100%', border: 'none', background: '#fff', 
-                              boxShadow: '0 0 0 2px #3b82f6', outline: 'none',
-                              zIndex: 30,
-                              textAlign: getColumnAlign(col) === 'right' ? 'right' : (getColumnAlign(col) === 'left' ? 'left' : 'center'),
-                              imeMode: 'active'
-                            }}
-                          />
-                        ) : (
-                          <div className="cell-display" style={{ 
-                            justifyContent: getColumnAlign(col) === 'right' ? 'flex-end' : (getColumnAlign(col) === 'left' ? 'flex-start' : 'center'),
-                            textAlign: getColumnAlign(col) === 'right' ? 'right' : (getColumnAlign(col) === 'left' ? 'left' : 'center'),
-                            fontWeight: col.field === 'totalInitialStock' ? 800 : (col.field === 'name' ? 600 : undefined),
-                            color: col.field === 'totalInitialStock' ? '#1d4ed8' : (isReadOnly ? '#475569' : undefined)
-                          }}>
-                            {col.type === 'boolean' ? (
-                              <span style={{ 
-                                fontWeight: 700, 
-                                fontSize: '0.9rem',
-                                color: row[col.field] !== false ? '#1e293b' : '#64748b',
-                                width: '100%',
-                                textAlign: 'center'
-                              }}>
-                                {row[col.field] !== false ? '1' : '0'}
-                              </span>
-                            ) : col.type === 'number' ? (
-                              Number(row[col.field] || 0).toLocaleString()
-                            ) : (
-                              row[col.field] || ''
-                            )}
-                          </div>
-                        )}
-                      </td>
-                    );
-                  })}
-                  {canAddDeleteRows && (
-                    <td className="action-cell">
-                      <button className="btn-delete-row" onClick={() => handleRemoveRow(rIdx)}>
-                        <Trash2 size={14} />
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              ))}
+                return (
+                  <>
+                    {virtualWindow.topSpacerHeight > 0 && (
+                      <tr className="bulk-virtual-spacer" aria-hidden="true">
+                        <td colSpan={totalColSpan} style={{ height: `${virtualWindow.topSpacerHeight}px`, padding: 0, border: 'none' }} />
+                      </tr>
+                    )}
+                    {slice.map((row, offsetIdx) => {
+                      const rIdx = virtualWindow.startIndex + offsetIdx;
+                      const rowSelected = rIdx >= selMinR && rIdx <= selMaxR;
+                      const isRowEditing = editingCell?.r === rIdx;
+                      const isRowBulkFirst = isBulkInputActive && rIdx === selMinR;
+                      return (
+                        <BulkTableRow
+                          key={row.id || rIdx}
+                          row={row}
+                          rIdx={rIdx}
+                          selStartCol={rowSelected ? selMinC : -1}
+                          selEndCol={rowSelected ? selMaxC : -1}
+                          editingCol={isRowEditing ? editingCell.c : -1}
+                          isEditingDirect={isRowEditing ? Boolean(editingCell.isDirectInput) : false}
+                          editingCursorAtEnd={isRowEditing ? Boolean(editingCell.cursorAtEnd) : false}
+                          editingPendingChar={isRowEditing ? editingCell.pendingChar : undefined}
+                          bulkFirstCol={isRowBulkFirst ? selMinC : -1}
+                          bulkInputValue={isRowBulkFirst ? bulkInputValue : ''}
+                          activeColumns={activeColumns}
+                          colWidths={colWidths}
+                          canAddDeleteRows={canAddDeleteRows}
+                          isKoreanMode={isKoreanMode}
+                          onToggleKoreanMode={toggleKoreanMode}
+                          onCellSave={onCellSaveStable}
+                          onCellCancel={onCellCancelStable}
+                          onCellPaste={onCellPasteStable}
+                          onBulkSave={onBulkSaveStable}
+                          onBulkCancel={onBulkCancelStable}
+                          onBulkPaste={onBulkPasteStable}
+                          onRemoveRow={onRemoveRowStable}
+                        />
+                      );
+                    })}
+                    {virtualWindow.bottomSpacerHeight > 0 && (
+                      <tr className="bulk-virtual-spacer" aria-hidden="true">
+                        <td colSpan={totalColSpan} style={{ height: `${virtualWindow.bottomSpacerHeight}px`, padding: 0, border: 'none' }} />
+                      </tr>
+                    )}
+                  </>
+                );
+              })()}
             </tbody>
           </table>
           {visibleData.length === 0 && (

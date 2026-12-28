@@ -1,6 +1,66 @@
-const PLACEHOLDER_NAMES = new Set(['', '미분류', '미지정', '-', '없음', '선택안함']);
+const PLACEHOLDER_NAMES = new Set([
+  '',
+  '미분류',
+  '미지정',
+  '-',
+  '없음',
+  '선택안함',
+  '대분류',
+  '중분류',
+  '소분류',
+  '기본',
+  '기본 대분류',
+  '기본 중분류',
+  '기본 소분류',
+  '카테고리'
+]);
+
+const WRAPPER_ONLY_NAMES = new Set([
+  '전체',
+  '전체품목',
+  '전체 품목',
+  '전체상품',
+  '전체 상품',
+  'all'
+]);
+
+const GENERIC_CATEGORY_NAMES = new Set([
+  ...PLACEHOLDER_NAMES,
+  ...WRAPPER_ONLY_NAMES,
+  '기타'
+]);
 
 const DOMAIN_KEYWORD_RULES = [
+  {
+    key: 'ice',
+    productKeywords: [
+      '벽돌얼음', '각얼음', '칵테일얼음', '드라이아이스', '아이스팩', '판빙', '얼음', '보냉'
+    ],
+    categoryRegex: /(얼음|빙|아이스)/i
+  },
+  {
+    key: 'machine_repair',
+    productKeywords: [
+      '밑밥기계', '밀밥기계', '분쇄기', '수리비', '수리', '기계', '부품', '칼날', '모터'
+    ],
+    categoryRegex: /(기계|수리|부품|장비|a\/s|기타)/i
+  },
+  {
+    key: 'packaging',
+    productKeywords: [
+      '아이스박스', '스티로폼', '박스', '봉투', '포장', '테이프', '비닐', '용기', '팩'
+    ],
+    categoryRegex: /(박스|포장|자재|부자재|용기|기타)/i
+  },
+  {
+    key: 'krill',
+    productKeywords: [
+      '각크릴', '백크릴', '적크릴', '진크릴', '가공크릴', '블럭크릴', '동원백크릴',
+      '크릴a', '크릴', '특a', '특칠', '동소육', '에이', '남극'
+    ],
+    categoryRegex: /(크릴)/i,
+    fallbackCategoryRegex: /(냉동|미끼)/i
+  },
   {
     key: 'live_bait',
     productKeywords: [
@@ -8,55 +68,51 @@ const DOMAIN_KEYWORD_RULES = [
       '민물새우', '호래기', '미꾸라지', '지렁이', '개불', '갯지렁이', '생미끼',
       '생물', '활어', '쏙', '모래무지', '게고동', '고동', '참게', '돌게', '홍합', '바지락'
     ],
-    categoryRegex: /(생물|생미끼|지렁이|갯지렁이|활어)/i
+    categoryRegex: /(생물|생미끼|지렁이|갯지렁이|활어|충류|개비)/i,
+    fallbackCategoryRegex: /(미끼)/i
   },
   {
-    key: 'krill_frozen',
+    key: 'frozen_seafood_bait',
     productKeywords: [
-      '크릴', '특a', '특칠', '백크릴', '적크릴', '가공크릴', '각크릴', '블럭크릴',
-      '깐새우', '짠새우', '새우', '오징어', '고등어', '전갱이', '멸치', '꼴뚜기',
-      '곤쟁이', '냉동', '꽁치', '고등어살', '정어리', '갈치', '참돔살', '학꽁치'
+      '깐새우', '짠새우', '새우', '오징어', '고등어살', '고등어', '전갱이', '멸치',
+      '꼴뚜기', '곤쟁이', '냉동', '꽁치', '정어리', '갈치', '참돔살', '학꽁치',
+      '학공치', '학소', '청어', '빙어', '전어'
     ],
-    categoryRegex: /(크릴|냉동|새우|미끼)/i
+    categoryRegex: /(냉동|새우|해산물|생선|어류|가공미끼|미끼)/i
+  },
+  {
+    key: 'pellet_dough_bait',
+    productKeywords: [
+      '옥수수경단', '크릴경단', '경단', '감타', '노웰', '글루텐', '떡밥', '옥수수', '어분'
+    ],
+    categoryRegex: /(경단|떡밥|글루텐|가공미끼|미끼|집어제|파우더|파우다)/i
   },
   {
     key: 'powder_groundbait',
     productKeywords: [
-      '파우다', '파우더', '집어제', '감성천하', '감천', '지누', '지천', '압맥',
-      '압보', '보리', '옥수수', '빵가루', '어분', '글루텐', '떡밥', '밑밥',
-      '배합', '원투', '벵에', '참돔', '돌돔', '파워', '집어', '곡물', '사료'
+      '파우다', '파우더', '집어제', '감성천하', '감천', '지누', '지천', '극강',
+      '체포영장', '자루보리', '마린압맥', '압맥', '압보', '자보', '보리', '빵가루',
+      '밑밥', '배합', '원투', '벵에', '참돔', '돌돔', '파워', '집어', '곡물',
+      '사료', '해진', '낚여'
     ],
-    categoryRegex: /(파우다|파우더|집어제|밑밥|곡물|떡밥|배합)/i
-  },
-  {
-    key: 'ice',
-    productKeywords: [
-      '얼음', '벽돌얼음', '판빙', '각얼음', '칵테일얼음', '드라이아이스', '보냉', '아이스팩'
-    ],
-    categoryRegex: /(얼음|빙|아이스)/i
+    categoryRegex: /(파우다|파우더|집어제|밑밥|곡물|보리|압맥|배합|사료)/i
   },
   {
     key: 'tackle_accessories',
     productKeywords: [
       '바늘', '원줄', '목줄', '도래', '봉돌', '가위', '집게', '뜰채', '두레박',
       '밑밥통', '주걱', '장갑', '케미', '에기', '루어', '지그헤드', '메탈', '스푼',
-      '호스', '기포기', '소품', '채비', '용품', '구슬', '찌멈춤', '수중찌', '막대찌', '구멍찌', '웜', '납'
+      '호스', '기포기', '소품', '채비', '용품', '구슬', '찌멈춤', '수중찌', '막대찌',
+      '구멍찌', '웜', '납', '찌', '릴', '낚시대', '낚싯대', '태클', '가방'
     ],
-    categoryRegex: /(소품|채비|용품|도구|장비|루어)/i
+    categoryRegex: /(소품|채비|용품|도구|장비|루어|낚시용품|찌|바늘)/i
   },
   {
     key: 'food_drink',
     productKeywords: [
-      '음료', '생수', '커피', '라면', '간식', '식품', '과자', '사탕', '물'
+      '음료', '생수', '커피', '라면', '간식', '식품', '과자', '사탕'
     ],
-    categoryRegex: /(음료|식품|간식)/i
-  },
-  {
-    key: 'packaging',
-    productKeywords: [
-      '박스', '스티로폼', '아이스박스', '봉투', '포장', '테이프', '비닐'
-    ],
-    categoryRegex: /(박스|포장|자재)/i
+    categoryRegex: /(음료|식품|간식|편의)/i
   }
 ];
 
@@ -66,6 +122,17 @@ function norm(val) {
 
 function isPlaceholder(val) {
   return PLACEHOLDER_NAMES.has(norm(val));
+}
+
+function isGenericOrPlaceholder(val) {
+  return GENERIC_CATEGORY_NAMES.has(norm(val));
+}
+
+function splitCategoryTokens(name) {
+  return String(name || '')
+    .split(/[/·•,()[\]{}|>\s-]+/)
+    .map((t) => norm(t))
+    .filter((t) => t.length >= 2 && !isGenericOrPlaceholder(t));
 }
 
 function tokenizeText(text) {
@@ -186,6 +253,29 @@ export function isProductUncategorized(product, validCategoryNamesSet = null) {
   return false;
 }
 
+/**
+ * Returns true if the product is uncategorized, has only placeholder names,
+ * or is only assigned to generic buckets like '기타' or wrapper-only '전체품목'/'전체'.
+ */
+export function isProductNeedsReview(product, validCategoryNamesSet = null) {
+  if (isProductUncategorized(product, validCategoryNamesSet)) return true;
+
+  const rawParts = [
+    product.categoryLarge,
+    product.categoryMedium,
+    product.categorySmall,
+    product.category
+  ]
+    .flatMap((v) => String(v || '').split('>'))
+    .map((v) => v.trim())
+    .filter(Boolean);
+
+  if (rawParts.length === 0) return true;
+
+  const hasSpecific = rawParts.some((part) => !isGenericOrPlaceholder(part));
+  return !hasSpecific;
+}
+
 function buildValidCategoryPathFromProduct(product, pathsByFull, pathsByLeafName) {
   const parts = [product.categoryLarge, product.categoryMedium, product.categorySmall]
     .map((v) => String(v || '').trim())
@@ -222,12 +312,34 @@ function pickBestCategoryPath(candidates) {
   })[0];
 }
 
+function toSuggestedObject(cp) {
+  if (!cp) return null;
+  return {
+    categoryLarge: cp.categoryLarge,
+    categoryMedium: cp.categoryMedium,
+    categorySmall: cp.categorySmall,
+    category: cp.category,
+    fullPath: cp.fullPath
+  };
+}
+
+function extractKoreanPrefix(text) {
+  const clean = String(text || '')
+    .trim()
+    .replace(/^[^가-힣a-zA-Z0-9]+/, '');
+  const match = clean.match(/^[가-힣]{2,4}/);
+  return match ? match[0] : '';
+}
+
 export function classifyProductsToCategories({
   products = [],
   categories = [],
-  mode = 'unclassified'
+  mode = 'needs_review'
 } = {}) {
   const categoryPaths = buildCategoryPaths(categories);
+  const specificCategoryPaths = categoryPaths.filter(
+    (cp) => !isGenericOrPlaceholder(cp.name)
+  );
   const validNameSet = new Set(categoryPaths.map((cp) => norm(cp.name)));
   const pathsByFull = new Map();
   const pathsByLeafName = new Map();
@@ -249,27 +361,36 @@ export function classifyProductsToCategories({
     (p) => p && !p.isDeleted
   );
 
-  // Learn token -> category path frequencies from already-classified products
+  // Learn token -> category path frequencies from well-classified (non-placeholder, non-기타) products
   const tokenToPathCounts = new Map();
-  if (categoryPaths.length > 0) {
+  const manufacturerToPathCounts = new Map();
+  if (specificCategoryPaths.length > 0) {
     activeProducts.forEach((p) => {
-      if (isProductUncategorized(p, validNameSet)) return;
+      if (isProductNeedsReview(p, validNameSet)) return;
       const cp = buildValidCategoryPathFromProduct(p, pathsByFull, pathsByLeafName);
-      if (!cp) return;
-      const sourceText = [p.name, p.abbreviation, p.manufacturer].filter(Boolean).join(' ');
+      if (!cp || isGenericOrPlaceholder(cp.name)) return;
+      const sourceText = [p.name, p.abbreviation].filter(Boolean).join(' ');
       const uniqueTokens = new Set(tokenizeText(sourceText).filter((t) => t.length >= 2));
       uniqueTokens.forEach((tok) => {
         if (!tokenToPathCounts.has(tok)) tokenToPathCounts.set(tok, new Map());
         const m = tokenToPathCounts.get(tok);
         m.set(cp.fullPath, (m.get(cp.fullPath) || 0) + 1);
       });
+      const mfg = norm(p.manufacturer);
+      if (mfg && mfg.length >= 2) {
+        if (!manufacturerToPathCounts.has(mfg)) manufacturerToPathCounts.set(mfg, new Map());
+        const mm = manufacturerToPathCounts.get(mfg);
+        mm.set(cp.fullPath, (mm.get(cp.fullPath) || 0) + 1);
+      }
     });
   }
 
   const targetProducts =
     mode === 'all'
       ? activeProducts
-      : activeProducts.filter((p) => isProductUncategorized(p, validNameSet));
+      : mode === 'unclassified'
+      ? activeProducts.filter((p) => isProductUncategorized(p, validNameSet))
+      : activeProducts.filter((p) => isProductNeedsReview(p, validNameSet));
 
   const proposals = targetProducts.map((product) => {
     const currentLabel = getProductCategoryLabel(product);
@@ -291,10 +412,11 @@ export function classifyProductsToCategories({
     let reason = '미매칭';
 
     if (categoryPaths.length > 0) {
-      // 1. Direct registered category name match
-      const directMatches = categoryPaths.filter((cp) => {
-        if (norm(cp.name) === '기타' || norm(cp.name) === '전체') return false;
-        return containsKeyword(searchableLower, tokensSet, cp.name);
+      // 1. Direct registered category name / split-token match (skipping generic/wrapper nodes)
+      const directMatches = specificCategoryPaths.filter((cp) => {
+        if (containsKeyword(searchableLower, tokensSet, cp.name)) return true;
+        const splitTokens = splitCategoryTokens(cp.name);
+        return splitTokens.some((tok) => containsKeyword(searchableLower, tokensSet, tok));
       });
       if (directMatches.length > 0) {
         suggested = pickBestCategoryPath(directMatches);
@@ -302,10 +424,53 @@ export function classifyProductsToCategories({
         reason = '카테고리명 일치';
       }
 
-      // 2. Existing classified product pattern learning
+      // 2. Domain keyword rule matching (specific -> general fishing-wholesale rules)
+      if (!suggested) {
+        for (const rule of DOMAIN_KEYWORD_RULES) {
+          const hitProduct = rule.productKeywords.some((kw) =>
+            containsKeyword(searchableLower, tokensSet, kw)
+          );
+          if (!hitProduct) continue;
+
+          const specificMatches = specificCategoryPaths.filter((cp) =>
+            rule.categoryRegex.test(cp.name)
+          );
+          if (specificMatches.length > 0) {
+            suggested = pickBestCategoryPath(specificMatches);
+            confidence = 'medium';
+            reason = '키워드 매칭';
+            break;
+          }
+
+          if (rule.fallbackCategoryRegex) {
+            const fallbackMatches = specificCategoryPaths.filter((cp) =>
+              rule.fallbackCategoryRegex.test(cp.name)
+            );
+            if (fallbackMatches.length > 0) {
+              suggested = pickBestCategoryPath(fallbackMatches);
+              confidence = 'medium';
+              reason = '키워드 매칭';
+              break;
+            }
+          }
+
+          // Allow explicit 기타 match only for machine_repair / packaging rules
+          if (rule.key === 'machine_repair' || rule.key === 'packaging') {
+            const etcMatches = categoryPaths.filter((cp) => rule.categoryRegex.test(cp.name));
+            if (etcMatches.length > 0) {
+              suggested = pickBestCategoryPath(etcMatches);
+              confidence = 'medium';
+              reason = '키워드 매칭';
+              break;
+            }
+          }
+        }
+      }
+
+      // 3. Existing well-classified product token / manufacturer pattern learning
       if (!suggested) {
         const nameTokens = new Set(
-          tokenizeText([product.name, product.abbreviation, product.manufacturer].filter(Boolean).join(' '))
+          tokenizeText([product.name, product.abbreviation].filter(Boolean).join(' '))
             .filter((t) => t.length >= 2)
         );
         const pathScores = new Map();
@@ -316,6 +481,12 @@ export function classifyProductsToCategories({
             pathScores.set(fullPath, (pathScores.get(fullPath) || 0) + count * Math.min(tok.length, 4));
           });
         });
+        const mfg = norm(product.manufacturer);
+        if (mfg && manufacturerToPathCounts.has(mfg)) {
+          manufacturerToPathCounts.get(mfg).forEach((count, fullPath) => {
+            pathScores.set(fullPath, (pathScores.get(fullPath) || 0) + count * 3);
+          });
+        }
         if (pathScores.size > 0) {
           let bestPath = null;
           let bestScore = 0;
@@ -332,50 +503,101 @@ export function classifyProductsToCategories({
           }
         }
       }
-
-      // 3. Domain keyword rule matching (fishing bait / wholesale)
-      if (!suggested) {
-        for (const rule of DOMAIN_KEYWORD_RULES) {
-          const hitProduct = rule.productKeywords.some((kw) =>
-            containsKeyword(searchableLower, tokensSet, kw)
-          );
-          if (!hitProduct) continue;
-          const catMatches = categoryPaths.filter((cp) => rule.categoryRegex.test(cp.name));
-          if (catMatches.length > 0) {
-            suggested = pickBestCategoryPath(catMatches);
-            confidence = 'medium';
-            reason = '키워드 매칭';
-            break;
-          }
-        }
-      }
     }
 
     return {
       productId: product.id,
       name: String(product.name || '').trim(),
+      abbreviation: String(product.abbreviation || '').trim(),
+      manufacturer: String(product.manufacturer || '').trim(),
       spec: String(product.spec || '').trim(),
       currentLabel,
-      suggested: suggested
-        ? {
-            categoryLarge: suggested.categoryLarge,
-            categoryMedium: suggested.categoryMedium,
-            categorySmall: suggested.categorySmall,
-            category: suggested.category,
-            fullPath: suggested.fullPath
-          }
-        : null,
+      suggested: toSuggestedObject(suggested),
       confidence,
       reason,
       selected: Boolean(suggested && suggested.fullPath !== currentLabel)
     };
   });
 
-  const matchedCount = proposals.filter((p) => Boolean(p.suggested)).length;
-  const unmatchedCount = proposals.length - matchedCount;
+  // 4. Sibling propagation for remaining unmatched products using matched items' manufacturer / token / Korean prefix
+  if (specificCategoryPaths.length > 0 && proposals.some((p) => !p.suggested)) {
+    const matchedMfgCounts = new Map();
+    const matchedTokenCounts = new Map();
+    const matchedPrefixCounts = new Map();
+
+    const bump = (outerMap, key, fullPath) => {
+      if (!key) return;
+      if (!outerMap.has(key)) outerMap.set(key, new Map());
+      const inner = outerMap.get(key);
+      inner.set(fullPath, (inner.get(fullPath) || 0) + 1);
+    };
+
+    proposals.forEach((prop) => {
+      if (!prop.suggested || isGenericOrPlaceholder(prop.suggested.category)) return;
+      const fp = prop.suggested.fullPath;
+      const mfg = norm(prop.manufacturer);
+      if (mfg && mfg.length >= 2) bump(matchedMfgCounts, mfg, fp);
+
+      const toks = tokenizeText([prop.name, prop.abbreviation].filter(Boolean).join(' '))
+        .filter((t) => t.length >= 2);
+      toks.forEach((tok) => bump(matchedTokenCounts, tok, fp));
+
+      const prefix = extractKoreanPrefix(prop.name);
+      if (prefix) bump(matchedPrefixCounts, prefix, fp);
+    });
+
+    const pickDominantPath = (scores) => {
+      let bestPath = null;
+      let bestScore = 0;
+      scores.forEach((score, fp) => {
+        if (score > bestScore) {
+          bestScore = score;
+          bestPath = fp;
+        }
+      });
+      return bestPath && pathsByFull.has(norm(bestPath)) ? pathsByFull.get(norm(bestPath)) : null;
+    };
+
+    proposals.forEach((prop) => {
+      if (prop.suggested) return;
+      const scores = new Map();
+      const addScores = (outerMap, key, weight) => {
+        if (!key || !outerMap.has(key)) return;
+        outerMap.get(key).forEach((count, fp) => {
+          scores.set(fp, (scores.get(fp) || 0) + count * weight);
+        });
+      };
+
+      const mfg = norm(prop.manufacturer);
+      if (mfg && mfg.length >= 2) addScores(matchedMfgCounts, mfg, 3);
+
+      const toks = tokenizeText([prop.name, prop.abbreviation].filter(Boolean).join(' '))
+        .filter((t) => t.length >= 2);
+      toks.forEach((tok) => addScores(matchedTokenCounts, tok, Math.min(tok.length, 4)));
+
+      const prefix = extractKoreanPrefix(prop.name);
+      if (prefix) addScores(matchedPrefixCounts, prefix, 2);
+
+      if (scores.size > 0) {
+        const inferred = pickDominantPath(scores);
+        if (inferred) {
+          prop.suggested = toSuggestedObject(inferred);
+          prop.confidence = 'low';
+          prop.reason = '유사품목 추론';
+          prop.selected = inferred.fullPath !== prop.currentLabel;
+        }
+      }
+    });
+  }
+
+  // Remove internal helper fields before returning? Keep lightweight metadata optional.
+  const cleanedProposals = proposals.map(({ abbreviation, manufacturer, ...rest }) => rest);
+
+  const matchedCount = cleanedProposals.filter((p) => Boolean(p.suggested)).length;
+  const unmatchedCount = cleanedProposals.length - matchedCount;
 
   const summaryMap = new Map();
-  proposals.forEach((p) => {
+  cleanedProposals.forEach((p) => {
     const label = p.suggested?.fullPath || '미매칭';
     summaryMap.set(label, (summaryMap.get(label) || 0) + 1);
   });
@@ -388,20 +610,12 @@ export function classifyProductsToCategories({
     });
 
   return {
-    proposals,
+    proposals: cleanedProposals,
     matchedCount,
     unmatchedCount,
-    totalTargetCount: proposals.length,
+    totalTargetCount: cleanedProposals.length,
     byCategorySummary,
-    fallbackEtcCategory: fallbackEtcCategory
-      ? {
-          categoryLarge: fallbackEtcCategory.categoryLarge,
-          categoryMedium: fallbackEtcCategory.categoryMedium,
-          categorySmall: fallbackEtcCategory.categorySmall,
-          category: fallbackEtcCategory.category,
-          fullPath: fallbackEtcCategory.fullPath
-        }
-      : null
+    fallbackEtcCategory: toSuggestedObject(fallbackEtcCategory)
   };
 }
 

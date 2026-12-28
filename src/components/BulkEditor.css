@@ -189,6 +189,16 @@
   border-right: 1px solid var(--border-color);
 }
 
+.bulk-table tbody tr:not(.bulk-virtual-spacer) {
+  height: 39px;
+}
+
+.bulk-table tbody tr.bulk-virtual-spacer td {
+  border: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+}
+
 .row-no {
   text-align: center;
   font-size: 0.75rem;
@@ -199,12 +209,14 @@
 
 .editable-cell input {
   width: 100%;
-  padding: 10px 8px;
+  height: 39px;
+  padding: 0 8px;
   border: none;
   background: transparent;
   font-size: 0.85rem;
   color: var(--text-main);
   outline: none;
+  box-sizing: border-box;
   transition: background 0.1s;
 }
 
@@ -262,14 +274,18 @@
 
 .cell-display {
   width: 100%;
-  height: 100%;
-  padding: 10px 8px;
+  height: 39px;
+  padding: 0 8px;
   font-size: 0.85rem;
   color: var(--text-main);
-  min-height: 38px;
+  min-height: 39px;
+  max-height: 39px;
   display: flex;
   align-items: center;
   box-sizing: border-box;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .editable-cell.selected .cell-display {
