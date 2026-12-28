@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { FileText, Plus, Search, Trash2, Printer, Save, Wallet, BookOpen, RefreshCw, X, Calendar, ChevronUp, ChevronDown, Lock } from 'lucide-react';
 import { format } from 'date-fns';
@@ -52,9 +52,14 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   });
   const [btPrintState, setBtPrintState] = useState({ status: 'idle', title: '', message: '', code: '', bytesSent: 0 });
   const [specialPriceToast, setSpecialPriceToast] = useState('');
+  const [focusedPriceItemId, setFocusedPriceItemId] = useState(null);
   const specialPricesRef = useRef(specialPrices);
   specialPricesRef.current = specialPrices;
   const specialPriceToastTimerRef = useRef(null);
+  const pendingItemSaveRef = useRef(null);
+  const itemSaveTimerRef = useRef(null);
+  const autoSaveSeqRef = useRef(0);
+  const handleAutoSaveRef = useRef(null);
 
   useEffect(() => {
     const handleSettingsChange = (e) => {
@@ -89,8 +94,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   const staffWH = currentUser?.warehouse || (staffList.find(s => s.name === currentUser?.name)?.warehouse) || '통영';
 
   // Show ALL staff's active invoices for the same (partner, date) so navigation displays 2/1, 2/2, 3/3 across staff.
-  const mySalesInvoices = (salesInvoices || []).filter(inv =>
-    inv && inv.isDeleted !== true && inv.status !== 'deleted'
+  const mySalesInvoices = useMemo(
+    () => (salesInvoices || []).filter(inv => inv && inv.isDeleted !== true && inv.status !== 'deleted'),
+    [salesInvoices]
   );
 
   // Theme color state
@@ -340,18 +346,72 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     }
   }, [invoiceData, mySalesInvoices, pendingNewInvoice]);
 
-  const dayNav = computePartnerDayInvoiceNavigation({
-    savedInvoices: mySalesInvoices,
-    partner: invoiceData.partner,
-    date: invoiceData.date,
-    currentInvoice: invoiceData,
-    pendingDraft: pendingNewInvoice
-  });
+  const dayNav = useMemo(
+    () => computePartnerDayInvoiceNavigation({
+      savedInvoices: mySalesInvoices,
+      partner: invoiceData.partner,
+      date: invoiceData.date,
+      currentInvoice: invoiceData,
+      pendingDraft: pendingNewInvoice
+    }),
+    [mySalesInvoices, invoiceData.partner, invoiceData.date, invoiceData.id, pendingNewInvoice]
+  );
 
   useEffect(() => {
     setPartnerDayInvoices(dayNav.slots);
     setCurrentIndex(dayNav.slotIndex);
   }, [salesInvoices, invoiceData.id, invoiceData.partner, invoiceData.date, invoiceData.items?.length, editingInvoice, pendingNewInvoice?.id]);
+
+  const productByIdMap = useMemo(() => {
+    const map = new Map();
+    (products || []).forEach(p => {
+      if (p && p.id !== undefined && p.id !== null) map.set(String(p.id).trim(), p);
+    });
+    return map;
+  }, [products]);
+
+  const productByNameMap = useMemo(() => {
+    const map = new Map();
+    (products || []).forEach(p => {
+      const nameKey = String(p?.name || '').trim();
+      if (nameKey && !map.has(nameKey)) map.set(nameKey, p);
+    });
+    return map;
+  }, [products]);
+
+  const partnerSpecialPriceIndex = useMemo(() => {
+    const byProductId = new Map();
+    const byProductName = new Map();
+    const cleanPartnerName = String(invoiceData.partner || '').trim();
+    const partnerId = currentPartner?.id !== undefined && currentPartner?.id !== null ? String(currentPartner.id).trim() : '';
+    if (!cleanPartnerName && !partnerId) return { byProductId, byProductName };
+
+    const scoreMapId = new Map();
+    const scoreMapName = new Map();
+
+    (specialPrices || []).forEach((sp, idx) => {
+      if (!sp) return;
+      const spPartnerId = sp.partnerId !== undefined && sp.partnerId !== null ? String(sp.partnerId).trim() : '';
+      const spPartnerName = String(sp.partnerName || '').trim();
+      const partnerMatch = (partnerId && spPartnerId) ? spPartnerId === partnerId : Boolean(cleanPartnerName && spPartnerName && spPartnerName === cleanPartnerName);
+      if (!partnerMatch) return;
+      const ts = Date.parse(sp.updatedAt || sp.createdAt || '') || 0;
+      const score = ts > 0 ? ts : idx;
+
+      const spProdId = sp.productId !== undefined && sp.productId !== null ? String(sp.productId).trim() : '';
+      const spProdName = String(sp.productName || '').trim();
+      if (spProdId && (!byProductId.has(spProdId) || score >= scoreMapId.get(spProdId))) {
+        byProductId.set(spProdId, sp);
+        scoreMapId.set(spProdId, score);
+      }
+      if (spProdName && (!byProductName.has(spProdName) || score >= scoreMapName.get(spProdName))) {
+        byProductName.set(spProdName, sp);
+        scoreMapName.set(spProdName, score);
+      }
+    });
+
+    return { byProductId, byProductName };
+  }, [invoiceData.partner, currentPartner?.id, specialPrices]);
 
   // Calculate previous outstanding balance for the current partner
   const getPreviousBalance = () => {
@@ -646,13 +706,64 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
       alert('과거일자 전표발행 권한이 없습니다. 당일 또는 미래일자만 발행할 수 있습니다.');
       return;
     }
+    const seq = ++autoSaveSeqRef.current;
     const saved = await onSave(updatedInv, true);
-    if (saved && saved.id) {
-      setInvoiceData(saved);
+    if (saved && saved.id && seq === autoSaveSeqRef.current && !pendingItemSaveRef.current) {
+      setInvoiceData(prev => ({ ...prev, ...saved, items: saved.items || prev.items }));
     }
   };
+  handleAutoSaveRef.current = handleAutoSave;
+
+  const cancelPendingItemAutoSave = useCallback(() => {
+    if (itemSaveTimerRef.current) {
+      clearTimeout(itemSaveTimerRef.current);
+      itemSaveTimerRef.current = null;
+    }
+    pendingItemSaveRef.current = null;
+  }, []);
+
+  const flushPendingItemAutoSave = useCallback(() => {
+    if (itemSaveTimerRef.current) {
+      clearTimeout(itemSaveTimerRef.current);
+      itemSaveTimerRef.current = null;
+    }
+    const pendingInv = pendingItemSaveRef.current;
+    if (!pendingInv) return;
+    pendingItemSaveRef.current = null;
+    if (typeof handleAutoSaveRef.current === 'function') {
+      void handleAutoSaveRef.current(pendingInv);
+    }
+  }, []);
+
+  const scheduleItemAutoSave = useCallback((updatedInv) => {
+    pendingItemSaveRef.current = updatedInv;
+    if (itemSaveTimerRef.current) {
+      clearTimeout(itemSaveTimerRef.current);
+    }
+    itemSaveTimerRef.current = setTimeout(() => {
+      itemSaveTimerRef.current = null;
+      const toSave = pendingItemSaveRef.current;
+      if (!toSave) return;
+      pendingItemSaveRef.current = null;
+      if (typeof handleAutoSaveRef.current === 'function') {
+        void handleAutoSaveRef.current(toSave);
+      }
+    }, 800);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      flushPendingItemAutoSave();
+    };
+  }, [flushPendingItemAutoSave]);
+
+  const handleCloseModal = useCallback(() => {
+    flushPendingItemAutoSave();
+    if (typeof onClose === 'function') onClose();
+  }, [flushPendingItemAutoSave, onClose]);
 
   const handleManualSave = async () => {
+    cancelPendingItemAutoSave();
     if (isSaving) return;
     if (isOtherStaffLocked) {
       alert('타 직원이 발행한 전표는 조회 전용으로 저장/수정할 수 없습니다.');
@@ -697,6 +808,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   };
 
   const handleBrowseDate = (deltaDays) => {
+    flushPendingItemAutoSave();
     const targetDate = addDays(invoiceData.date, deltaDays);
     if (!targetDate) return;
     setPendingNewInvoice(null);
@@ -719,6 +831,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   };
 
   const handleDirectDateChange = async (newDate) => {
+    flushPendingItemAutoSave();
     if (!newDate || newDate === invoiceData.date) return;
     if (isOtherStaffLocked) {
       alert('타 직원이 발행한 전표는 조회 전용으로 일자를 변경할 수 없습니다.');
@@ -751,6 +864,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   };
 
   const handleNewInvoice = () => {
+    flushPendingItemAutoSave();
     if (invoiceData.partner) {
       const reuseDraftId =
         pendingNewInvoice &&
@@ -1074,13 +1188,15 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     
     const updatedInvoice = { ...invoiceData, items: updatedItems };
     setInvoiceData(updatedInvoice);
-    handleAutoSave(updatedInvoice);
+    scheduleItemAutoSave(updatedInvoice);
   };
 
   const handleItemPriceBlur = (item) => {
+    setFocusedPriceItemId(null);
+    flushPendingItemAutoSave();
     if (isOtherStaffLocked) return;
     if (!item || !invoiceData?.partner) return;
-    const product = products?.find(p => String(p.id) === String(item.productId) || p.name === item.name);
+    const product = productByIdMap.get(String(item.productId || '').trim()) || productByNameMap.get(String(item.name || '').trim());
     if (!product) return;
     const numPrice = Number(item.price);
     if (isNaN(numPrice) || numPrice < 0) return;
@@ -1088,6 +1204,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
       [{ partner: invoiceData.partner, product, newPrice: numPrice }],
       '매출전표'
     );
+  };
+
+  const handleItemQtyBlur = () => {
+    flushPendingItemAutoSave();
   };
 
   const handleUpdateItemQty = (itemId, val) => {
@@ -1100,7 +1220,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
     
     const updatedItems = (invoiceData.items || []).map(item => {
       if (item.id === itemId) {
-        const product = products?.find(p => String(p.id) === String(item.productId));
+        const product = productByIdMap.get(String(item.productId || '').trim());
         const isTaxFree = item.taxType === '면세' || product?.taxType === '면세';
         const total = Math.floor(newQty * (item.price || 0));
         const supplyValue = isTaxFree ? total : Math.floor(total / 1.1);
@@ -1118,7 +1238,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
 
     const updatedInvoice = { ...invoiceData, items: updatedItems };
     setInvoiceData(updatedInvoice);
-    handleAutoSave(updatedInvoice);
+    scheduleItemAutoSave(updatedInvoice);
   };
 
   const handleDeleteItem = async (itemId) => {
@@ -1351,7 +1471,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
       `}</style>
       <WindowModal 
         title={isDepositOnly ? "💰 입금전표 발행" : "매출전표"} 
-        onClose={onClose} 
+        onClose={handleCloseModal} 
         width="100%" 
         height="100%"
         zIndex={zIndex}
@@ -2067,11 +2187,16 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', marginTop: '2px', lineHeight: 1.15 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
                       {(() => {
-                        const rowProd = products?.find(p => String(p.id) === String(item.productId) || p.name === item.name);
+                        const rowProd = productByIdMap.get(String(item.productId || '').trim()) || productByNameMap.get(String(item.name || '').trim());
+                        const spRec = (rowProd?.id !== undefined && rowProd?.id !== null && partnerSpecialPriceIndex.byProductId.get(String(rowProd.id).trim()))
+                          || (rowProd?.name && partnerSpecialPriceIndex.byProductName.get(String(rowProd.name).trim()))
+                          || (item.productId !== undefined && item.productId !== null && partnerSpecialPriceIndex.byProductId.get(String(item.productId).trim()))
+                          || (item.name && partnerSpecialPriceIndex.byProductName.get(String(item.name).trim()))
+                          || null;
                         const isSpRow = Boolean(
                           rowProd &&
                           invoiceData.partner && (
-                            resolvePartnerProductPrice(rowProd, invoiceData.partner, specialPrices, partners, products, salesInvoices).isSpecialPrice ||
+                            (spRec && spRec.specialPrice !== undefined && spRec.specialPrice !== null && spRec.specialPrice !== '' && !Number.isNaN(Number(spRec.specialPrice))) ||
                             Number(item.price) !== Number(rowProd.salesPriceSingle ?? rowProd.salesPrice ?? 0)
                           )
                         );
@@ -2082,9 +2207,16 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                             </span>
                             <input
                               type="text"
+                              inputMode="numeric"
                               readOnly={isOtherStaffLocked}
                               disabled={isOtherStaffLocked}
-                              value={item.price !== undefined && item.price !== null ? Number(item.price).toLocaleString() : ''}
+                              value={focusedPriceItemId === item.id
+                                ? (item.price === 0 ? '' : String(item.price ?? ''))
+                                : (item.price !== undefined && item.price !== null ? Number(item.price).toLocaleString() : '')}
+                              onFocus={(e) => {
+                                setFocusedPriceItemId(item.id);
+                                e.target.select();
+                              }}
                               onChange={(e) => handleUpdateItemPrice(item.id, e.target.value)}
                               onBlur={() => handleItemPriceBlur(item)}
                               onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }}
@@ -2113,10 +2245,13 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                       <span style={{ fontSize: '0.72rem', color: '#64748b' }}>수량:</span>
                       <input
                         type="text"
+                        inputMode="numeric"
                         readOnly={isOtherStaffLocked}
                         disabled={isOtherStaffLocked}
                         value={item.qty !== undefined && item.qty !== null ? item.qty : ''}
+                        onFocus={(e) => e.target.select()}
                         onChange={(e) => handleUpdateItemQty(item.id, e.target.value)}
+                        onBlur={handleItemQtyBlur}
                         style={{
                           width: '46px',
                           height: '22px',

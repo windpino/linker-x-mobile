@@ -843,6 +843,27 @@ const BulkEditor = ({
     updateData(newData);
   }, [data, visibleData, activeColumns, isPartner, selection, updateData, recalcRow, rowIndexById]);
 
+  // Column Resizing State (declared before scrollToCell to prevent TDZ)
+  const storageKey = `bulk_col_widths_${title.replace(/\s+/g, '_')}${isCustomColumns ? '_custom' : ''}`;
+  const [colWidths, setColWidths] = useState(() => {
+    const saved = localStorage.getItem(storageKey);
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch (e) {
+        console.error('Error parsing column widths from localStorage:', e);
+      }
+    }
+    return columns.reduce((acc, col) => {
+      acc[col.field] = parseInt(col.width) || 120;
+      return acc;
+    }, {});
+  });
+
+  const [resizing, setResizing] = useState(null); // { field, startX, startWidth }
+  const colWidthsRef = useRef(colWidths);
+  useEffect(() => { colWidthsRef.current = colWidths; }, [colWidths]);
+
   const scrollToCell = useCallback((targetRow, targetCol) => {
     const wrapper = tableWrapperRef.current;
     if (!wrapper) return;
@@ -865,11 +886,12 @@ const BulkEditor = ({
     }
 
     if (targetCol !== undefined && targetCol >= 0) {
+      const widths = colWidthsRef.current || {};
       let colLeft = 50;
       for (let i = 0; i < targetCol; i++) {
-        colLeft += Number(colWidths[activeColumns[i]?.field]) || 120;
+        colLeft += Number(widths[activeColumns[i]?.field]) || 120;
       }
-      const colWidth = Number(colWidths[activeColumns[targetCol]?.field]) || 120;
+      const colWidth = Number(widths[activeColumns[targetCol]?.field]) || 120;
       const colRight = colLeft + colWidth;
       if (colLeft < wrapper.scrollLeft) {
         wrapper.scrollLeft = Math.max(0, colLeft);
@@ -877,7 +899,7 @@ const BulkEditor = ({
         wrapper.scrollLeft = Math.max(0, colRight - wrapper.clientWidth);
       }
     }
-  }, [activeColumns, colWidths]);
+  }, [activeColumns]);
 
   const handleEnterNavigation = useCallback((r, c) => {
     if (enterDirection === 'vertical') {
@@ -891,27 +913,6 @@ const BulkEditor = ({
     }
     setEditingCell(null);
   }, [enterDirection, visibleData.length, activeColumns.length, scrollToCell]);
-
-  // Column Resizing State
-  const storageKey = `bulk_col_widths_${title.replace(/\s+/g, '_')}${isCustomColumns ? '_custom' : ''}`;
-  const [colWidths, setColWidths] = useState(() => {
-    const saved = localStorage.getItem(storageKey);
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error('Error parsing column widths from localStorage:', e);
-      }
-    }
-    return columns.reduce((acc, col) => {
-      acc[col.field] = parseInt(col.width) || 120;
-      return acc;
-    }, {});
-  });
-
-  const [resizing, setResizing] = useState(null); // { field, startX, startWidth }
-  const colWidthsRef = useRef(colWidths);
-  useEffect(() => { colWidthsRef.current = colWidths; }, [colWidths]);
 
   // [성능 저하 및 렌더링 루프 방지] resizing/isSelecting 활성화 시에만 리스너 등록 & colWidths 의존성 제거
   React.useEffect(() => {
