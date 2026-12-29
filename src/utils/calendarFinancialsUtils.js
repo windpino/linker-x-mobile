@@ -30,6 +30,14 @@ function isPlatformAdminSupport(user) {
 export function isStaffRestrictedForCalendar(user) {
   if (!user || typeof user !== 'object') return false;
   if (user.role === 'partner') return false;
+  if (
+    user.role === 'admin' ||
+    user.role === 'super_admin' ||
+    user.userId === 'admin' ||
+    user.viewOtherWarehouseOrders === true
+  ) {
+    return false;
+  }
   if (isCompanyAdminIdentity(user) || isPlatformAdminSupport(user)) return false;
   return Boolean(String(user.name || '').trim());
 }
@@ -115,7 +123,8 @@ export function buildDailyFinancialsMap({
   purchaseOrders = [],
   purchaseInvoices = [],
   salesInvoices = [],
-  currentUser = null
+  currentUser = null,
+  partners = []
 } = {}) {
   const map = {};
 
@@ -140,7 +149,7 @@ export function buildDailyFinancialsMap({
     if (!isActiveSalesOrder(order)) continue;
     const dStr = getNormalizedOrderDate(order);
     if (!dStr) continue;
-    if (!matchesSalesOrderStaff(order, 'all', { currentUser, isRestricted: restricted })) continue;
+    if (!matchesSalesOrderStaff(order, 'all', { currentUser, partners, isRestricted: restricted })) continue;
     const entry = getEntry(dStr);
     entry.orderCount += 1;
     entry.orderQty += getSalesOrderItemQty(order);
@@ -589,7 +598,8 @@ export function clearCachedDailyFinancials(companyId) {
 export function mergeLiveAndCachedDailyFinancials({
   liveMap = {},
   cachedMap = null,
-  isSalesInvoicesReady = true
+  isSalesInvoicesReady = true,
+  isSalesOrdersReady = false
 } = {}) {
   if (isSalesInvoicesReady || !cachedMap || typeof cachedMap !== 'object') {
     return liveMap || {};
@@ -604,12 +614,24 @@ export function mergeLiveAndCachedDailyFinancials({
       continue;
     }
     if (!live) {
-      merged[dateStr] = { ...cached };
+      if (isSalesOrdersReady) {
+        const nextEntry = { ...cached, orderQty: 0, orderCount: 0 };
+        if (
+          nextEntry.purchaseOrderQty ||
+          nextEntry.purchaseOrderCount ||
+          nextEntry.purchaseAmount ||
+          nextEntry.salesAmount
+        ) {
+          merged[dateStr] = nextEntry;
+        }
+      } else {
+        merged[dateStr] = { ...cached };
+      }
       continue;
     }
     merged[dateStr] = {
-      orderQty: live.orderQty || cached.orderQty || 0,
-      orderCount: live.orderCount || cached.orderCount || 0,
+      orderQty: isSalesOrdersReady ? (live.orderQty || 0) : (live.orderQty || cached.orderQty || 0),
+      orderCount: isSalesOrdersReady ? (live.orderCount || 0) : (live.orderCount || cached.orderCount || 0),
       purchaseOrderQty: live.purchaseOrderQty || cached.purchaseOrderQty || 0,
       purchaseOrderCount: live.purchaseOrderCount || cached.purchaseOrderCount || 0,
       purchaseAmount: live.purchaseAmount || cached.purchaseAmount || 0,

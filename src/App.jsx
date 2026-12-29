@@ -10,7 +10,8 @@ import {
   computeDailyOrderStats,
   isActiveSalesOrder,
   getNormalizedOrderDate,
-  getSalesOrderTotalAmount
+  getSalesOrderTotalAmount,
+  resolveCalendarOrderListOpenParams
 } from './utils/orderWarehouseUtils';
 import { signOut } from 'firebase/auth';
 import { reauthenticate, callAuth } from './auth/client';
@@ -671,6 +672,24 @@ function App({ authSession }) {
 
   const openLoadingCheck = () => {
     openOrderList(currentUser?.name || null, null, 'waiting', 'summary');
+  };
+
+  const openOrderListForCalendarDate = (date) => {
+    const canViewAllStaff =
+      currentUser?.role === 'admin' ||
+      currentUser?.role === 'super_admin' ||
+      currentUser?.userId === 'admin' ||
+      currentUser?.viewOtherWarehouseOrders === true;
+    const { staff, status } = resolveCalendarOrderListOpenParams({
+      date,
+      salesOrders: salesOrdersRef.current || salesOrders,
+      salesInvoices: salesInvoicesRef.current || salesInvoices,
+      currentUser,
+      partners,
+      products,
+      canViewAllStaff
+    });
+    openOrderList(staff, date, status, 'list');
   };
   const [isCashReportOpen, setIsCashReportOpen] = useState(false);
   const [cashReportTab, setCashReportTab] = useState('결산');
@@ -7234,10 +7253,7 @@ function App({ authSession }) {
               onOpenDepositSlip={(slipOrDate) => {
                 openDepositSlip(slipOrDate);
               }}
-              onOpenOrderListForDate={(date) => {
-                setSelectedDate(date);
-                openOrderList();
-              }}
+              onOpenOrderListForDate={openOrderListForCalendarDate}
               onOpenPurchaseLedgerForDate={(date) => {
                 setSelectedDate(date);
                 setIsPurchaseLedgerOpen(true);

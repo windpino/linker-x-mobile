@@ -1346,3 +1346,46 @@ export function resolveInvoiceForDateNavigation({
 
   return { mode: 'blank', invoice: buildBlank() };
 }
+
+/**
+ * Computes the exact (staff, status) filter to open OrderList with when clicking
+ * a date's 수주 cell on the Dashboard Calendar so the visible orders match what
+ * the Calendar cell counted (never opening an empty '대기 (0)' tab when orders
+ * exist as '완료' or belong to other staff visible on the Calendar).
+ */
+export function resolveCalendarOrderListOpenParams({
+  date = null,
+  salesOrders = [],
+  salesInvoices = [],
+  currentUser = null,
+  partners = [],
+  products = [],
+  canViewAllStaff = false
+} = {}) {
+  const dateStr = getNormalizedOrderDate({ date });
+  const staff = canViewAllStaff ? 'all' : (currentUser?.name || 'all');
+  const stats = computeDailyOrderStats({
+    salesOrders,
+    salesInvoices,
+    dateStr,
+    selectedStaff: staff,
+    currentUser,
+    partners,
+    products,
+    isRestricted: !canViewAllStaff
+  });
+
+  let status = 'waiting';
+  if (stats.waitingCount === 0 && stats.completedCount > 0) {
+    status = 'completed';
+  } else if (stats.waitingCount > 0 && stats.completedCount > 0) {
+    status = 'all';
+  }
+
+  return {
+    dateStr,
+    staff,
+    status,
+    stats
+  };
+}
