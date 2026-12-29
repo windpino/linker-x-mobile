@@ -2,6 +2,7 @@ import { getDocs, getDoc, getDocsByRefs } from './auth/tenantFirestore';
 import { clearSessionScope, prepareSessionScope, canWriteBundle } from './auth/sessionScope';
 import { withoutSecrets } from './auth/sanitize';
 import { persistProductsCollection, persistCategoriesCollection } from './utils/productSaveUtils';
+import { getProductWarehouseInitialStock } from './utils/productStockUtils';
 import {
   applySalesInvoiceDeliveryToOrders,
   isSalesOrderInvoicedOrCompleted,
@@ -3442,8 +3443,7 @@ function App({ authSession }) {
       products,
       warehouses,
       companyId,
-      operator: currentUser?.name || '시스템',
-      skipStockTransfer: true
+      operator: currentUser?.name || '시스템'
     });
 
     if (!result.changedOrders && !result.changedInventory && !result.changedHistory) {
@@ -4254,12 +4254,14 @@ function App({ authSession }) {
             const itemQty = Number(item.qty) || 0;
             whInv[item.name] = (whInv[item.name] || 0) + itemQty;
             
-            if (!isOldMain && oldWH !== mainWH) {
+            if (!isOldMain && oldWH !== mainWH && !oldInv.skipAutoTransfer) {
               const match = [...prevTransfers]
                 .reverse()
                 .find(h => 
                   !deletedHistoryIds.has(String(h.id)) &&
                   (!h.salesInvoiceId || String(h.salesInvoiceId) === String(id)) &&
+                  !h.salesOrderId &&
+                  !h.orderItemKey &&
                   h.date === oldInv.date &&
                   h.from === mainWH &&
                   h.to === oldWH &&
@@ -4322,7 +4324,7 @@ function App({ authSession }) {
         
         if (!invData.skipAutoTransfer && targetWH !== autoSourceWH && !isMainWHName(targetWH)) {
           const product = products.find(p => p.name === item.name);
-          const initialStock = (product && product.warehouse === targetWH) ? (Number(product.initialStock) || 0) : 0;
+          const initialStock = product ? getProductWarehouseInitialStock(product, targetWH, warehouses) : 0;
           const currentTargetStock = initialStock + (whInv[item.name] || 0);
           
           const deficit = Math.max(0, itemQty - currentTargetStock);
@@ -4414,6 +4416,9 @@ function App({ authSession }) {
           orderId: orderDeliveryResult.resolvedSalesOrderId,
           ...(orderDeliveryResult.isPartialSplit ? { parentSalesOrderId: invData.salesOrderId ?? invData.orderId } : {})
         } : {}),
+        issueSource: (_isFromOrder || cleanInvData.issueSource === 'order_delivery' || Boolean(orderDeliveryResult.resolvedSalesOrderId))
+          ? 'order_delivery'
+          : 'direct_sales',
         warehouse: targetWH,
         id: normalizedId, 
         companyId, 

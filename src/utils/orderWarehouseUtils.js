@@ -176,6 +176,103 @@ export function resolveOrderTargetWarehouse({ order = null, item = null, current
   return resolveUserOwnWarehouse({ currentUser, staffList: staffs, warehouses: list, vehicles });
 }
 
+/**
+ * Resolves the destination (receiving) warehouse when loading an order item in OrderList.
+ * Priority:
+ *  1) Explicit manual item-level override (`item.inWarehouseManual`)
+ *  2) Logged-in user's own non-main warehouse/vehicle (even if order was created by admin/MALL)
+ *  3) Existing non-main item/order/manager warehouse (for admin loading another staff's order)
+ *  4) Fallback to logged-in user's warehouse (main warehouse)
+ */
+export function resolveOrderLoadTargetWarehouse({ order = null, item = null, currentUser = null, staffList = [], warehouses = [], vehicles = [] } = {}) {
+  const list = Array.isArray(warehouses) ? warehouses : [];
+  const staffs = Array.isArray(staffList) ? staffList : [];
+  const vehs = Array.isArray(vehicles) ? vehicles : [];
+
+  if (isValidRawWarehouse(item?.inWarehouseManual)) {
+    return normalizeWarehouseName(item.inWarehouseManual, list);
+  }
+
+  const userOwnWh = resolveUserOwnWarehouse({ currentUser, staffList: staffs, warehouses: list, vehicles: vehs });
+  if (isValidRawWarehouse(userOwnWh) && !isMainWarehouseName(userOwnWh, list)) {
+    return userOwnWh;
+  }
+
+  if (isValidRawWarehouse(item?.inWarehouse) && !isMainWarehouseName(item.inWarehouse, list)) {
+    return normalizeWarehouseName(item.inWarehouse, list);
+  }
+  if (isValidRawWarehouse(order?.inWarehouse) && !isMainWarehouseName(order.inWarehouse, list)) {
+    return normalizeWarehouseName(order.inWarehouse, list);
+  }
+
+  const orderMgr = String(order?.manager || '').trim();
+  if (orderMgr && orderMgr !== '알 수 없음' && orderMgr !== '선택안함') {
+    const mgrWh = resolveUserOwnWarehouse({ currentUser: { name: orderMgr }, staffList: staffs, warehouses: list, vehicles: vehs });
+    if (isValidRawWarehouse(mgrWh) && !isMainWarehouseName(mgrWh, list)) {
+      return mgrWh;
+    }
+  }
+
+  return userOwnWh;
+}
+
+/**
+ * Returns true if the given sales invoice originated from OrderList delivery (`납품` button).
+ */
+export function isOrderDeliveryInvoice(inv) {
+  if (!inv || typeof inv !== 'object') return false;
+  if (inv.issueSource === 'order_delivery') return true;
+  if (inv.isFromOrder === true) return true;
+  if (inv.salesOrderId !== undefined && inv.salesOrderId !== null && String(inv.salesOrderId).trim() !== '') return true;
+  if (inv.orderId !== undefined && inv.orderId !== null && String(inv.orderId).trim() !== '') return true;
+  return false;
+}
+
+/**
+ * Selects the current user's existing direct (non-order-delivery) sales invoice for (partner, date),
+ * ensuring direct SalesInvoice entry never merges into or overwrites an OrderList delivery invoice.
+ */
+export function selectOwnDirectInvoiceForPartner({
+  savedInvoices = [],
+  partner = '',
+  clientId = '',
+  date = '',
+  currentUser = null
+} = {}) {
+  const cleanPartner = String(partner || '').trim();
+  const cleanClientId = String(clientId || '').trim();
+  const cleanDate = String(date || '').trim();
+  if ((!cleanPartner && !cleanClientId) || !cleanDate) {
+    return {
+      allStack: [],
+      ownStack: [],
+      ownDirectStack: [],
+      existingDirectInvoice: null,
+      hasOrderDeliveryInvoices: false
+    };
+  }
+
+  const allStack = (Array.isArray(savedInvoices) ? savedInvoices : []).filter((inv) => {
+    if (!inv || typeof inv !== 'object') return false;
+    if (inv.isDeleted === true || inv.status === 'deleted') return false;
+    if (isPureDepositSalesInvoice(inv)) return false;
+    if (String(inv.date || '').trim() !== cleanDate) return false;
+    if (cleanClientId && inv.clientId && String(inv.clientId) === cleanClientId) return true;
+    return cleanPartner && String(inv.partner || '').trim() === cleanPartner;
+  });
+
+  const ownStack = allStack.filter((inv) => isInvoiceOwnedByUser(inv, currentUser));
+  const ownDirectStack = ownStack.filter((inv) => !isOrderDeliveryInvoice(inv));
+
+  return {
+    allStack,
+    ownStack,
+    ownDirectStack,
+    existingDirectInvoice: ownDirectStack.length > 0 ? ownDirectStack[ownDirectStack.length - 1] : null,
+    hasOrderDeliveryInvoices: allStack.some(isOrderDeliveryInvoice)
+  };
+}
+
 export function resolveOrderOutWarehouse({ order = null, warehouses = [] } = {}) {
   const list = Array.isArray(warehouses) ? warehouses : [];
   const raw = String(order?.outWarehouse || '').trim();
@@ -1197,6 +1294,9 @@ export function resolveInvoiceForDateNavigation({
     salesOrderId: null,
     orderId: null,
     isFromOrder: false,
+    issueSource: 'direct_sales',
+    skipAutoTransfer: false,
+    autoTransferFrom: null,
     creator: currentUser?.name || '시스템',
     creatorUid: currentUser?.authUid || '',
     creatorUserId: currentUser?.userId || ''

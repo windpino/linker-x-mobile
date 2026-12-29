@@ -15,7 +15,10 @@ import {
   isOtherStaffInvoiceLocked,
   resolveInvoiceIssuerMeta,
   resolveInvoiceForDateNavigation,
-  resolveDefaultOutboundWarehouse
+  resolveDefaultOutboundWarehouse,
+  resolveDefaultInboundWarehouse,
+  isOrderDeliveryInvoice,
+  selectOwnDirectInvoiceForPartner
 } from '../utils/orderWarehouseUtils';
 import './PurchaseInvoice.css';
 import './SalesManagementCommon.css';
@@ -89,7 +92,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
   const mainWH = resolveDefaultOutboundWarehouse({ warehouses });
   
   // Resolve user's assigned warehouse (vehicle or warehouse) safely
-  const userWH = getStaffWarehouse(currentUser?.name, staffList, warehouses, currentUser);
+  const userWH = resolveDefaultInboundWarehouse({ currentUser, staffList, warehouses }) || getStaffWarehouse(currentUser?.name, staffList, warehouses, currentUser);
 
   const staffWH = currentUser?.warehouse || (staffList.find(s => s.name === currentUser?.name)?.warehouse) || '통영';
 
@@ -190,8 +193,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
       return {
         ...editingInvoice,
         manager: issuerMeta.manager || editingInvoice.manager || currentUser?.name || '',
-        warehouse: issuerMeta.warehouse || userWH,
+        warehouse: editingInvoice.warehouse || issuerMeta.warehouse || userWH,
         creator: issuerMeta.creatorLabel || editingInvoice.creator || currentUser?.name || '시스템',
+        issueSource: editingInvoice.issueSource || (isOrderDeliveryInvoice(editingInvoice) ? 'order_delivery' : 'direct_sales'),
         items: safeItems,
         payments: initialPayments,
         paymentList: initialPaymentList
@@ -205,13 +209,16 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       })(),
       partner: '',
-      warehouse: mainWH,
+      warehouse: userWH,
       manager: currentUser?.name || staffList[0]?.name || '',
       items: [],
       receivedAmount: 0,
       payments: { cash: 0, account: 0, card: 0, bill: 0 },
       paymentList: [],
       discount: 0,
+      issueSource: 'direct_sales',
+      skipAutoTransfer: false,
+      autoTransferFrom: null,
       creator: currentUser?.name || '시스템',
       creatorUid: currentUser?.authUid || '',
       creatorUserId: currentUser?.userId || ''
@@ -276,6 +283,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
         payments: initialPayments,
         paymentList: initialPaymentList,
         isDepositOnly: isDep,
+        issueSource: editingInvoice.issueSource || (isOrderDeliveryInvoice(editingInvoice) ? 'order_delivery' : 'direct_sales'),
         memo: isDep ? (editingInvoice.memo || '입금전표') : (editingInvoice.memo || '')
       };
       
@@ -284,8 +292,10 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
         nextData = {
           ...nextData,
           manager: targetMgr,
-          warehouse: editingInvoice.warehouse || getStaffWarehouse(targetMgr, staffList, warehouses, currentUser),
-          creator: currentUser?.name || editingInvoice.creator || '시스템'
+          warehouse: editingInvoice.warehouse || userWH || getStaffWarehouse(targetMgr, staffList, warehouses, currentUser),
+          creator: currentUser?.name || editingInvoice.creator || '시스템',
+          creatorUid: editingInvoice.creatorUid || currentUser?.authUid || '',
+          creatorUserId: editingInvoice.creatorUserId || currentUser?.userId || ''
         };
       }
       setInvoiceData(nextData);
@@ -884,11 +894,14 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
         salesOrderId: null,
         orderId: null,
         isFromOrder: false,
+        issueSource: 'direct_sales',
+        skipAutoTransfer: false,
+        autoTransferFrom: null,
         creator: currentUser?.name || '시스템',
         creatorUid: currentUser?.authUid || '',
         creatorUserId: currentUser?.userId || '',
         manager: currentUser?.name || staffList[0]?.name || '',
-        warehouse: mainWH
+        warehouse: userWH
       };
       setPendingNewInvoice(freshDraft);
       setInvoiceData(freshDraft);
@@ -906,11 +919,14 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
         salesOrderId: null,
         orderId: null,
         isFromOrder: false,
+        issueSource: 'direct_sales',
+        skipAutoTransfer: false,
+        autoTransferFrom: null,
         creator: currentUser?.name || '시스템',
         creatorUid: currentUser?.authUid || '',
         creatorUserId: currentUser?.userId || '',
         manager: currentUser?.name || staffList[0]?.name || '',
-        warehouse: mainWH
+        warehouse: userWH
       });
       setCurrentIndex(-1);
     }
@@ -1675,11 +1691,14 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                         salesOrderId: null,
                         orderId: null,
                         isFromOrder: false,
+                        issueSource: 'direct_sales',
+                        skipAutoTransfer: false,
+                        autoTransferFrom: null,
                         creator: currentUser?.name || '시스템',
                         creatorUid: currentUser?.authUid || '',
                         creatorUserId: currentUser?.userId || '',
                         manager: currentUser?.name || staffList[0]?.name || '',
-                        warehouse: mainWH
+                        warehouse: userWH
                       }));
                       return;
                     }
@@ -1691,20 +1710,20 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                   }} 
                   onSelect={(partner) => {
                     setPendingNewInvoice(null);
-                    const allStack = mySalesInvoices.filter(inv =>
-                      !isPureDepositSalesInvoice(inv) &&
-                      inv.partner === partner.name &&
-                      inv.date === invoiceData.date
-                    );
-                    const ownStack = allStack.filter(inv => isInvoiceOwnedByUser(inv, currentUser));
-                    if (ownStack.length > 0 && !editingInvoice) {
-                      const lastSaved = ownStack[ownStack.length - 1];
-                      const meta = resolveInvoiceIssuerMeta(lastSaved, { staffList, warehouses, mainWH });
+                    const { allStack, existingDirectInvoice } = selectOwnDirectInvoiceForPartner({
+                      savedInvoices: mySalesInvoices,
+                      partner: partner.name,
+                      clientId: String(partner.clientId || partner._docId || partner.id || ''),
+                      date: invoiceData.date,
+                      currentUser
+                    });
+                    if (existingDirectInvoice && !editingInvoice) {
+                      const meta = resolveInvoiceIssuerMeta(existingDirectInvoice, { staffList, warehouses, mainWH });
                       setInvoiceData({
-                        ...lastSaved,
-                        manager: meta.manager || lastSaved.manager,
-                        warehouse: meta.warehouse || lastSaved.warehouse,
-                        creator: meta.creatorLabel || lastSaved.creator
+                        ...existingDirectInvoice,
+                        manager: meta.manager || existingDirectInvoice.manager,
+                        warehouse: meta.warehouse || existingDirectInvoice.warehouse,
+                        creator: meta.creatorLabel || existingDirectInvoice.creator
                       });
                     } else {
                       const targetMgr = currentUser?.name || invoiceData.manager;
@@ -1713,7 +1732,7 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                         id: allocateUniqueNumericId(salesInvoices, Date.now()),
                         partner: partner.name,
                         manager: targetMgr,
-                        warehouse: mainWH,
+                        warehouse: userWH,
                         items: [],
                         receivedAmount: 0,
                         payments: { cash: 0, account: 0, card: 0, bill: 0 },
@@ -1722,6 +1741,9 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                         salesOrderId: null,
                         orderId: null,
                         isFromOrder: false,
+                        issueSource: 'direct_sales',
+                        skipAutoTransfer: false,
+                        autoTransferFrom: null,
                         creator: currentUser?.name || '시스템',
                         creatorUid: currentUser?.authUid || '',
                         creatorUserId: currentUser?.userId || ''
@@ -1781,6 +1803,25 @@ const SalesInvoice = ({ onClose, products, partners, staffList, onSave, salesInv
                     style={{ background: 'none', border: 'none', padding: '0 3px', cursor: !dayNav.canGoNext ? 'not-allowed' : 'pointer', color: !dayNav.canGoNext ? '#93c5fd' : '#1d4ed8', fontWeight: 900 }}
                   >▶</button>
                 </div>
+              )}
+
+              {invoiceData.partner && !isDepositOnly && (
+                <span style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  height: '28px',
+                  padding: '0 7px',
+                  borderRadius: '6px',
+                  fontSize: '0.68rem',
+                  fontWeight: 800,
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                  backgroundColor: isOrderDeliveryInvoice(invoiceData) ? '#ecfdf5' : '#f1f5f9',
+                  color: isOrderDeliveryInvoice(invoiceData) ? '#047857' : '#475569',
+                  border: isOrderDeliveryInvoice(invoiceData) ? '1px solid #a7f3d0' : '1px solid #cbd5e1'
+                }}>
+                  {isOrderDeliveryInvoice(invoiceData) ? '수주납품' : '직접매출'}
+                </span>
               )}
 
               {/* [ 가리기/펼치기 버튼 ] (작게 오른쪽 끝에 상하화살표로) */}
