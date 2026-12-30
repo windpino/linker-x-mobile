@@ -4,7 +4,8 @@ import WindowModal from './WindowModal';
 import BulkEditor from './BulkEditor';
 import * as XLSX from 'xlsx';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
-import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { saveBundle, filterBundleListForCompany, clearMonthlySummarySessionCache } from '../utils/bundleSyncManager';
+import { clearCachedDailyFinancials } from '../utils/calendarFinancialsUtils';
 import {
   prepareMigratedSalesInvoices,
   estimateBundleWriteStats,
@@ -157,8 +158,9 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
       );
 
       let serverCleared = false;
+      let clearRes = null;
       try {
-        const clearRes = await callAuth('tenantClearCollections', {
+        clearRes = await callAuth('tenantClearCollections', {
           companyId,
           collections: ['salesInvoices'],
           startDate: isPeriod ? deleteStartDate : null,
@@ -172,6 +174,9 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
         await saveBundle(companyId, 'salesInvoices', remainingInvoices);
       }
 
+      clearMonthlySummarySessionCache(companyId);
+      clearCachedDailyFinancials(companyId);
+
       setSalesInvoices(remainingInvoices);
       onInvoicesSynced?.(remainingInvoices);
       try {
@@ -180,6 +185,10 @@ const SalesLedgerExcelManager = ({ onClose, salesInvoices = [], setSalesInvoices
           await removeIdbBundle(companyId, 'salesInvoices').catch(() => {});
           localStorage.setItem(`bundle_salesInvoices_${companyId}`, JSON.stringify([]));
           localStorage.setItem(`bundle_chunks_salesInvoices_${companyId}`, '0');
+          localStorage.setItem(`bundle_reconciled_salesInvoices_${companyId}`, 'true');
+          if (clearRes?.resetVer) {
+            localStorage.setItem(`bundle_ver_salesInvoices_${companyId}`, String(clearRes.resetVer));
+          }
           localStorage.removeItem(`bundle_chunk_hashes_salesInvoices_${companyId}`);
         } else {
           localStorage.setItem(`salesInvoices_${companyId}`, JSON.stringify(remainingInvoices));

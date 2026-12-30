@@ -45,6 +45,13 @@ const clearMonthlySummarySessionCacheForCompany = (companyId) => {
   }
 };
 
+export const clearMonthlySummarySessionCache = (companyId) => {
+  if (!companyId) return;
+  clearMonthlySummarySessionCacheForCompany(companyId);
+  latestFinancialListsByCompany.delete(String(companyId));
+  clearCachedDailyFinancials(companyId);
+};
+
 const recordFinancialCollectionSnapshot = (companyId, colName, list, options = {}) => {
   if (!companyId || companyId === 'default' || companyId === 'default_company') return;
   if (!FINANCIAL_SUMMARY_COLLECTIONS.has(colName)) return;
@@ -220,6 +227,18 @@ export const backfillMonthlyCalendarSummariesOnce = async (companyId, collection
     companyId,
     ...resolved
   });
+  const monthsToCheck = new Set(listCachedMonthlySummaryMonths(companyId));
+  const currentMonth = normalizeMonthKey(new Date());
+  if (currentMonth) monthsToCheck.add(currentMonth);
+  const missingMonths = Array.from(monthsToCheck).filter((m) => m && !docsByMonth[m]);
+  if (missingMonths.length > 0) {
+    const emptyDocsByMonth = buildMonthlySummaryDocs({
+      companyId,
+      ...resolved,
+      targetMonths: missingMonths
+    });
+    Object.assign(docsByMonth, emptyDocsByMonth);
+  }
   return writeChangedMonthlySummaryDocs(companyId, docsByMonth);
 };
 

@@ -4,7 +4,8 @@ import WindowModal from './WindowModal';
 import BulkEditor from './BulkEditor';
 import * as XLSX from 'xlsx';
 import { exportToExcel, formatDataForExcel } from '../utils/excelUtils';
-import { saveBundle, filterBundleListForCompany } from '../utils/bundleSyncManager';
+import { saveBundle, filterBundleListForCompany, clearMonthlySummarySessionCache } from '../utils/bundleSyncManager';
+import { clearCachedDailyFinancials } from '../utils/calendarFinancialsUtils';
 import { withoutSecrets } from '../auth/sanitize';
 import { addDays, DateNavButton } from '../utils/dateNavigationUtils';
 import './ExcelManager.css';
@@ -90,6 +91,8 @@ const PurchaseLedgerExcelManager = ({ onClose, purchaseInvoices = [], setPurchas
         )
       );
       await saveBundle(companyId, 'purchaseInvoices', remainingInvoices);
+      clearMonthlySummarySessionCache(companyId);
+      clearCachedDailyFinancials(companyId);
       setPurchaseInvoices(remainingInvoices);
       localStorage.setItem(`purchaseInvoices_${companyId}`, JSON.stringify(remainingInvoices));
 

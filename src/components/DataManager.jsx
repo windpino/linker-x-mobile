@@ -10,6 +10,8 @@ import WindowModal from './WindowModal';
 import HelpTooltip from './common/HelpTooltip';
 import { callAuth } from '../auth/client';
 import { removeIdbBundle } from '../utils/idbBundleCache';
+import { clearMonthlySummarySessionCache } from '../utils/bundleSyncManager';
+import { clearCachedDailyFinancials } from '../utils/calendarFinancialsUtils';
 import { 
   saveServerBackup, 
   fetchServerBackups, 
@@ -85,6 +87,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
 
   // 인앱 안내 배너 (네이티브 alert 대체)
   const [statusBanner, setStatusBanner] = useState(null); // { type: 'success' | 'error' | 'info', text: string }
+  const [deleteSectionStatus, setDeleteSectionStatus] = useState(null); // { type: 'success' | 'error', text: string }
   const showBanner = (type, text) => {
     setStatusBanner({ type, text });
   };
@@ -585,13 +588,24 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
 
   // 카테고리별 개별 삭제
   const handleDeleteCategory = (catKey, catLabel) => {
+    setDeleteSectionStatus(null);
     if (!isAdmin) {
-      showBanner('error', `${catLabel} 삭제는 관리자 권한이 필요합니다.`);
+      const msg = `${catLabel} 삭제는 관리자 권한이 필요합니다.`;
+      showBanner('error', msg);
+      setDeleteSectionStatus({ type: 'error', text: msg });
       return;
     }
     const isPeriod = deleteMode === 'period';
     if (isPeriod && (!deleteStartDate || !deleteEndDate)) {
-      showBanner('error', '삭제할 기간(시작일과 종료일)을 올바르게 선택해 주세요.');
+      const msg = '삭제할 기간(시작일과 종료일)을 올바르게 선택해 주세요.';
+      showBanner('error', msg);
+      setDeleteSectionStatus({ type: 'error', text: msg });
+      return;
+    }
+    if (isPeriod && deleteStartDate > deleteEndDate) {
+      const msg = '시작일이 종료일보다 늦습니다. 기간을 다시 확인해 주세요.';
+      showBanner('error', msg);
+      setDeleteSectionStatus({ type: 'error', text: msg });
       return;
     }
     const effectivePeriod = isPeriod && catKey !== 'partner' && catKey !== 'product';
@@ -681,6 +695,7 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
         localStorage.removeItem(`bundle_ver_${col}_${companyId}`);
         localStorage.removeItem(`bundle_chunks_${col}_${companyId}`);
         localStorage.removeItem(`bundle_chunk_hashes_${col}_${companyId}`);
+        localStorage.removeItem(`bundle_reconciled_${col}_${companyId}`);
         await removeIdbBundle(companyId, col).catch(() => {});
         if (!effectivePeriod || colInfo?.isReset === true) {
           localStorage.setItem(`bundle_${col}_${companyId}`, JSON.stringify([]));
@@ -688,6 +703,11 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
           localStorage.setItem(`bundle_chunks_${col}_${companyId}`, '0');
           localStorage.setItem(`bundle_reconciled_${col}_${companyId}`, 'true');
         }
+      }
+
+      if (collections.some((c) => ['salesInvoices', 'purchaseInvoices', 'salesOrders', 'purchaseOrders'].includes(c))) {
+        clearMonthlySummarySessionCache(companyId);
+        clearCachedDailyFinancials(companyId);
       }
 
       setProgressState(prev => ({
@@ -706,7 +726,9 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
       window.__isResettingData = false;
       console.error(`Delete ${catLabel} error:`, err);
       setProgressState(prev => ({ ...prev, isOpen: false }));
-      showBanner('error', `${catLabel} 삭제 중 오류가 발생했습니다: ` + err.message);
+      const errMsg = `${catLabel} 삭제 중 오류가 발생했습니다: ${err.message}`;
+      showBanner('error', errMsg);
+      setDeleteSectionStatus({ type: 'error', text: errMsg });
     } finally {
       setIsDeleting(false);
     }
@@ -1386,6 +1408,32 @@ const DataManager = ({ onClose, onSaveAll, onRestoreAll, onDeleteAll, currentUse
               현재고 보존
             </div>
           </div>
+
+          {deleteSectionStatus && (
+            <div style={{
+              marginBottom: '12px',
+              padding: '9px 12px',
+              borderRadius: '8px',
+              fontSize: '0.78rem',
+              fontWeight: 600,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              background: deleteSectionStatus.type === 'error' ? '#fef2f2' : '#f0fdf4',
+              color: deleteSectionStatus.type === 'error' ? '#b91c1c' : '#15803d',
+              border: `1px solid ${deleteSectionStatus.type === 'error' ? '#fecaca' : '#bbf7d0'}`
+            }}>
+              <span style={{ wordBreak: 'break-word' }}>{deleteSectionStatus.text}</span>
+              <button
+                type="button"
+                onClick={() => setDeleteSectionStatus(null)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 800, flexShrink: 0 }}
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(128px, 1fr))', gap: '8px' }}>
             {[

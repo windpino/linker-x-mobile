@@ -31,6 +31,7 @@ import {
   handleUpdateMembership,
   handleRevokeStaffAccess
 } from '../functions/vercelStaffHandlers.js';
+import { executeClearCollectionsOnDb } from '../functions/tenantClearCollectionsHelper.js';
 
 const ADMIN_APP_NAME = 'vercel-tenant-rpc-admin';
 const PLATFORM_ADMIN_UIDS = new Set(['BL1Rp07y5CXPIVJhhiiajfgljN63']);
@@ -945,16 +946,6 @@ async function handleTenantDelete(adminDb, account, decoded, data) {
   return { ok: true };
 }
 
-function matchesDeletePeriod(item, startDate, endDate) {
-  const dateVal = String(
-    item?.date ||
-    item?.orderDate ||
-    (item?.start ? String(item.start).slice(0, 10) : '') ||
-    (item?.createdAt ? String(item.createdAt).slice(0, 10) : '')
-  ).slice(0, 10);
-  return Boolean(dateVal && dateVal >= startDate && dateVal <= endDate);
-}
-
 function splitItemsIntoUtf8Chunks(items, maxBytes = 600000) {
   const chunks = [];
   let current = [];
@@ -1146,181 +1137,18 @@ export async function handleTenantClearCollections(adminDb, account, decoded, da
     /^\d{4}-\d{2}-\d{2}$/.test(startDate) &&
     /^\d{4}-\d{2}-\d{2}$/.test(endDate)
   );
-
-  const bundlesSnap = await adminDb.collection(`companies/${ctx.cid}/bundles`).get();
-  const bundleDocsMap = new Map();
-  if (bundlesSnap && !bundlesSnap.empty) {
-    for (const d of bundlesSnap.docs) {
-      bundleDocsMap.set(d.id, d);
-    }
+  if (isPeriod && startDate > endDate) {
+    throw new RpcError(400, 'invalid-argument', '시작일이 종료일보다 늦을 수 없습니다.');
   }
 
-  const nowIso = new Date().toISOString();
-  const resetVer = Math.floor(Date.now() / 1000) + 100;
-  let totalDeletedCount = 0;
-  const perCollection = {};
-  const syncStatePatch = {};
-
-  for (const col of collections) {
-    const masterDoc = bundleDocsMap.get(col);
-    const masterData = masterDoc?.data?.() || null;
-
-    const chunkPrefix = `${col}_chunk_`;
-    const chunkEntries = [];
-    for (const [docId, docSnap] of bundleDocsMap.entries()) {
-      if (docId.startsWith(chunkPrefix) && /^\d+$/.test(docId.slice(chunkPrefix.length))) {
-        chunkEntries.push({
-          idx: Number(docId.slice(chunkPrefix.length)),
-          docId,
-          snap: docSnap
-        });
-      }
-    }
-    chunkEntries.sort((a, b) => a.idx - b.idx);
-
-    let bundleItems = [];
-    if (masterData) {
-      if (masterData.isChunked && Number(masterData.chunkCount || 0) > 0) {
-        const expectedCount = Number(masterData.chunkCount || 0);
-        for (let i = 0; i < expectedCount; i += 1) {
-          const chunkSnap = bundleDocsMap.get(`${col}_chunk_${i}`);
-          const chunkList = chunkSnap?.data?.()?.list;
-          if (Array.isArray(chunkList)) {
-            for (const item of chunkList) bundleItems.push(item);
-          }
-        }
-      } else if (Array.isArray(masterData.list)) {
-        bundleItems = masterData.list;
-      } else if (Array.isArray(masterData.items)) {
-        bundleItems = masterData.items;
-      }
-    }
-
-    const legacySnap = await adminDb.collection(`companies/${ctx.cid}/${col}`).get();
-    const legacyDocs = (legacySnap && !legacySnap.empty) ? legacySnap.docs : [];
-    const colIsPeriod = isPeriod && col !== 'partners' && col !== 'products';
-    const oldChunkRefs = chunkEntries.map((e) => e.snap.ref);
-
-    if (!colIsPeriod) {
-      const legacyRefs = legacyDocs.map((d) => d.ref);
-      const deletedCount = Math.max(bundleItems.length, legacyDocs.length);
-      totalDeletedCount += deletedCount;
-      perCollection[col] = { deletedCount, remainingCount: 0, isReset: true };
-
-      await commitDeleteRefsInBatches(adminDb, [...legacyRefs, ...oldChunkRefs], 400, 5);
-      await adminDb.doc(`companies/${ctx.cid}/bundles/${col}`).set({
-        list: [],
-        isChunked: false,
-        chunkCount: 0,
-        totalItems: 0,
-        isReset: true,
-        version: resetVer,
-        updatedAt: nowIso
-      });
-      syncStatePatch[col] = { version: resetVer, isReset: true, updatedAt: nowIso };
-    } else {
-      const seenKeys = new Set();
-      const combinedItems = [];
-      for (const item of bundleItems) {
-        if (!item || typeof item !== 'object') continue;
-        const key = String(item._docId || item.id || '');
-        if (key) seenKeys.add(key);
-        combinedItems.push(item);
-      }
-      for (const d of legacyDocs) {
-        const raw = d.data() || {};
-        const key = String(d.id || raw.id || '');
-        const altKey = raw.id !== undefined && raw.id !== null ? String(raw.id) : '';
-        if (!seenKeys.has(key) && (!altKey || !seenKeys.has(altKey))) {
-          combinedItems.push({ ...raw, id: raw.id !== undefined && raw.id !== null ? raw.id : d.id, _docId: d.id });
-          if (key) seenKeys.add(key);
-          if (altKey) seenKeys.add(altKey);
-        }
-      }
-
-      const removedItems = [];
-      const remainingItems = [];
-      for (const item of combinedItems) {
-        if (matchesDeletePeriod(item, startDate, endDate)) {
-          removedItems.push(item);
-        } else {
-          remainingItems.push(item);
-        }
-      }
-
-      const matchingLegacyRefs = legacyDocs
-        .filter((d) => matchesDeletePeriod(d.data() || {}, startDate, endDate))
-        .map((d) => d.ref);
-
-      const deletedCount = Math.max(removedItems.length, matchingLegacyRefs.length);
-      totalDeletedCount += deletedCount;
-      perCollection[col] = { deletedCount, remainingCount: remainingItems.length, isReset: remainingItems.length === 0 };
-
-      await commitDeleteRefsInBatches(adminDb, [...matchingLegacyRefs, ...oldChunkRefs], 400, 5);
-
-      if (remainingItems.length === 0) {
-        await adminDb.doc(`companies/${ctx.cid}/bundles/${col}`).set({
-          list: [],
-          isChunked: false,
-          chunkCount: 0,
-          totalItems: 0,
-          isReset: true,
-          version: resetVer,
-          updatedAt: nowIso
-        });
-        syncStatePatch[col] = { version: resetVer, isReset: true, updatedAt: nowIso };
-      } else {
-        const chunks = splitItemsIntoUtf8Chunks(remainingItems, 600000);
-        if (chunks.length <= 1) {
-          await adminDb.doc(`companies/${ctx.cid}/bundles/${col}`).set({
-            list: remainingItems,
-            isChunked: false,
-            chunkCount: 0,
-            totalItems: remainingItems.length,
-            isReset: false,
-            version: resetVer,
-            updatedAt: nowIso
-          });
-        } else {
-          const writeBatchGroups = [];
-          for (let i = 0; i < chunks.length; i += 4) {
-            writeBatchGroups.push(chunks.slice(i, i + 4).map((list, offset) => ({ idx: i + offset, list })));
-          }
-          for (const group of writeBatchGroups) {
-            const batch = adminDb.batch();
-            for (const entry of group) {
-              batch.set(adminDb.doc(`companies/${ctx.cid}/bundles/${col}_chunk_${entry.idx}`), {
-                list: entry.list,
-                chunkIndex: entry.idx,
-                version: resetVer,
-                updatedAt: nowIso
-              });
-            }
-            await batch.commit();
-          }
-          await adminDb.doc(`companies/${ctx.cid}/bundles/${col}`).set({
-            list: [],
-            isChunked: true,
-            chunkCount: chunks.length,
-            totalItems: remainingItems.length,
-            isReset: false,
-            version: resetVer,
-            updatedAt: nowIso
-          });
-        }
-        syncStatePatch[col] = { version: resetVer, isReset: false, updatedAt: nowIso };
-      }
-    }
-  }
-
-  await adminDb.doc(`companies/${ctx.cid}/metadata/syncState`).set(syncStatePatch, { merge: true });
-
-  return {
-    ok: true,
-    totalDeletedCount,
-    resetVer,
-    perCollection
-  };
+  return executeClearCollectionsOnDb(adminDb, ctx.cid, collections, {
+    isPeriod,
+    startDate,
+    endDate,
+    commitDeleteRefsInBatches,
+    splitItemsIntoUtf8Chunks,
+    runWithConcurrencyLimit
+  });
 }
 
 export default async function handler(req, res) {
