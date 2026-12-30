@@ -31,7 +31,7 @@ import {
   handleUpdateMembership,
   handleRevokeStaffAccess
 } from '../functions/vercelStaffHandlers.js';
-import { executeClearCollectionsOnDb } from '../functions/tenantClearCollectionsHelper.js';
+import { executeClearCollectionsOnDb, isTransactionTooBigError } from '../functions/tenantClearCollectionsHelper.js';
 
 const ADMIN_APP_NAME = 'vercel-tenant-rpc-admin';
 const PLATFORM_ADMIN_UIDS = new Set(['BL1Rp07y5CXPIVJhhiiajfgljN63']);
@@ -964,21 +964,52 @@ function splitItemsIntoUtf8Chunks(items, maxBytes = 600000) {
   return chunks;
 }
 
-async function commitDeleteRefsInBatches(adminDb, refs, chunkSize = 400, concurrency = 5) {
+async function commitDeleteBatchWithSplit(adminDb, group) {
+  if (!Array.isArray(group) || group.length === 0) return 0;
+  if (group.length === 1) {
+    await group[0].delete();
+    return 1;
+  }
+  try {
+    const batch = adminDb.batch();
+    for (const ref of group) batch.delete(ref);
+    await batch.commit();
+    return group.length;
+  } catch (err) {
+    if (!isTransactionTooBigError(err)) throw err;
+    const mid = Math.ceil(group.length / 2);
+    const left = await commitDeleteBatchWithSplit(adminDb, group.slice(0, mid));
+    const right = await commitDeleteBatchWithSplit(adminDb, group.slice(mid));
+    return left + right;
+  }
+}
+
+async function commitDeleteRefsInBatches(adminDb, refs, chunkSize = 200, concurrency = 5) {
   if (!Array.isArray(refs) || refs.length === 0) return 0;
-  const batches = [];
-  for (let i = 0; i < refs.length; i += chunkSize) {
-    batches.push(refs.slice(i, i + chunkSize));
+  const chunkRefs = [];
+  const regularRefs = [];
+  for (const ref of refs) {
+    if (!ref) continue;
+    if (/\/bundles\/.+_chunk_\d+$/.test(String(ref.path || ''))) {
+      chunkRefs.push(ref);
+    } else {
+      regularRefs.push(ref);
+    }
   }
   let deleted = 0;
+  if (chunkRefs.length > 0) {
+    await runWithConcurrencyLimit(chunkRefs, 10, (ref) => ref.delete());
+    deleted += chunkRefs.length;
+  }
+  const safeBatchSize = Math.max(1, Math.min(Number(chunkSize) || 150, 150));
+  const batches = [];
+  for (let i = 0; i < regularRefs.length; i += safeBatchSize) {
+    batches.push(regularRefs.slice(i, i + safeBatchSize));
+  }
   for (let i = 0; i < batches.length; i += concurrency) {
     const slice = batches.slice(i, i + concurrency);
-    await Promise.all(slice.map(async (group) => {
-      const batch = adminDb.batch();
-      for (const ref of group) batch.delete(ref);
-      await batch.commit();
-      deleted += group.length;
-    }));
+    const counts = await Promise.all(slice.map((group) => commitDeleteBatchWithSplit(adminDb, group)));
+    for (const c of counts) deleted += c;
   }
   return deleted;
 }

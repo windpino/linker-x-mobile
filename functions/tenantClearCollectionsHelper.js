@@ -164,6 +164,69 @@ export function selectAffectedMonthlySummaryDocIds(allBundleDocIds, {
   return affected;
 }
 
+const BUNDLE_CHUNK_REF_PATTERN = /\/bundles\/.+_chunk_\d+$/;
+
+export function isTransactionTooBigError(err) {
+  if (!err) return false;
+  if (err.code === 3) return true;
+  if (String(err.code || '').toUpperCase().includes('INVALID_ARGUMENT')) return true;
+  return /transaction too big|decrease transaction size|too many index entries|maximum.*mutation/i.test(
+    String(err.message || '')
+  );
+}
+
+async function deleteRefGroupWithSplit(adminDb, group, commitDeleteRefsInBatches) {
+  if (!Array.isArray(group) || group.length === 0) return 0;
+  if (group.length === 1) {
+    await group[0].delete();
+    return 1;
+  }
+  try {
+    await commitDeleteRefsInBatches(adminDb, group, group.length, 1);
+    return group.length;
+  } catch (err) {
+    if (!isTransactionTooBigError(err)) throw err;
+    const mid = Math.ceil(group.length / 2);
+    const left = await deleteRefGroupWithSplit(adminDb, group.slice(0, mid), commitDeleteRefsInBatches);
+    const right = await deleteRefGroupWithSplit(adminDb, group.slice(mid), commitDeleteRefsInBatches);
+    return left + right;
+  }
+}
+
+export async function deleteRefsSafely(adminDb, refs, runWithConcurrencyLimit, commitDeleteRefsInBatches) {
+  if (!Array.isArray(refs) || refs.length === 0) return 0;
+  const chunkRefs = [];
+  const regularRefs = [];
+  for (const ref of refs) {
+    if (!ref) continue;
+    const refPath = String(ref.path || '');
+    if (BUNDLE_CHUNK_REF_PATTERN.test(refPath)) {
+      chunkRefs.push(ref);
+    } else {
+      regularRefs.push(ref);
+    }
+  }
+
+  let deleted = 0;
+  if (chunkRefs.length > 0) {
+    await runWithConcurrencyLimit(chunkRefs, 10, (ref) => ref.delete());
+    deleted += chunkRefs.length;
+  }
+
+  if (regularRefs.length > 0) {
+    const groups = [];
+    for (let i = 0; i < regularRefs.length; i += 100) {
+      groups.push(regularRefs.slice(i, i + 100));
+    }
+    const counts = await runWithConcurrencyLimit(groups, 5, (group) =>
+      deleteRefGroupWithSplit(adminDb, group, commitDeleteRefsInBatches)
+    );
+    for (const c of counts) deleted += Number(c || 0);
+  }
+
+  return deleted;
+}
+
 async function listDocRefsLightweight(colRef) {
   if (!colRef) return [];
   const snap = await (typeof colRef.select === 'function' ? colRef.select().get() : colRef.get());
@@ -269,7 +332,7 @@ export async function executeClearCollectionsOnDb(adminDb, cid, collections, opt
       totalDeletedCount += deletedCount;
       perCollection[col] = { deletedCount, remainingCount: 0, isReset: true };
 
-      await commitDeleteRefsInBatches(adminDb, [...legacyRefs, ...oldChunkRefs], 400, 5);
+      await deleteRefsSafely(adminDb, [...legacyRefs, ...oldChunkRefs], runWithConcurrencyLimit, commitDeleteRefsInBatches);
       await masterRef.set({
         list: [],
         isChunked: false,
@@ -358,7 +421,7 @@ export async function executeClearCollectionsOnDb(adminDb, cid, collections, opt
         isReset: remainingItems.length === 0
       };
 
-      await commitDeleteRefsInBatches(adminDb, [...matchingLegacyRefs, ...oldChunkRefs], 400, 5);
+      await deleteRefsSafely(adminDb, [...matchingLegacyRefs, ...oldChunkRefs], runWithConcurrencyLimit, commitDeleteRefsInBatches);
 
       if (remainingItems.length === 0) {
         await masterRef.set({
@@ -372,7 +435,7 @@ export async function executeClearCollectionsOnDb(adminDb, cid, collections, opt
         });
         syncStatePatch[col] = { version: resetVer, isReset: true, updatedAt: nowIso };
       } else {
-        const chunks = splitItemsIntoUtf8Chunks(remainingItems, 600000);
+        const chunks = splitItemsIntoUtf8Chunks(remainingItems, 450000);
         if (chunks.length <= 1) {
           await masterRef.set({
             list: remainingItems,
@@ -384,21 +447,14 @@ export async function executeClearCollectionsOnDb(adminDb, cid, collections, opt
             updatedAt: nowIso
           });
         } else {
-          const writeBatchGroups = [];
-          for (let i = 0; i < chunks.length; i += 4) {
-            writeBatchGroups.push(chunks.slice(i, i + 4).map((list, offset) => ({ idx: i + offset, list })));
-          }
-          await runWithConcurrencyLimit(writeBatchGroups, 4, async (group) => {
-            const batch = adminDb.batch();
-            for (const entry of group) {
-              batch.set(adminDb.doc(`companies/${cid}/bundles/${col}_chunk_${entry.idx}`), {
-                list: entry.list,
-                chunkIndex: entry.idx,
-                version: resetVer,
-                updatedAt: nowIso
-              });
-            }
-            await batch.commit();
+          const chunkEntries = chunks.map((list, idx) => ({ idx, list }));
+          await runWithConcurrencyLimit(chunkEntries, 8, async ({ idx, list }) => {
+            await adminDb.doc(`companies/${cid}/bundles/${col}_chunk_${idx}`).set({
+              list,
+              chunkIndex: idx,
+              version: resetVer,
+              updatedAt: nowIso
+            });
           });
           await masterRef.set({
             list: [],
@@ -423,7 +479,7 @@ export async function executeClearCollectionsOnDb(adminDb, cid, collections, opt
   });
   if (summaryDocIds.length > 0) {
     const summaryRefs = summaryDocIds.map((docId) => bundleDocRefsMap.get(docId)).filter(Boolean);
-    await commitDeleteRefsInBatches(adminDb, summaryRefs, 400, 5);
+    await deleteRefsSafely(adminDb, summaryRefs, runWithConcurrencyLimit, commitDeleteRefsInBatches);
   }
 
   await adminDb.doc(`companies/${cid}/metadata/syncState`).set(syncStatePatch, { merge: true });
